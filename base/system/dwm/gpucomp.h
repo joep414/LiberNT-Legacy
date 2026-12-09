@@ -31,6 +31,7 @@ DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
 BOOL DwmGpuComposeIsActive(void);
+BOOL DwmGpuComposeOutputAvailable(void);
 
 /* Starts with cached wallpaper. NULL damage requests a full redraw; several
  * rectangles may be repaired separately. Buffer preservation follows the

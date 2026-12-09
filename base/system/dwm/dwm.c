@@ -1058,6 +1058,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 }
 
 static BOOL g_composeDetached;
+static BOOL g_composeUnavailable;
 
 #define DWM_OCCLUDED_FRAME_MS 16
 
@@ -1130,6 +1131,13 @@ DwmComposeLoop(HANDLE hStopEvent)
     }
 
     SetThreadDescription(GetCurrentThread(), DWM_DRAWING_THREAD_NAME);
+    if (!DwmGpuComposeOutputAvailable())
+    {
+        DwmLog("DWM: no Direct3D output on the primary display; the desktop draws directly\n");
+        g_composeUnavailable = TRUE;
+        ReleaseDC(NULL, hdcScreen);
+        return;
+    }
     if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL))
         DwmLog("DWM: could not raise drawing thread priority\n");
 
@@ -1216,6 +1224,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
     {
         DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+        g_composeUnavailable = TRUE;
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
@@ -1323,6 +1332,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             if (!DwmGpuStartContinues(&gpuStart, InitializeResult, attemptTime))
             {
                 DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                g_composeUnavailable = TRUE;
                 goto Cleanup;
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
@@ -1332,6 +1342,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
             }
+        }
+
+        if (!DwmGpuComposeIsActive() && !gpuStart.Preparing)
+        {
+            g_composeUnavailable = TRUE;
+            break;
         }
 
         if (g_refreshPeriodQpc != 0 && g_lastFrameQpc != 0)
@@ -2016,13 +2032,22 @@ Cleanup:
 DWORD WINAPI
 DwmCoreCompositorThread(LPVOID Parameter)
 {
+    ULONG Failures = 0;
+
     if (!DwmWindowThreadStart())
         DwmLog("DWM: no window thread; windows answer between frames\n");
     do
     {
         g_composeDetached = FALSE;
+        g_composeUnavailable = FALSE;
         DwmComposeLoop((HANDLE)Parameter);
-    } while (g_composeDetached && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+        if (!g_composeUnavailable)
+            Failures = 0;
+        else if (WaitForSingleObject((HANDLE)Parameter, DwmGpuRetryDelay(Failures)) == WAIT_OBJECT_0)
+            break;
+        else if (Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
+            ++Failures;
+    } while ((g_composeDetached || g_composeUnavailable) && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
     DwmWindowThreadStop();
     return 0;
 }
