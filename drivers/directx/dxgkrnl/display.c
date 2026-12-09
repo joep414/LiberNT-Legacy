@@ -3729,7 +3729,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                 DesiredHeight = TargetWidth;
             }
         }
-        if (FullMiniportNegotiatesModes &&
+        if (DxgkVidPnCoreCommitKeepsPinnedSource(FullMiniportNegotiatesModes, RequestedTarget != NULL) &&
             VidPn->SourceModeSets[ActiveSourceId] != NULL)
         {
             PDXGKP_VIDPN_SOURCE_MODESET SrcSet = VidPn->SourceModeSets[ActiveSourceId];
@@ -3758,7 +3758,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
          * mode) so the target/source pin, CommittedWidth, the primary surface
          * and every SET_SCANOUT agree at the real resolution.
          */
-        if (Adapter->MiniportContext != NULL &&
+        if (PinnedSourceModeId == (UINT)-1 &&
+            Adapter->MiniportContext != NULL &&
             Adapter->MiniportContext->IsDisplayOnlyDriver &&
             DxgkVidPnCoreDisplayOnlyTakesLargestSource(
                 VidPn->TargetModeSets[ActiveTargetIndex] != NULL ?
@@ -3848,6 +3849,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         /* POST is a fallback for adapters without full mode negotiation.
          * It must not replace an EDID source mode already used as a pivot. */
         if (!FullMiniportNegotiatesModes && DodDesktopW == 0 &&
+            PinnedSourceModeId == (UINT)-1 &&
             Adapter->PostDisplayWidth > 0 &&
             Adapter->PostDisplayHeight > 0 &&
             VidPn->SourceModeSets[ActiveSourceId] != NULL)

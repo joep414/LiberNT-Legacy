@@ -187,6 +187,16 @@ DxgkVidPnCoreDisplayOnlyTakesLargestSource(
     return TargetModeCount <= 1;
 }
 
+/* A commit keeps the source mode pinned in the VidPN when the miniport negotiates its modes or the caller asked for that mode */
+FORCEINLINE
+BOOLEAN
+DxgkVidPnCoreCommitKeepsPinnedSource(
+    _In_ BOOLEAN FullMiniportNegotiatesModes,
+    _In_ BOOLEAN ModeRequested)
+{
+    return FullMiniportNegotiatesModes || ModeRequested;
+}
+
 #define DXGK_VIDPN_CORE_FORMAT_A8R8G8B8 21U
 #define DXGK_VIDPN_CORE_FORMAT_X8R8G8B8 22U
 
