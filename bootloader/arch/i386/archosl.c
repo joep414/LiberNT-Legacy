@@ -16,6 +16,8 @@
 #define I386_PDE_SHIFT       22
 #define I386_APIC_FEATURE    0x200
 #define I386_APIC_MSR        0x1B
+#define I386_APIC_DEFAULT    0xFEE00000
+#define I386_FAMILY_P6       6
 #define I386_COM1            0x3F8
 #define I386_COM_STATUS      5
 #define I386_COM_READY       0x20
@@ -245,8 +247,18 @@ I386MapSpecialPages(
     }
 
     __cpuid(Info, 1);
-    return !(Info[3] & I386_APIC_FEATURE) ||
-           I386MapPages(APIC_BASE, (ULONG)__readmsr(I386_APIC_MSR) & ~(ULONG)MM_PAGE_MASK, 1, TRUE);
+    if (!(Info[3] & I386_APIC_FEATURE))
+    {
+        return TRUE;
+    }
+
+    /* The APIC base MSR exists from the P6 family on; earlier local APICs sit at the default base. */
+    return I386MapPages(APIC_BASE,
+                        (((ULONG)Info[0] >> 8) & 0xF) < I386_FAMILY_P6 ?
+                            I386_APIC_DEFAULT :
+                            (ULONG)__readmsr(I386_APIC_MSR) & ~(ULONG)MM_PAGE_MASK,
+                        1,
+                        TRUE);
 }
 
 VOID

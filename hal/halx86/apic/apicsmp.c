@@ -10,6 +10,7 @@
 
 #include <hal.h>
 #include "apicp.h"
+#include "apicicr.h"
 #include <smp.h>
 
 #define NDEBUG
@@ -102,10 +103,8 @@ ApicRequestGlobalInterruptLevel(
     }
     else
     {
-        do
-        {
-            IcrStatus.Long0 = ApicRead(APIC_ICR0);
-        } while (IcrStatus.DeliveryStatus);
+        while (HalpApicIcrBusy(ApicRead(APIC_ICR0), HalpApicSelfIpiNoWait))
+            YieldProcessor();
 
         /* A shorthand names the destinations itself, so the destination
          * register is not read and writing it only costs a local APIC

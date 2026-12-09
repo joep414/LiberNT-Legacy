@@ -31,6 +31,8 @@ ULONG HalpIoApicMaxIrq = APIC_MAX_IRQ;
 BOOLEAN HalpApicHvMsrs;
 BOOLEAN HalpApicX2Eoi;
 BOOLEAN HalpX2ApicMode;
+static BOOLEAN HalpApicBaseMsr;
+BOOLEAN HalpApicSelfIpiNoWait;
 
 extern PPROCESSOR_IDENTITY HalpProcessorIdentity;
 extern HALP_APIC_INFO_TABLE HalpApicInfoTable;
@@ -279,14 +281,22 @@ ApicRequestSelfInterrupt(IN UCHAR Vector, UCHAR TriggerMode)
     else
     {
         /* Wait for the APIC to be idle */
-        do
+        while (!HalpApicSelfIpiNoWait)
         {
             IcrStatus.Long0 = ApicRead(APIC_ICR0);
-        } while (IcrStatus.DeliveryStatus);
+            if (!IcrStatus.DeliveryStatus)
+                break;
+        }
 
         /* Write high dword first, then low dword to send the interrupt */
         ApicWrite(APIC_ICR1, Icr.Long1);
         ApicWrite(APIC_ICR0, Icr.Long0);
+
+        if (HalpApicSelfIpiNoWait)
+        {
+            __writeeflags(Flags);
+            return;
+        }
     }
 
     /* Wait until we see the interrupt request.
@@ -477,6 +487,28 @@ ApicExtendedModeUsable(VOID)
     return TRUE;
 }
 
+/* The APIC base MSR exists from the P6 family on; earlier local APICs are enabled at reset at the default base. */
+static
+BOOLEAN
+ApicHasBaseMsr(VOID)
+{
+    INT CpuInfo[4];
+
+    __cpuid(CpuInfo, 1);
+    return (((ULONG)CpuInfo[0] >> 8) & 0xF) >= 6;
+}
+
+/* The Quark X1000 core never clears the ICR delivery status after a self-IPI, though the interrupt is delivered. */
+static
+BOOLEAN
+ApicSelfIpiStaysPending(VOID)
+{
+    INT CpuInfo[4];
+
+    __cpuid(CpuInfo, 1);
+    return ((ULONG)CpuInfo[0] & 0x0FF0) == 0x0590;
+}
+
 VOID
 NTAPI
 ApicInitializeLocalApic(ULONG Cpu)
@@ -499,9 +531,17 @@ ApicInitializeLocalApic(ULONG Cpu)
                          (HvRecommendations & HV_APIC_ACCESS_RECOMMENDED);
         DPRINT1("APIC: Hyper-V synthetic EOI/ICR MSRs %s, x2APIC EOI register %s\n",
                 HalpApicHvMsrs ? "enabled" : "not used", HalpApicX2Eoi ? "enabled" : "not used");
-        BaseRegister.LongLong = __readmsr(MSR_APIC_BASE);
+        HalpApicBaseMsr = ApicHasBaseMsr();
+        HalpApicSelfIpiNoWait = ApicSelfIpiStaysPending();
+        BaseRegister.LongLong = HalpApicBaseMsr ? __readmsr(MSR_APIC_BASE) : 0;
         HalpX2ApicMode = BaseRegister.ExtendedMode && ApicExtendedModeUsable();
         DPRINT1("APIC: extended (x2APIC) mode %s\n", HalpX2ApicMode ? "enabled" : "not used");
+    }
+
+    if (!HalpApicBaseMsr)
+    {
+        ASSERT(!HalpX2ApicMode);
+        goto BaseConfigured;
     }
 
     /* Enable the APIC if it wasn't yet */
@@ -532,6 +572,7 @@ ApicInitializeLocalApic(ULONG Cpu)
         __writemsr(MSR_APIC_BASE, BaseRegister.LongLong);
     }
 
+BaseConfigured:
     /* Set spurious vector and SoftwareEnable to 1 */
     SpIntRegister.Long = ApicRead(APIC_SIVR);
     SpIntRegister.Vector = APIC_SPURIOUS_VECTOR;
