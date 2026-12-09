@@ -350,6 +350,7 @@ list(APPEND WINLOAD_COMMON_SOURCE
     lib/mm.c
     lib/pe.c
     winload/hw.c
+    winload/kddevice.c
     winload/lpb.c
     winload/main.c
     winload/memory.c

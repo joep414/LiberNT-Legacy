@@ -485,6 +485,15 @@ OslArchMapFirmwareRuntime(
     return Address != 0;
 }
 
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart)
+{
+    return OslArchMapFirmwareRuntime(PhysicalStart, PageCount, TRUE, FALSE, VirtualStart);
+}
+
 TYPE_OF_MEMORY
 OslArchDescriptorType(
     _In_ PFN_NUMBER Page,

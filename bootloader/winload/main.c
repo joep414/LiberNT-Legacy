@@ -295,6 +295,23 @@ OslHasDebugPort(
 
 static
 BOOLEAN
+OslHasSerialDebugPort(
+    _In_ PCSTR Options)
+{
+    PCSTR Text;
+
+    for (Text = strstr(Options, OSL_DEBUG_PORT_OPTION); Text; Text = strstr(Text, OSL_DEBUG_PORT_OPTION))
+    {
+        Text += RTL_NUMBER_OF(OSL_DEBUG_PORT_OPTION) - 1;
+        if (_strnicmp(Text, "COM", 3) == 0)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+BOOLEAN
 OslDebugRequested(
     _In_ PCSTR Options)
 {
@@ -626,6 +643,9 @@ OslMain(VOID)
     }
 
     OslLoadDriverDatabase(LoaderBlock, &OsDevice, SystemRoot);
+
+    if (OslDebugRequested(Options) && OslHasSerialDebugPort(Options))
+        OslPrepareDebugDevice(LoaderBlock);
 
     if (!OslFinalizeLoaderBlock(LoaderBlock, &OsDevice, SystemRoot, Options))
     {

@@ -226,6 +226,15 @@ OslArchMapFirmwareRuntime(
     return TRUE;
 }
 
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart)
+{
+    return OslArchMapFirmwareRuntime(PhysicalStart, PageCount, TRUE, FALSE, VirtualStart);
+}
+
 static
 BOOLEAN
 Amd64MapSpecialPages(

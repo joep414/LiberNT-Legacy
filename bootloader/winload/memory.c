@@ -173,6 +173,8 @@ WinLdrSetupMemoryLayout(
         Start = i;
     }
 
+    OslMapDebugDevice();
+
     if (RuntimeServices)
         FwPrepareRuntimeServices(&LoaderBlock->FirmwareInformation.u.EfiInformation, RuntimeServices);
 

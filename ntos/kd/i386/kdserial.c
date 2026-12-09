@@ -14,12 +14,54 @@
 //#include <cportlib/cportlib.h>
 #include <cportlib/uartinfo.h>
 
+static CPDBG2PORT KdpDbg2Port;
+static BOOLEAN KdpDbg2Active;
+
 BOOLEAN
 NTAPI
 KdPortIsComPortNumberValid(
     _In_ ULONG ComPortNumber)
 {
     return ComPortNumber > 0 && ComPortNumber <= MAX_COM_PORTS;
+}
+
+static
+PDEBUG_DEVICE_DESCRIPTOR
+KdpGetDebugDevice(VOID)
+{
+    PLOADER_PARAMETER_EXTENSION Extension;
+
+    if (!KeLoaderBlock || !KeLoaderBlock->Extension)
+        return NULL;
+
+    Extension = KeLoaderBlock->Extension;
+    if (Extension->Size < RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, KdDebugDevice))
+        return NULL;
+
+    return Extension->KdDebugDevice;
+}
+
+static
+BOOLEAN
+KdpDbg2Initialize(
+    _Inout_ PCPPORT PortInformation)
+{
+    if (!NT_SUCCESS(CpDbg2Initialize(&KdpDbg2Port, KdpGetDebugDevice())))
+        return FALSE;
+
+    PortInformation->Address = KdpDbg2Port.Address;
+    PortInformation->BaudRate = 0;
+    PortInformation->Flags = CPPORT_FLAG_KEEP_BAUD;
+    KdpDbg2Active = TRUE;
+    return TRUE;
+}
+
+static
+BOOLEAN
+KdpDbg2InUse(
+    _In_ PCPPORT PortInformation)
+{
+    return KdpDbg2Active && PortInformation->Address == KdpDbg2Port.Address;
 }
 
 BOOLEAN
@@ -30,11 +72,20 @@ KdPortInitializeEx(
 {
     NTSTATUS Status;
 
+    if (ComPortNumber != 0 && KdpDbg2Active)
+        return KdpDbg2Initialize(PortInformation);
+
     Status = CpInitialize(PortInformation,
                           (ComPortNumber == 0 ? PortInformation->Address
                                               : UlongToPtr(BaseArray[ComPortNumber])),
                           (PortInformation->BaudRate == 0 ? DEFAULT_DEBUG_BAUD_RATE
                                                           : PortInformation->BaudRate));
+    if (!NT_SUCCESS(Status) && ComPortNumber != 0 && KdpDbg2Initialize(PortInformation))
+    {
+        HalDisplayString("\r\nKernel Debugger: Using the ACPI DBG2 serial port\r\n\r\n");
+        return TRUE;
+    }
+
     if (!NT_SUCCESS(Status))
     {
         HalDisplayString("\r\nKernel Debugger: Serial port not available\r\n\r\n");
@@ -69,6 +120,9 @@ KdPortGetByteEx(
     _In_ PCPPORT PortInformation,
     _Out_ PUCHAR ByteReceived)
 {
+    if (KdpDbg2InUse(PortInformation))
+        return (CpDbg2GetByte(&KdpDbg2Port, ByteReceived, FALSE, FALSE) == CP_GET_SUCCESS);
+
     return (CpGetByte(PortInformation, ByteReceived, FALSE, FALSE) == CP_GET_SUCCESS);
 }
 
@@ -78,6 +132,12 @@ KdPortPutByteEx(
     _In_ PCPPORT PortInformation,
     _In_ UCHAR ByteToSend)
 {
+    if (KdpDbg2InUse(PortInformation))
+    {
+        CpDbg2PutByte(&KdpDbg2Port, ByteToSend);
+        return;
+    }
+
     CpPutByte(PortInformation, ByteToSend);
 }
 
@@ -92,7 +152,7 @@ KdPortPutBufferEx(
 
     for (Index = 0; Index < Length; Index++)
     {
-        CpPutByte(PortInformation, (UCHAR)Buffer[Index]);
+        KdPortPutByteEx(PortInformation, (UCHAR)Buffer[Index]);
     }
 }
 

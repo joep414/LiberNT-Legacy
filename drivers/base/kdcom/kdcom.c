@@ -22,6 +22,8 @@
 
 CPPORT KdComPort;
 BOOLEAN KdpScreenMode;
+static CPDBG2PORT KdpDbg2Port;
+static BOOLEAN KdpDbg2Active;
 #ifdef KDDEBUG
 CPPORT KdDebugComPort;
 #endif
@@ -109,7 +111,8 @@ NTSTATUS
 NTAPI
 KdRestore(IN BOOLEAN SleepTransition)
 {
-    if (SleepTransition && KdComPort.Address != NULL)
+    /* TODO: reprogram the DBG2 serial port after sleep */
+    if (SleepTransition && !KdpDbg2Active && KdComPort.Address != NULL)
         CpInitialize(&KdComPort, KdComPort.Address, KdComPort.BaudRate);
 
     return STATUS_SUCCESS;
@@ -128,6 +131,32 @@ KdpPortInitialize(
         return STATUS_INVALID_PARAMETER;
 
     KdComPortInUse = KdComPort.Address;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+KdpDbg2PortInitialize(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PLOADER_PARAMETER_EXTENSION Extension = LoaderBlock->Extension;
+    NTSTATUS Status;
+
+    if (!Extension ||
+        Extension->Size < RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, KdDebugDevice))
+    {
+        return STATUS_NOT_FOUND;
+    }
+
+    Status = CpDbg2Initialize(&KdpDbg2Port, Extension->KdDebugDevice);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ASSERT(KdpDbg2Port.Address != NULL);
+    if (!KdpDbg2Port.Memory)
+        KdComPortInUse = KdpDbg2Port.Address;
+
+    KdpDbg2Active = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -198,6 +227,7 @@ KdDebuggerInitialize0(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
 
     PSTR CommandLine, PortString, BaudString;
     ULONG Value;
+    NTSTATUS Status;
 
     /* Check if we have a LoaderBlock */
     if (LoaderBlock)
@@ -304,8 +334,14 @@ KdDebuggerInitialize0(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
     }
 #endif
 
-    /* Initialize the port */
-    return KdpPortInitialize(ComPortAddress, ComPortBaudRate);
+    Status = KdpPortInitialize(ComPortAddress, ComPortBaudRate);
+    if (!NT_SUCCESS(Status) && ComPortNumber != 0 && LoaderBlock &&
+        NT_SUCCESS(KdpDbg2PortInitialize(LoaderBlock)))
+    {
+        return STATUS_SUCCESS;
+    }
+
+    return Status;
 }
 
 /******************************************************************************
@@ -350,6 +386,12 @@ VOID
 NTAPI
 KdpSendByte(IN UCHAR Byte)
 {
+    if (KdpDbg2Active)
+    {
+        CpDbg2PutByte(&KdpDbg2Port, Byte);
+        return;
+    }
+
     /* Send the byte */
     CpPutByte(&KdComPort, Byte);
 }
@@ -361,7 +403,10 @@ KdpPollByte(OUT PUCHAR OutByte)
     USHORT Status;
 
     /* Poll the byte */
-    Status = CpGetByte(&KdComPort, OutByte, FALSE, FALSE);
+    if (KdpDbg2Active)
+        Status = CpDbg2GetByte(&KdpDbg2Port, OutByte, FALSE, FALSE);
+    else
+        Status = CpGetByte(&KdComPort, OutByte, FALSE, FALSE);
     switch (Status)
     {
         case CP_GET_SUCCESS:
@@ -383,7 +428,10 @@ KdpReceiveByte(OUT PUCHAR OutByte)
     USHORT Status;
 
     /* Get the byte */
-    Status = CpGetByte(&KdComPort, OutByte, TRUE, FALSE);
+    if (KdpDbg2Active)
+        Status = CpDbg2GetByte(&KdpDbg2Port, OutByte, TRUE, FALSE);
+    else
+        Status = CpGetByte(&KdComPort, OutByte, TRUE, FALSE);
     switch (Status)
     {
         case CP_GET_SUCCESS:

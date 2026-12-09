@@ -70,4 +70,33 @@ CpPutByte(
     _Inout_ PCPPORT Port,
     _In_ UCHAR Byte);
 
+typedef struct _CPDBG2PORT
+{
+    PUCHAR  Address;
+    ULONG   Width;
+    BOOLEAN Memory;
+} CPDBG2PORT, *PCPDBG2PORT;
+
+struct _DEBUG_DEVICE_DESCRIPTOR;
+
+NTSTATUS
+NTAPI
+CpDbg2Initialize(
+    _Out_ PCPDBG2PORT Port,
+    _In_opt_ struct _DEBUG_DEVICE_DESCRIPTOR *Device);
+
+USHORT
+NTAPI
+CpDbg2GetByte(
+    _In_ PCPDBG2PORT Port,
+    _Out_ PUCHAR Byte,
+    _In_ BOOLEAN Wait,
+    _In_ BOOLEAN Poll);
+
+VOID
+NTAPI
+CpDbg2PutByte(
+    _In_ PCPDBG2PORT Port,
+    _In_ UCHAR Byte);
+
 /* EOF */
