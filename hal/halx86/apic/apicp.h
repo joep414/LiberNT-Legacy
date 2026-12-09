@@ -81,6 +81,7 @@ extern UCHAR HalpVectorToIndex[256];
 extern BOOLEAN HalpApicHvMsrs;
 extern BOOLEAN HalpApicX2Eoi;
 extern BOOLEAN HalpX2ApicMode;
+extern BOOLEAN HalpApicSelfIpiNoWait;
 
 VOID HalpRequestSelfInterrupt(_In_ UCHAR Vector);
 BOOLEAN HalpReadHypervisorFrequency(_In_ ULONG Msr, _Out_ PULONG64 Frequency);

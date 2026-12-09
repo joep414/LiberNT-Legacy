@@ -1,5 +1,6 @@
 
 add_subdirectory(dxdiag)
+add_subdirectory(hal_apic)
 add_subdirectory(interop)
 add_subdirectory(kdnet)
 add_subdirectory(kbswitch)
