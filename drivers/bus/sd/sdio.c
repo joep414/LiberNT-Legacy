@@ -1222,6 +1222,7 @@ SdBusSdioEnumerateFunctions(
                 return Status;
 
             if ((HighSpeed & SDIO_SPEED_SHS) &&
+                !FdoExtension->NoHighSpeed &&
                 HostPdo->CardType == SdCardTypeSdio &&
                 (FdoExtension->HostCapabilities & SDHCI_CAP_HIGH_SPEED))
             {

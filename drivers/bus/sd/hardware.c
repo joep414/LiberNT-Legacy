@@ -908,6 +908,7 @@ SdBusHardwareAttach(
     static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
+    static const PCWSTR IntelQuarkIds[] = { L"VEN_8086&DEV_08A7" };
     PDEVICE_OBJECT Pdo;
     ULONG SupportedModes = 0;
     NTSTATUS Status;
@@ -940,6 +941,12 @@ SdBusHardwareAttach(
         DPRINT1("SdBusHardwareAttach: Genesys GL975x, 8 and 16-bit registers are read as 32-bit words\n");
         if (SdBusDeviceMatchesAnyId(Pdo, &GenesysGl975xIds[1], 1))
             SdBusGl9755ApplyPlatformConfig(FdoExtension);
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, IntelQuarkIds, RTL_NUMBER_OF(IntelQuarkIds)))
+    {
+        FdoExtension->NoHighSpeed = TRUE;
+        DPRINT1("SdBusHardwareAttach: Intel Quark X1000, keeping cards at default speed\n");
     }
 
     if (SdBusDeviceMatchesAnyId(Pdo, SpacemitK1Ids, RTL_NUMBER_OF(SpacemitK1Ids)))

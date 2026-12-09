@@ -413,15 +413,16 @@ SdBusInitializeController(
     Caps = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES);
     Caps2 = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES2);
     SdBusHardwareGetSlotCapabilities(FdoExtension, &Caps, &Caps2);
-    FdoExtension->Adma2Use64 = (FdoExtension->PciDevice &&
+    ASSERT(!(FdoExtension->Adma2ViaAdapter && FdoExtension->PciDevice));
+    if (!FdoExtension->PciDevice && !FdoExtension->Adma2ViaAdapter)
+        Caps &= ~SDHCI_CAP_ADMA2_SUPPORT;
+    FdoExtension->Adma2Use64 = ((Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
+                                !FdoExtension->Adma2ViaAdapter &&
                                 FdoExtension->SpecVersion >= SDHCI_SPEC_300 &&
-                                (Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
                                 (Caps & SDHCI_CAP_64BIT_SYSTEM_BUS));
     DPRINT("SDHCI: capabilities %08lx on a %s host, %s\n", Caps, FdoExtension->PciDevice ? "PCI" : "platform",
-            FdoExtension->Adma2Use64 ? "64-bit ADMA2" : "ADMA2 masked");
-    ASSERT(!(FdoExtension->Adma2ViaAdapter && FdoExtension->PciDevice));
-    if (!FdoExtension->Adma2Use64 && !FdoExtension->Adma2ViaAdapter)
-        Caps &= ~SDHCI_CAP_ADMA2_SUPPORT;
+            !(Caps & SDHCI_CAP_ADMA2_SUPPORT) ? "no ADMA2" :
+            FdoExtension->Adma2Use64 ? "64-bit ADMA2" : "32-bit ADMA2");
     FdoExtension->HostCapabilities = Caps;
     FdoExtension->HostCapabilities2 = Caps2;
     FdoExtension->NonRemovable =

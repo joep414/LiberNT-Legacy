@@ -77,6 +77,7 @@ typedef struct _FDO_EXTENSION {
     BOOLEAN NonRemovable;
     BOOLEAN DisableWriteProtect;
     BOOLEAN DwordReadsOnly;
+    BOOLEAN NoHighSpeed;
 
     /* Controller register model; the BCM2835 SDHost backend lives in sdhost.c */
     SDBUS_HOST_TYPE HostType;

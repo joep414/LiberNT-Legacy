@@ -1045,6 +1045,26 @@ FailReleaseSg:
     return STATUS_BUFFER_TOO_SMALL;
 }
 
+static VOID
+SdBusSetActivityLed(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ BOOLEAN On)
+{
+    UCHAR HostControl;
+
+    ASSERT(FdoExtension->HostType == SdBusHostSdhci);
+    HostControl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL);
+    if (On)
+    {
+        HostControl |= SDHCI_HC_LED_ON;
+    }
+    else
+    {
+        HostControl &= ~SDHCI_HC_LED_ON;
+    }
+    SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostControl);
+}
+
 /**
  * @brief Execute an SDHCI command with optional ADMA2, SDMA, or PIO data transfer.
  *
@@ -1220,6 +1240,8 @@ SdBusSendSdhciCommand(
         }
     }
 
+    SdBusSetActivityLed(FdoExtension, TRUE);
+
     /* Step 2: Clear pending command/data interrupt state for this new command */
     InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
     KeClearEvent(&FdoExtension->CommandEvent);
@@ -1384,8 +1406,11 @@ SdBusSendSdhciCommand(
             /* Write ADMA2 descriptor table physical address */
             SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW,
                             FdoExtension->Adma2TablePhysical.LowPart);
-            SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH,
-                            FdoExtension->Adma2Use64 ? (ULONG)FdoExtension->Adma2TablePhysical.HighPart : 0);
+            if (FdoExtension->Adma2Use64)
+            {
+                SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH,
+                                (ULONG)FdoExtension->Adma2TablePhysical.HighPart);
+            }
         }
         else if (TransferPath == SdTransferPathSdma)
         {
@@ -1703,6 +1728,8 @@ SdBusSendSdhciCommand(
     Status = STATUS_SUCCESS;
 
 Cleanup:
+    SdBusSetActivityLed(FdoExtension, FALSE);
+
     if (DirectDmaPrepared && IsRead)
     {
         /* A second invalidate discards lines speculatively refilled while a
@@ -2816,6 +2843,32 @@ SdBusRecoverDataState(
 }
 
 static NTSTATUS
+SdBusCheckWriteStatus(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PPDO_EXTENSION PdoExtension)
+{
+    ULONG Response = 0;
+    NTSTATUS Status;
+
+    Status = SdBusSendCommand(FdoExtension,
+                              SDCMD_SEND_STATUS,
+                              PdoExtension->RelativeAddress << 16,
+                              SDHCI_CMD_RESP_48 | SDHCI_CMD_CRC_CHECK | SDHCI_CMD_INDEX_CHECK,
+                              &Response);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Status = SdBusR1Status(Response);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("SdBusCheckWriteStatus: card reported write failure, R1 0x%08lx\n", Response);
+    }
+    return Status;
+}
+
+static NTSTATUS
 SdBusPrepareSdioDeviceCommand(
     _In_ PPDO_EXTENSION PdoExtension,
     _In_ PSDCMD_DESCRIPTOR CmdDesc,
@@ -3152,6 +3205,18 @@ SdBusHandleDeviceCommand(
         if (HasData)
         {
             SdBusRecoverDataState(FdoExtension, PdoExtension);
+        }
+    }
+
+    if (HasData &&
+        CmdDesc->TransferDirection == SDTD_WRITE &&
+        (CmdDesc->Cmd == SDCMD_WRITE_BLOCK || CmdDesc->Cmd == SDCMD_WRITE_MULTIPLE_BLOCK))
+    {
+        Status = SdBusCheckWriteStatus(FdoExtension, PdoExtension);
+        if (!NT_SUCCESS(Status))
+        {
+            SdBusRecoverDataState(FdoExtension, PdoExtension);
+            return Status;
         }
     }
 
