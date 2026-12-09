@@ -214,6 +214,19 @@ OslArchMapFirmwareRuntime(
     _In_ BOOLEAN Executable,
     _Out_ PULONGLONG VirtualStart);
 
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart);
+
+VOID
+OslPrepareDebugDevice(
+    _Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+
+VOID
+OslMapDebugDevice(VOID);
+
 VOID
 WinLdrSetupMachineDependent(
     _Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock);

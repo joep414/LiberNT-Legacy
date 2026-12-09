@@ -230,6 +230,15 @@ OslArchMapFirmwareRuntime(
            Arm64MapVirtualMemory(*VirtualStart, PhysicalStart, Size, Attributes);
 }
 
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart)
+{
+    return OslArchMapFirmwareRuntime(PhysicalStart, PageCount, TRUE, FALSE, VirtualStart);
+}
+
 VOID
 OslArchInitialize(VOID)
 {

@@ -22,6 +22,7 @@
 #define I386_COM_STATUS      5
 #define I386_COM_READY       0x20
 #define I386_COM_SPINS       0x10000
+#define I386_DEBUG_VA_SIZE   0x100000
 #define I386_HIBER_CODE      0x100
 #define I386_HIBER_STACK     0x100
 #define I386_HIBER_PAGES     0x100000
@@ -215,6 +216,51 @@ OslArchMapFirmwareRuntime(
     UNREFERENCED_PARAMETER(Executable);
     *VirtualStart = 0;
     return FALSE;
+}
+
+/* The HAL heap starts 1 MB into the HAL region; the debug device takes free pages below it */
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart)
+{
+    ULONG Base, Address, Found;
+    PHARDWARE_PTE Pte;
+
+    *VirtualStart = 0;
+    if (PageCount == 0 || PageCount > I386_DEBUG_VA_SIZE / MM_PAGE_SIZE ||
+        PhysicalStart + PageCount * MM_PAGE_SIZE > 0x100000000ULL)
+    {
+        return FALSE;
+    }
+
+    for (Base = MM_HAL_VA_START, Found = 0, Address = MM_HAL_VA_START;
+         Found < PageCount && Address < MM_HAL_VA_START + I386_DEBUG_VA_SIZE;
+         Address += MM_PAGE_SIZE)
+    {
+        Pte = I386GetPte(Address);
+        if (!Pte)
+            return FALSE;
+
+        if (Pte->Valid)
+        {
+            Base = Address + MM_PAGE_SIZE;
+            Found = 0;
+            continue;
+        }
+
+        Found++;
+    }
+
+    if (Found < PageCount ||
+        !I386MapPages(Base, (ULONG)PhysicalStart, (PFN_NUMBER)PageCount, TRUE))
+    {
+        return FALSE;
+    }
+
+    *VirtualStart = Base;
+    return TRUE;
 }
 
 TYPE_OF_MEMORY

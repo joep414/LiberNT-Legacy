@@ -328,6 +328,18 @@ OslArchAddConfiguration(
     PpcAddInputDevice(Bus, FALSE);
 }
 
+BOOLEAN
+OslArchMapDebugDevice(
+    _In_ ULONGLONG PhysicalStart,
+    _In_ ULONGLONG PageCount,
+    _Out_ PULONGLONG VirtualStart)
+{
+    UNREFERENCED_PARAMETER(PhysicalStart);
+    UNREFERENCED_PARAMETER(PageCount);
+    *VirtualStart = 0;
+    return FALSE;
+}
+
 TYPE_OF_MEMORY
 OslArchDescriptorType(
     _In_ PFN_NUMBER Page,
