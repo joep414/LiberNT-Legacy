@@ -268,7 +268,13 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
     PROPERTIES COMPILE_DEFINITIONS MSVCRT_BESSEL_ERRORS)
 if(ARCH STREQUAL "i386")
     set_property(SOURCE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
-        APPEND PROPERTY COMPILE_DEFINITIONS BESSEL_MAX_ZERO=msvcrt_bessel_max_zero)
+        APPEND PROPERTY COMPILE_DEFINITIONS BESSEL_MAX_ZERO=msvcrt_bessel_max_zero
+        _j0=__libm_sse2_core_j0 _j1=__libm_sse2_core_j1 _y0=__libm_sse2_core_y0 _y1=__libm_sse2_core_y1)
+    target_sources(msvcrt PRIVATE
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/i386/bessel_crt.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/i386/x87/bessel01.c)
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/i386/x87/bessel01.c
+        PROPERTIES COMPILE_DEFINITIONS "MSVCRT_BESSEL_ERRORS;BESSEL_MAX_ZERO=msvcrt_bessel_max_zero")
     if(NOT MSVC)
         set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")

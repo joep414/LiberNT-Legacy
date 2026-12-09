@@ -45,7 +45,7 @@ if(ARCH STREQUAL "i386")
         math/i386/cisqrt.c
         math/i386/ldexp.c
         math/i386/libm_sse2.c
-        math/i386/set_statfp.c
+        math/i386/_set_statfp.c
         math/libm_sse2/_handle_error.c
         math/libm_sse2/acos.c
         math/libm_sse2/asin.c
@@ -69,7 +69,7 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/i386/set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
+            math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
@@ -112,13 +112,42 @@ if(ARCH STREQUAL "i386")
         math/_hypotf.c
         math/fmod.c
         math/fmodf.c
+        math/i386/bessel_crt.c
+        math/i386/hyperbolic_crt.c
         math/i386/libm_crt.c
+        math/i386/x87/_handle_error.c
+        math/i386/x87/acos.c
+        math/i386/x87/bessel01.c
+        math/i386/x87/cosh.c
+        math/i386/x87/coshf.c
+        math/i386/x87/exp.c
+        math/i386/x87/ieee754_j0_y0.c
+        math/i386/x87/ieee754_j1_y1.c
+        math/i386/x87/ieee754_jn_yn.c
+        math/i386/x87/jn_yn.c
+        math/i386/x87/ldexp.c
+        math/i386/x87/log.c
+        math/i386/x87/log10.c
+        math/i386/x87/pow.c
+        math/i386/x87/remainder_piby2.c
+        math/i386/x87/sinh.c
+        math/i386/x87/sinhf.c
+        math/i386/x87/tanh.c
+        math/i386/x87/tanhf.c
+        math/i386/x87/trig.c
         math/ldexp.c
         math/logb.c
     )
+    set_source_files_properties(math/ldexp.c PROPERTIES COMPILE_DEFINITIONS ldexp=__libm_sse2_core_ldexp)
+    set_source_files_properties(math/bessel01.c PROPERTIES COMPILE_DEFINITIONS "_j0=__libm_sse2_core_j0;_j1=__libm_sse2_core_j1;_y0=__libm_sse2_core_y0;_y1=__libm_sse2_core_y1")
+    set_source_files_properties(math/libm_sse2/cosh.c PROPERTIES COMPILE_DEFINITIONS cosh=__libm_sse2_core_cosh)
+    set_source_files_properties(math/libm_sse2/coshf.c PROPERTIES COMPILE_DEFINITIONS coshf=__libm_sse2_core_coshf)
+    set_source_files_properties(math/libm_sse2/sinhf.c PROPERTIES COMPILE_DEFINITIONS sinhf=__libm_sse2_core_sinhf)
+    set_source_files_properties(math/libm_sse2/tanhf.c PROPERTIES COMPILE_DEFINITIONS tanhf=__libm_sse2_core_tanhf)
+    set_source_files_properties(math/jn_yn.c PROPERTIES COMPILE_DEFINITIONS "_jn=__libm_sse2_core_jn;_yn=__libm_sse2_core_yn")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/i386/libm_crt.c math/ldexp.c
+            math/ldexp.c
             math/ieee754/j0_y0.c math/ieee754/j1_y1.c math/ieee754/jn_yn.c
             math/bessel01.c math/jn_yn.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
@@ -369,10 +398,14 @@ else()
     set(sinh_overflow_flags "AMD_F_OVERFLOW")
     set(tanh_saturated_flags "0")
 endif()
-set_source_files_properties(math/libm_sse2/sinh.c
+set_source_files_properties(math/libm_sse2/sinh.c math/i386/x87/sinh.c
     PROPERTIES COMPILE_DEFINITIONS "SINH_OVERFLOW_FLAGS=${sinh_overflow_flags}")
-set_source_files_properties(math/libm_sse2/tanh.c
+set_source_files_properties(math/libm_sse2/tanh.c math/i386/x87/tanh.c
     PROPERTIES COMPILE_DEFINITIONS "TANH_SATURATED_FLAGS=${tanh_saturated_flags}")
+if(ARCH STREQUAL "i386")
+    set_property(SOURCE math/libm_sse2/sinh.c APPEND PROPERTY COMPILE_DEFINITIONS sinh=__libm_sse2_core_sinh)
+    set_property(SOURCE math/libm_sse2/tanh.c APPEND PROPERTY COMPILE_DEFINITIONS tanh=__libm_sse2_core_tanh)
+endif()
 
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})
 add_library(atan2 ${ATAN2_SOURCE} ${atan2_asm})

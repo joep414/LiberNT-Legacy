@@ -84,7 +84,19 @@ else()
 endif()
 set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1f.c
     PROPERTIES COMPILE_DEFINITIONS "EXPM1F_NARROW_ONLY_LIMIT=${expm1f_narrow_only_limit}")
-if(NOT ARCH STREQUAL "i386")
+if(ARCH STREQUAL "i386")
+    target_sources(ucrtbase PRIVATE i386/math_dispatch.c i386/x87_asinh.c i386/x87_erf.c i386/x87_erff.c i386/x87_expm1.c i386/x87_expm1f.c)
+    set_source_files_properties(i386/x87_asinh.c i386/x87_erf.c i386/x87_erff.c i386/x87_expm1.c i386/x87_expm1f.c
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_property(SOURCE i386/x87_expm1f.c PROPERTY COMPILE_DEFINITIONS "EXPM1F_NARROW_ONLY_LIMIT=${expm1f_narrow_only_limit}")
+    foreach(sse2_function asinh:asinh erf:erf erf:erfc erff:erff erff:erfcf expm1:expm1 expm1f:expm1f)
+        string(REPLACE ":" ";" sse2_function ${sse2_function})
+        list(GET sse2_function 0 sse2_file)
+        list(GET sse2_function 1 sse2_name)
+        set_property(SOURCE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/${sse2_file}.c
+            APPEND PROPERTY COMPILE_DEFINITIONS ${sse2_name}=__libm_sse2_core_${sse2_name})
+    endforeach()
+else()
     set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
         PROPERTIES COMPILE_DEFINITIONS "EXPM1_EXP_REPORT_LIMIT=-7.44034606813273060652e+02") # log(1.5 * 2^-1074)
 endif()
