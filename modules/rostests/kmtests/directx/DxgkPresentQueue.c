@@ -869,6 +869,15 @@ TestScanoutSize(VOID)
 }
 
 static VOID
+TestCommitKeepsPinnedSource(VOID)
+{
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(TRUE, FALSE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(TRUE, TRUE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(FALSE, TRUE), TRUE);
+    ok_eq_bool(DxgkVidPnCoreCommitKeepsPinnedSource(FALSE, FALSE), FALSE);
+}
+
+static VOID
 TestSourceFormatRank(VOID)
 {
     ok_eq_ulong(DXGK_VIDPN_CORE_FORMAT_A8R8G8B8, 21UL);
@@ -996,6 +1005,7 @@ START_TEST(DxgkPresentQueue)
     TestScanoutSize();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
+    TestCommitKeepsPinnedSource();
     TestSourceFormatRank();
     TestFlipToOtherAdapter();
 
