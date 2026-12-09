@@ -39,7 +39,7 @@ TRAP_ENTRY HalpIpiInterrupt, KI_PUSH_FAKE_ERROR_CODE
 
 PUBLIC _ApicSpuriousService
 _ApicSpuriousService:
-    iret
+    iretd
 
 #endif
 
