@@ -97,6 +97,7 @@ config OARCH_I386
     prompt "CPU instruction set"
     type choice
     var OARCH
+    value pentium    "Pentium (i586)"
     value i686       "Pentium Pro (i686)"
     value pentium4   "Pentium 4"
     default i686
@@ -104,6 +105,16 @@ config OARCH_I386
     help
       Oldest CPU the generated code must run on (the OARCH variable,
       passed as -march).
+
+config I386_SSE2
+    prompt "Require SSE2"
+    type bool
+    default y
+    depends ARCH=i386
+    help
+      Build the components that cannot choose between SSE2 and x87 code
+      at run time, such as Mesa, with SSE2. Turn this off for CPUs
+      without SSE2.
 
 config OARCH_ARM64
     prompt "CPU instruction set"
