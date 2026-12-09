@@ -38,6 +38,9 @@
 /* PSEH for SEH Support */
 #include <pseh/pseh2.h>
 
+#include "intsel.h"
+#include "vprange.h"
+
 #define TAG_VIDEO_PORT          'PDIV'
 #define TAG_VIDEO_PORT_BUFFER   '\0mpV'
 #define TAG_REQUEST_PACKET      'qRpV'
@@ -271,7 +274,8 @@ BOOLEAN NTAPI
 IntVideoPortSetupInterrupt(
    IN PDEVICE_OBJECT DeviceObject,
    IN PVIDEO_PORT_DRIVER_EXTENSION DriverExtension,
-   IN PVIDEO_PORT_CONFIG_INFO ConfigInfo);
+   IN PVIDEO_PORT_CONFIG_INFO ConfigInfo,
+   IN const VP_INTERRUPT_REPORT *BeforeFind);
 
 /* resource.c */
 

@@ -813,6 +813,8 @@ VideoPortGetAccessRanges(
     ULONG ListSize;
     PIO_RESOURCE_REQUIREMENTS_LIST ResReqList;
     BOOLEAN DeviceAndVendorFound = FALSE;
+    PVIDEO_ACCESS_RANGE AssignedLegacyRanges = NULL;
+    ULONG AssignedLegacyRangeCount = 0;
 
     TRACE_(VIDEOPRT, "VideoPortGetAccessRanges(%d, %p, %d, %p)\n",
         NumRequestedResources, RequestedResources, NumAccessRanges, AccessRanges);
@@ -841,6 +843,15 @@ VideoPortGetAccessRanges(
     if (NumRequestedResources == 0)
     {
         AllocatedResources = DeviceExtension->AllocatedResources;
+        if (AllocatedResources != NULL &&
+            DeviceExtension->PhysicalDeviceObject != NULL &&
+            !NT_SUCCESS(IntVideoPortGetLegacyResources(DriverExtension,
+                                                       DeviceExtension,
+                                                       &AssignedLegacyRanges,
+                                                       &AssignedLegacyRangeCount)))
+        {
+            AssignedLegacyRangeCount = 0;
+        }
         if (AllocatedResources == NULL &&
             DeviceExtension->AdapterInterfaceType == PCIBus)
         {
@@ -1033,6 +1044,22 @@ VideoPortGetAccessRanges(
          Descriptor < FullList->PartialResourceList.PartialDescriptors + FullList->PartialResourceList.Count;
          Descriptor++)
     {
+        if ((Descriptor->Type == CmResourceTypeMemory &&
+             VpIsLegacyAccessRange(FALSE,
+                                   Descriptor->u.Memory.Start.QuadPart,
+                                   Descriptor->u.Memory.Length,
+                                   AssignedLegacyRanges,
+                                   AssignedLegacyRangeCount)) ||
+            (Descriptor->Type == CmResourceTypePort &&
+             VpIsLegacyAccessRange(TRUE,
+                                   Descriptor->u.Port.Start.QuadPart,
+                                   Descriptor->u.Port.Length,
+                                   AssignedLegacyRanges,
+                                   AssignedLegacyRangeCount)))
+        {
+            continue;
+        }
+
         if ((Descriptor->Type == CmResourceTypeMemory ||
              Descriptor->Type == CmResourceTypePort) &&
             AssignedCount >= NumAccessRanges)

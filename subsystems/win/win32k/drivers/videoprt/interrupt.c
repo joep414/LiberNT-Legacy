@@ -45,12 +45,17 @@ BOOLEAN NTAPI
 IntVideoPortSetupInterrupt(
    IN PDEVICE_OBJECT DeviceObject,
    IN PVIDEO_PORT_DRIVER_EXTENSION DriverExtension,
-   IN PVIDEO_PORT_CONFIG_INFO ConfigInfo)
+   IN PVIDEO_PORT_CONFIG_INFO ConfigInfo,
+   IN const VP_INTERRUPT_REPORT *BeforeFind)
 {
    NTSTATUS Status;
    PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension;
+   VP_INTERRUPT_REPORT AfterFind;
 
    DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+   AfterFind.Present = DeviceExtension->InterruptPresent;
+   AfterFind.Level = ConfigInfo->BusInterruptLevel;
+   AfterFind.Vector = ConfigInfo->BusInterruptVector;
 
    /*
     * MSDN documentation for VIDEO_PORT_CONFIG_INFO states: "If a miniport driver's
@@ -60,10 +65,9 @@ IntVideoPortSetupInterrupt(
     * BusInterruptLevel to zero.
     */
 
-   if (DriverExtension->InitializationData.HwInterrupt != NULL &&
-       (DeviceExtension->InterruptPresent ||
-        ConfigInfo->BusInterruptLevel != 0 ||
-        ConfigInfo->BusInterruptVector != 0))
+   if (VpShouldConnectInterrupt(DriverExtension->InitializationData.HwInterrupt != NULL,
+                                BeforeFind,
+                                &AfterFind))
    {
       ULONG InterruptVector;
       KIRQL Irql;
