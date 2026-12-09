@@ -45,7 +45,7 @@ if(ARCH STREQUAL "i386")
         math/i386/cisqrt.c
         math/i386/ldexp.c
         math/i386/libm_sse2.c
-        math/amd64/_set_statfp.c
+        math/i386/_set_statfp.c
         math/libm_sse2/_handle_error.c
         math/libm_sse2/acos.c
         math/libm_sse2/asin.c
@@ -69,7 +69,7 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/amd64/_set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
+            math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
@@ -111,12 +111,31 @@ if(ARCH STREQUAL "i386")
         math/fmod.c
         math/fmodf.c
         math/i386/libm_crt.c
+        math/i386/x87/_handle_error.c
+        math/i386/x87/acos.c
+        math/i386/x87/exp.c
+        math/i386/x87/ieee754_j0_y0.c
+        math/i386/x87/ieee754_j1_y1.c
+        math/i386/x87/ieee754_jn_yn.c
+        math/i386/x87/j0_y0.c
+        math/i386/x87/j1_y1.c
+        math/i386/x87/jn_yn.c
+        math/i386/x87/ldexp.c
+        math/i386/x87/log.c
+        math/i386/x87/log10.c
+        math/i386/x87/pow.c
+        math/i386/x87/remainder_piby2.c
+        math/i386/x87/trig.c
         math/ldexp.c
         math/logb.c
     )
+    set_source_files_properties(math/ldexp.c PROPERTIES COMPILE_DEFINITIONS ldexp=__libm_sse2_core_ldexp)
+    set_source_files_properties(math/j0_y0.c PROPERTIES COMPILE_DEFINITIONS "_j0=__libm_sse2_core_j0;_y0=__libm_sse2_core_y0")
+    set_source_files_properties(math/j1_y1.c PROPERTIES COMPILE_DEFINITIONS "_j1=__libm_sse2_core_j1;_y1=__libm_sse2_core_y1")
+    set_source_files_properties(math/jn_yn.c PROPERTIES COMPILE_DEFINITIONS "_jn=__libm_sse2_core_jn;_yn=__libm_sse2_core_yn")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/i386/libm_crt.c math/ldexp.c
+            math/ldexp.c
             math/ieee754/j0_y0.c math/ieee754/j1_y1.c math/ieee754/jn_yn.c
             math/j0_y0.c math/j1_y1.c math/jn_yn.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")

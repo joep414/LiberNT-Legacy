@@ -108,7 +108,11 @@ double FN_PROTOTYPE(acos)(double x)
     { /* Transform y into the range [0,0.5) */
       r = 0.5*(1.0 - y);
       /* VC++ intrinsic call */
+#if defined(__SSE2__) || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
       _mm_store_sd(&s, _mm_sqrt_sd(_mm_setzero_pd(), _mm_load_sd(&r)));
+#else
+      __asm__("fsqrt" : "=t"(s) : "0"(r));
+#endif
       y = s;
     }
   else
