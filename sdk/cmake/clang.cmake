@@ -167,8 +167,14 @@ endif()
 if(LTCG)
     # Thin is the one that scales: each module keeps its own summary, so a
     # link reads what it needs instead of the whole program at once.
-    add_compile_options(-flto=thin)
-    add_link_options(-flto=thin)
+    if(ARCH STREQUAL "i386")
+        # i386 ThinLTO in lld drops an export foo when the DLL also exports _foo.
+        add_compile_options(-flto)
+        add_link_options(-flto)
+    else()
+        add_compile_options(-flto=thin)
+        add_link_options(-flto=thin)
+    endif()
 endif()
 
 if(ARCH STREQUAL "i386")
