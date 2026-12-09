@@ -91,6 +91,12 @@ def main():
     if selected is None:
         parser.error(f'--reactos-build is configured for {arch}, which has no runtime recipe here')
     triple, processor, builtins_name, machine_flags, builtins_options = selected
+    if cache.get('OARCH'):
+        if arch == 'ppc':
+            machine_flags += f' -mcpu={cache["OARCH"]}'
+        else:
+            machine_flags += f' -march={cache["OARCH"]} -mtune={cache.get("TUNE") or "generic"}'
+        machine_flags = machine_flags.lstrip()
     toolchain = (args.toolchain or Path(cache['REACTOS_CLANG_LLVM_MINGW_ROOT'])).resolve()
     llvm = (args.llvm_source or Path(os.environ.get('REACTOS_LLVM_SOURCE') or toolchain / 'src/llvm-project')).resolve()
     prefix = (args.prefix or build / f'{arch}-cxx-runtime').resolve()
