@@ -8,6 +8,7 @@
 
 #include <ntoskrnl.h>
 #include <xmmintrin.h>
+#include "p5errata.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -207,7 +208,7 @@ KiGetFeatureBits(VOID)
                 KiCpuId(&DummyCpuInfo, 1);
                 Prcb->UpdateSignature.QuadPart = __readmsr(0x8B);
             }
-            else if (Prcb->CpuType == 5)
+            else if (KiIsPentiumLockErrataPresent(Prcb->CpuType, Prcb->CpuStep))
             {
                 /* On P5, enable workaround for the LOCK errata. */
                 KiI386PentiumLockErrataPresent = TRUE;
