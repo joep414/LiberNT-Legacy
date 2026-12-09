@@ -162,9 +162,37 @@ static VOID KeQueryNodeActiveAffinityTest(VOID)
     ExFreePoolWithTag(Groups, 'PrcK');
 }
 
+#if defined(_M_IX86) || defined(_M_AMD64)
+static VOID KeQuarkGlobalPageTest(VOID)
+{
+    INT Regs[4];
+    ULONG Signature;
+    CCHAR Processor;
+
+    __cpuid(Regs, 0);
+    if (skip(Regs[1] == 'uneG' && Regs[3] == 'Ieni' && Regs[2] == 'letn', "Not an Intel CPU\n"))
+        return;
+
+    __cpuid(Regs, 1);
+    Signature = (ULONG)Regs[0];
+    if (skip((Signature & 0x0FF0) == 0x0590, "Not a Quark X1000 (signature 0x%lx)\n", Signature))
+        return;
+
+    for (Processor = 0; Processor < KeNumberProcessors; ++Processor)
+    {
+        KeSetSystemAffinityThread((KAFFINITY)1 << Processor);
+        ok(!(__readcr4() & CR4_PGE), "CR4.PGE set on processor %d\n", Processor);
+        KeRevertToUserAffinityThread();
+    }
+}
+#endif
+
 START_TEST(KeProcessor)
 {
     KeStallExecutionProcessorTest();
     KeQueryLogicalProcessorRelationshipTest();
     KeQueryNodeActiveAffinityTest();
+#if defined(_M_IX86) || defined(_M_AMD64)
+    KeQuarkGlobalPageTest();
+#endif
 }

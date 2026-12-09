@@ -225,6 +225,12 @@ KiGetFeatureBits(VOID)
                 CpuInfo.Edx &= ~0x800;
             }
 
+            /* Quark X1000 must reload CR3 to flush a global TLB entry (Quark Core developer manual 6.4.11). */
+            if ((CpuInfo.Eax & 0x0FF0) == 0x0590)
+            {
+                CpuInfo.Edx &= ~X86_FEATURE_PGE;
+            }
+
             break;
 
         case CPU_AMD:
