@@ -62,6 +62,7 @@ typedef struct
     SD_HOST_TYPE HostType;
     BOOLEAN PciDevice;
     BOOLEAN DwordReadsOnly;
+    BOOLEAN NoHighSpeed;
     BOOLEAN Adma2ViaAdapter;
     BOOLEAN Adma2NoZeroLengthDescriptor;
     BOOLEAN Adma2Use64;
