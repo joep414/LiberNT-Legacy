@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ServiceResume(void);
 extern void func_WireAddresses(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ServiceResume", func_ServiceResume },
     { "WireAddresses", func_WireAddresses },
     { 0, 0 }
 };
