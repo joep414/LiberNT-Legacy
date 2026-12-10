@@ -7,6 +7,7 @@
 
 #include <bl.h>
 #include <gui.h>
+#include <blstartup.h>
 
 #define BM_MAX_ENTRIES     GUI_MAX_ENTRIES
 #define BM_EXTRA_ITEMS     3

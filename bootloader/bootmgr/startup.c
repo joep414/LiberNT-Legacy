@@ -7,12 +7,12 @@
 
 #include <bl.h>
 #include <gui.h>
+#include <blstartup.h>
 
-#define BM_PROFILE_DEBUGGING          1
-#ifdef REMOTE_ASSISTANCE
-#define BM_PROFILE_REMOTE_DEBUGGING   2
+#if defined(OSL_HAS_LIBERNT_DEBUGGER) || defined(OSL_HAS_WINDBG)
+#define BM_HAS_PORT_PROFILES
+#define BM_PROFILE_CHOOSE_PORT MAXULONG
 #endif
-#define BM_PROFILE_ISOLATED_DEBUGGING 3
 
 static PCSTR BmStartupNames[] =
 {
@@ -20,6 +20,9 @@ static PCSTR BmStartupNames[] =
     "Safe mode with networking",
     "Debugging",
     "Debugging (isolated)",
+#ifdef BM_HAS_PORT_PROFILES
+    "Debugging on one port",
+#endif
 #ifdef REMOTE_ASSISTANCE
     "Remote assistance"
 #endif
@@ -36,6 +39,10 @@ static PCSTR BmStartupDescriptions[] =
     "Like Debugging but LiberNT only opens the disk it starts from. Other disks stay offline and "
     "read-only even if you plug them in later. Nothing on them can be read or changed. When "
     "LiberNT runs from memory it opens no disk at all.",
+#ifdef BM_HAS_PORT_PROFILES
+    "Starts LiberNT with the kernel debugger on the one port you choose next: the serial port, the "
+    "network cable, the screen or a log file, or with WinDbg on the serial port.",
+#endif
 #ifdef REMOTE_ASSISTANCE
     "Lets a LiberNT maintainer connect to this computer to help you. The debugger joins the "
     "network and opens an encrypted session. The key to join it shows on the screen. Anyone "
@@ -49,6 +56,9 @@ static const ULONG BmStartupProfiles[] =
     BM_PROFILE_SAFE_MODE_NETWORK,
     BM_PROFILE_DEBUGGING,
     BM_PROFILE_ISOLATED_DEBUGGING,
+#ifdef BM_HAS_PORT_PROFILES
+    BM_PROFILE_CHOOSE_PORT,
+#endif
 #ifdef REMOTE_ASSISTANCE
     BM_PROFILE_REMOTE_DEBUGGING
 #endif
@@ -56,6 +66,53 @@ static const ULONG BmStartupProfiles[] =
 
 C_ASSERT(RTL_NUMBER_OF(BmStartupNames) == RTL_NUMBER_OF(BmStartupProfiles));
 C_ASSERT(RTL_NUMBER_OF(BmStartupDescriptions) == RTL_NUMBER_OF(BmStartupProfiles));
+
+#ifdef BM_HAS_PORT_PROFILES
+static PCSTR BmPortNames[] =
+{
+#ifdef OSL_HAS_LIBERNT_DEBUGGER
+    "Debugging: serial port",
+    "Debugging: network cable",
+    "Debugging: screen",
+    "Debugging: log file",
+#endif
+#ifdef OSL_HAS_WINDBG
+    "Debugging: WinDbg on the serial port",
+#endif
+};
+
+static PCSTR BmPortDescriptions[] =
+{
+#ifdef OSL_HAS_LIBERNT_DEBUGGER
+    "Starts LiberNT with the kernel debugger on the first serial port only. A terminal at the other "
+    "end of the cable shows the log and can break in.",
+    "Starts LiberNT with the kernel debugger on the network cable only, without encryption. Anyone on "
+    "that cable can read the log and break in. Use a dedicated cable.",
+    "Starts LiberNT with the kernel debugger showing its log on the screen only.",
+    "Starts LiberNT with the kernel debugger writing its log to a file only.",
+#endif
+#ifdef OSL_HAS_WINDBG
+    "Starts LiberNT for WinDbg on the first serial port. WinDbg at the other end of the cable "
+    "connects with -k com.",
+#endif
+};
+
+static const ULONG BmPortProfiles[] =
+{
+#ifdef OSL_HAS_LIBERNT_DEBUGGER
+    BM_PROFILE_SERIAL_DEBUGGING,
+    BM_PROFILE_NETWORK_DEBUGGING,
+    BM_PROFILE_SCREEN_DEBUGGING,
+    BM_PROFILE_FILE_DEBUGGING,
+#endif
+#ifdef OSL_HAS_WINDBG
+    BM_PROFILE_WINDBG_SERIAL,
+#endif
+};
+
+C_ASSERT(RTL_NUMBER_OF(BmPortNames) == RTL_NUMBER_OF(BmPortProfiles));
+C_ASSERT(RTL_NUMBER_OF(BmPortDescriptions) == RTL_NUMBER_OF(BmPortProfiles));
+#endif
 
 PCSTR
 BmStartupName(
@@ -69,8 +126,58 @@ BmStartupName(
             return BmStartupNames[i];
     }
 
+#ifdef BM_HAS_PORT_PROFILES
+    for (i = 0; i < RTL_NUMBER_OF(BmPortProfiles); i++)
+    {
+        if (BmPortProfiles[i] == Profile)
+            return BmPortNames[i];
+    }
+#endif
+
     return NULL;
 }
+
+#ifdef BM_HAS_PORT_PROFILES
+static
+BOOLEAN
+BmChooseDebugPort(
+    _In_ BOOLEAN Graphical,
+    _Out_ PULONG Profile)
+{
+    PCSTR Names[RTL_NUMBER_OF(BmPortProfiles) + 1];
+    PCSTR Descriptions[RTL_NUMBER_OF(BmPortProfiles) + 1] = { NULL };
+    ULONG Choice = 0, i;
+    BOOLEAN Chosen;
+
+    for (i = 0; i < RTL_NUMBER_OF(BmPortProfiles); i++)
+    {
+        Names[i] = BmPortNames[i];
+        Descriptions[i] = BmPortDescriptions[i];
+    }
+
+    Names[i] = "Back";
+
+    if (Graphical)
+    {
+        UiMenuDescriptions = Descriptions;
+        Chosen = UiDisplayMenu("Debugging on one port", NULL, Names, RTL_NUMBER_OF(BmPortProfiles) + 1,
+                               0, -1, &Choice, TRUE, NULL, NULL);
+        UiMenuDescriptions = NULL;
+        if (!Chosen)
+            return FALSE;
+    }
+    else if (!BmUiStartupSettings(Names, Descriptions, RTL_NUMBER_OF(BmPortProfiles), &Choice))
+    {
+        return FALSE;
+    }
+
+    if (Choice >= RTL_NUMBER_OF(BmPortProfiles))
+        return FALSE;
+
+    *Profile = BmPortProfiles[Choice];
+    return TRUE;
+}
+#endif
 
 BOOLEAN
 BmEditBootOptions(
@@ -161,6 +268,10 @@ BmChooseStartupSettings(
 
     if (Choice < RTL_NUMBER_OF(BmStartupProfiles))
     {
+#ifdef BM_HAS_PORT_PROFILES
+        if (BmStartupProfiles[Choice] == BM_PROFILE_CHOOSE_PORT)
+            return BmChooseDebugPort(Graphical, &Startup->Profile);
+#endif
         Startup->Profile = BmStartupProfiles[Choice];
         return TRUE;
     }
