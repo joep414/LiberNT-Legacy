@@ -4,6 +4,7 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/ntos/kd64)
 
 list(APPEND SOURCE
+    ServiceResume.c
     WireAddresses.c
     testlist.c)
 

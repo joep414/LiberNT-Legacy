@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "kdpriv.h"
+#include "kdresume.h"
 #include "../kd/kd.h"
 #define NDEBUG
 #include <debug.h>
@@ -40,9 +41,10 @@ KdpDebugService(
 static
 VOID
 KdpStepPastServiceBreakpoint(
-    _Inout_ PCONTEXT Context)
+    _Inout_ PCONTEXT Context,
+    _In_ ULONG_PTR ReportedPc)
 {
-    KeSetContextPc(Context, KeGetContextPc(Context) + KD_BREAKPOINT_SIZE);
+    KeSetContextPc(Context, KdpServiceResumePc(ReportedPc, KeGetContextPc(Context), KD_BREAKPOINT_SIZE));
 }
 
 /*
@@ -184,6 +186,7 @@ KdpTrap(
     ULONG Level;
     NTSTATUS Status;
     USHORT Length;
+    ULONG_PTR ReportedPc = KeGetContextPc(ContextRecord);
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -202,7 +205,7 @@ KdpTrap(
 
             /* The caller reads what came of it where a return value goes */
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)Status);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         case BREAKPOINT_PROMPT:
@@ -226,7 +229,7 @@ KdpTrap(
                                ExceptionFrame);
 
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)Length);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         case BREAKPOINT_LOAD_SYMBOLS:
@@ -241,7 +244,7 @@ KdpTrap(
                       ExceptionFrame);
 
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)STATUS_SUCCESS);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         case BREAKPOINT_COMMAND_STRING:
@@ -254,7 +257,7 @@ KdpTrap(
                              ExceptionFrame);
 
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)STATUS_SUCCESS);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         default:
@@ -299,6 +302,7 @@ KdpStub(
     ULONG Level;
     STRING Output;
     NTSTATUS PrintStatus = STATUS_DEVICE_NOT_CONNECTED;
+    ULONG_PTR ReportedPc = KeGetContextPc(ContextRecord);
 
     UNREFERENCED_PARAMETER(TrapFrame);
     UNREFERENCED_PARAMETER(ExceptionFrame);
@@ -331,14 +335,14 @@ KdpStub(
             }
 
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)PrintStatus);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         case BREAKPOINT_PROMPT:
 
             /* Nothing can be read back, so nothing was read */
             KeSetContextReturnRegister(ContextRecord, 0);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         case BREAKPOINT_LOAD_SYMBOLS:
@@ -346,7 +350,7 @@ KdpStub(
         case BREAKPOINT_COMMAND_STRING:
 
             KeSetContextReturnRegister(ContextRecord, (ULONG_PTR)STATUS_SUCCESS);
-            KdpStepPastServiceBreakpoint(ContextRecord);
+            KdpStepPastServiceBreakpoint(ContextRecord, ReportedPc);
             return TRUE;
 
         default:
