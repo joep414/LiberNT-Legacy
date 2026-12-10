@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
+#include "kdwire.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -22,32 +23,6 @@ static DBGKD_ANY_WAIT_STATE_CHANGE KdpStateChange;
 static CHAR KdpStateChangeData[KDP_MSG_BUFFER_SIZE];
 
 /* PRIVATE FUNCTIONS **********************************************************/
-
-/*
- * Puts an exception into the shape the host reads, whatever this kernel's
- * pointer width is.
- */
-static
-VOID
-KdpExceptionRecordToWire(
-    _In_ PEXCEPTION_RECORD Record,
-    _Out_ PEXCEPTION_RECORD64 Wire)
-{
-    ULONG Index;
-
-    Wire->ExceptionCode = Record->ExceptionCode;
-    Wire->ExceptionFlags = Record->ExceptionFlags;
-    Wire->ExceptionRecord = (ULONG64)(ULONG_PTR)Record->ExceptionRecord;
-    Wire->ExceptionAddress = (ULONG64)(ULONG_PTR)Record->ExceptionAddress;
-    Wire->NumberParameters = Record->NumberParameters;
-    Wire->__unusedAlignment = 0;
-
-    for (Index = 0; Index < EXCEPTION_MAXIMUM_PARAMETERS; Index++)
-    {
-        Wire->ExceptionInformation[Index] =
-            (ULONG64)Record->ExceptionInformation[Index];
-    }
-}
 
 /*
  * Sends the answer to one request. The header always goes back, so that the
@@ -86,13 +61,13 @@ KdpSetCommonState(
 
     KdpZeroMemory(WaitStateChange, sizeof(DBGKD_ANY_WAIT_STATE_CHANGE));
 
-    ProgramCounter = (ULONG64)(ULONG_PTR)KeGetContextPc(Context);
+    ProgramCounter = KdpWireAddress(KeGetContextPc(Context));
 
     WaitStateChange->NewState = NewState;
     WaitStateChange->ProcessorLevel = KeProcessorLevel;
     WaitStateChange->Processor = (USHORT)KeGetCurrentPrcb()->Number;
     WaitStateChange->NumberProcessors = KeProcessorCount;
-    WaitStateChange->Thread = (ULONG64)(ULONG_PTR)KeGetCurrentThread();
+    WaitStateChange->Thread = KdpWireAddress(KeGetCurrentThread());
     WaitStateChange->ProgramCounter = ProgramCounter;
 
     /*
@@ -488,8 +463,7 @@ KdpReportLoadSymbolsStateChange(
         KdpSetCommonState(DbgKdLoadSymbolsStateChange, Context, WaitStateChange);
 
         WaitStateChange->u.LoadSymbols.UnloadSymbols = Unload;
-        WaitStateChange->u.LoadSymbols.BaseOfDll =
-            (ULONG64)(ULONG_PTR)SymbolInfo->BaseOfDll;
+        WaitStateChange->u.LoadSymbols.BaseOfDll = KdpWireAddress(SymbolInfo->BaseOfDll);
         WaitStateChange->u.LoadSymbols.ProcessId = SymbolInfo->ProcessId;
         WaitStateChange->u.LoadSymbols.CheckSum = SymbolInfo->CheckSum;
         WaitStateChange->u.LoadSymbols.SizeOfImage = SymbolInfo->SizeOfImage;
