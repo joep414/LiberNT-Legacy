@@ -183,12 +183,12 @@ typedef union _ULPTR64
     ULONG64 ptr64;
 } ULPTR64;
 #define ULPTR64_INITIALIZER(Pointer) { (ULONG_PTR)(Pointer) }
-#define ULPTR64_VALUE(Pointer) ((ULPTR64){ (ULONG_PTR)(Pointer) })
+#define ULPTR64_VALUE(Pointer) ((ULPTR64){ .ptr64 = (ULONG64)(LONG64)(LONG_PTR)(Pointer) })
 #else
 // #define ULPTR64 PVOID64
 #define ULPTR64 ULONG64
 #define ULPTR64_INITIALIZER(Pointer) ((ULONG64)(ULONG_PTR)(Pointer))
-#define ULPTR64_VALUE(Pointer) ((ULONG64)(ULONG_PTR)(Pointer))
+#define ULPTR64_VALUE(Pointer) ((ULONG64)(LONG64)(LONG_PTR)(Pointer))
 #endif
 
 typedef struct _KDDEBUGGER_DATA64

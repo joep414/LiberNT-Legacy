@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
+#include "kdwire.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -183,13 +184,14 @@ KdpPublishVersion(
     }
 
     KdVersionBlock.MinorVersion = (USHORT)(NtBuildNumber & 0xFFFF);
-    KdVersionBlock.KernBase = (ULONG64)KernelBase;
-    KdVersionBlock.PsLoadedModuleList = (ULONG64)(ULONG_PTR)&PsLoadedModuleList;
-    KdVersionBlock.DebuggerDataList = (ULONG64)(ULONG_PTR)&KdpDebuggerDataListHead;
+    KdVersionBlock.KernBase = KdpWireAddress(KernelBase);
+    KdVersionBlock.PsLoadedModuleList = KdpWireAddress(&PsLoadedModuleList);
+    KdVersionBlock.DebuggerDataList = KdpWireAddress(&KdpDebuggerDataListHead);
 
     KdDebuggerDataBlock.KernBase = KdVersionBlock.KernBase;
     KdDebuggerDataBlock.BreakpointWithStatus =
         ULPTR64_VALUE(DbgBreakPointWithStatus);
+    KdpWireDebuggerData(&KdDebuggerDataBlock);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
