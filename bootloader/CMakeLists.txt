@@ -6,11 +6,11 @@
 ##
 
 if(KDBG AND NOT _WINKD_)
-    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+    set_property(SOURCE winload/main.c bootmgr/startup.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
 endif()
 if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
    NOT KD_DEBUGGER STREQUAL "NONE")
-    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
+    set_property(SOURCE winload/main.c bootmgr/startup.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
 endif()
 
 include_directories(BEFORE include)
