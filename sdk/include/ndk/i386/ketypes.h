@@ -286,6 +286,14 @@ typedef enum
 #define IPI_PACKET_READY        8
 #define IPI_SYNCH_REQUEST       16
 
+// KPRCB::IpiFrozen values, as the WinDbg !ipi extension names them
+#define IPI_FROZEN_STATE_RUNNING 0
+#define IPI_FROZEN_STATE_FROZEN 2
+#define IPI_FROZEN_STATE_THAW 3
+#define IPI_FROZEN_STATE_OWNER 4
+#define IPI_FROZEN_STATE_TARGET_FREEZE 5
+#define IPI_FROZEN_FLAG_ACTIVE 0x20
+
 //
 // PRCB Flags
 //

@@ -5,6 +5,7 @@ include_directories(
 
 list(APPEND SOURCE
     PentiumLockErrata.c
+    FreezeOwner.c
     testlist.c)
 
 add_executable(ke_i386_unittest ${SOURCE})
