@@ -8,15 +8,28 @@
 /* INCLUDES *******************************************************************/
 
 #include <ntoskrnl.h>
+#include "freezeowner.h"
 #define NDEBUG
 #include <debug.h>
+
+static PVOID volatile KiFreezeOwner;
 
 VOID
 NTAPI
 KxFreezeExecution(
     VOID)
 {
-    UNIMPLEMENTED;
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    KAFFINITY Targets;
+
+    ASSERT((__readeflags() & EFLAGS_INTERRUPT_MASK) == 0);
+
+    while (!KiTryAcquireFreezeOwner(Prcb, &Prcb->IpiFrozen, &KiFreezeOwner))
+        YieldProcessor();
+
+    Targets = KiFreezeTargets(KeActiveProcessors.Bitmap[0], Prcb->SetMember);
+    /* TODO: send IPI_FREEZE to Targets and wait for them once i386 starts other processors */
+    ASSERT(Targets == 0);
 }
 
 VOID
@@ -24,7 +37,11 @@ NTAPI
 KxThawExecution(
     VOID)
 {
-    UNIMPLEMENTED;
+    PKPRCB Prcb = KeGetCurrentPrcb();
+
+    ASSERT((__readeflags() & EFLAGS_INTERRUPT_MASK) == 0);
+
+    KiReleaseFreezeOwner(Prcb, &Prcb->IpiFrozen, &KiFreezeOwner);
 }
 
 BOOLEAN
@@ -32,8 +49,7 @@ NTAPI
 KxIsFreezeOwner(
     _In_ PKPRCB Prcb)
 {
-    UNREFERENCED_PARAMETER(Prcb);
-    return FALSE;
+    return KiFreezeOwner == (PVOID)Prcb;
 }
 
 KCONTINUE_STATUS
@@ -41,6 +57,7 @@ NTAPI
 KxSwitchKdProcessor(
     _In_ ULONG ProcessorIndex)
 {
-    UNIMPLEMENTED;
-    return ContinueError;
+    PKPRCB Prcb = KeGetCurrentPrcb();
+
+    return KiSwitchFreezeOwner(Prcb, &Prcb->IpiFrozen, KiFreezeOwner, Prcb->Number, ProcessorIndex);
 }
