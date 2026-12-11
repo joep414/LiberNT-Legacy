@@ -1530,6 +1530,12 @@ IopResDbCheckBootDescriptor(
     _In_opt_ PVOID Claimant);
 
 BOOLEAN
+IopResDbCheckLegacyDescriptor(
+    _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
+    _In_opt_ PDEVICE_NODE CandidateOwner,
+    _In_opt_ PVOID Claimant);
+
+BOOLEAN
 IopResDbGetDecodingWindows(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ UCHAR Type,

@@ -10,6 +10,7 @@
 #include "../pnpio.h"
 #include <libernt/hal/msi.h>
 #include <libernt/drivers/cmreslist.h>
+#include "pnplegacy.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -737,6 +738,18 @@ IopReportNoSetting(
         DPRINT1("PnP: rejected memory requirement min=0x%I64x max=0x%I64x length=0x%I64x alignment=0x%I64x flags=0x%x boot=%p\n",
                 Minimum, Maximum, Length, Alignment, Requirement->Flags, DeviceNode != NULL ? DeviceNode->BootResources : NULL);
     }
+    else if (Requirement->Type == CmResourceTypePort)
+    {
+        DPRINT1("PnP: rejected port requirement min=0x%I64x max=0x%I64x length=0x%lx alignment=0x%lx flags=0x%x share=%u\n",
+                Requirement->u.Port.MinimumAddress.QuadPart, Requirement->u.Port.MaximumAddress.QuadPart,
+                Requirement->u.Port.Length, Requirement->u.Port.Alignment, Requirement->Flags, Requirement->ShareDisposition);
+    }
+    else if (Requirement->Type == CmResourceTypeInterrupt)
+    {
+        DPRINT1("PnP: rejected interrupt requirement min=0x%lx max=0x%lx flags=0x%x share=%u\n",
+                Requirement->u.Interrupt.MinimumVector, Requirement->u.Interrupt.MaximumVector,
+                Requirement->Flags, Requirement->ShareDisposition);
+    }
 }
 
 /* A bridge window the processor cannot address holds no device on this system */
@@ -946,6 +959,7 @@ IopPickOneDescriptor(
                                             (KAFFINITY)-1 : Descriptor->u.Interrupt.Affinity,
                                         &LineAffinity))
         {
+            IopReportNoSetting(Requirement, DeviceNode);
             return STATUS_CONFLICTING_ADDRESSES;
         }
 
@@ -966,6 +980,23 @@ IopPickOneDescriptor(
         IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
     {
         return STATUS_SUCCESS;
+    }
+
+    if (IopIsFixedLegacyRequirement(Requirement->Type,
+                                    (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart,
+                                    (ULONGLONG)Requirement->u.Generic.MaximumAddress.QuadPart,
+                                    Requirement->u.Generic.Length))
+    {
+        ASSERT((ULONGLONG)Descriptor->u.Generic.Start.QuadPart == (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart);
+
+        if (!IopResDbCheckLegacyDescriptor(Descriptor, DeviceNode, Claimant) &&
+            !IopResDbConflictsWithChosen(Descriptor, DeviceNode, Chosen, ChosenCount))
+        {
+            return STATUS_SUCCESS;
+        }
+
+        IopReportNoSetting(Requirement, DeviceNode);
+        return STATUS_CONFLICTING_ADDRESSES;
     }
 
     if (DeviceNode != NULL &&

@@ -815,6 +815,7 @@ VideoPortGetAccessRanges(
     BOOLEAN DeviceAndVendorFound = FALSE;
     PVIDEO_ACCESS_RANGE AssignedLegacyRanges = NULL;
     ULONG AssignedLegacyRangeCount = 0;
+    VP_DESCRIPTOR_KIND DescriptorKind;
 
     TRACE_(VIDEOPRT, "VideoPortGetAccessRanges(%d, %p, %d, %p)\n",
         NumRequestedResources, RequestedResources, NumAccessRanges, AccessRanges);
@@ -1058,6 +1059,15 @@ VideoPortGetAccessRanges(
                                    AssignedLegacyRangeCount)))
         {
             continue;
+        }
+
+        DescriptorKind = VpClassifyAssignedDescriptor(Descriptor->Type);
+        if (DescriptorKind == VpDescriptorIgnored)
+            continue;
+        if (DescriptorKind == VpDescriptorUnsupported)
+        {
+            ERR_(VIDEOPRT, "Assigned resource type %u cannot be reported as an access range\n", Descriptor->Type);
+            return ERROR_INVALID_PARAMETER;
         }
 
         if ((Descriptor->Type == CmResourceTypeMemory ||

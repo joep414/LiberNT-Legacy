@@ -3091,6 +3091,107 @@ PciPdoAppendBridgeWindowRequirements(
     return Descriptor;
 }
 
+static
+PIO_RESOURCE_DESCRIPTOR
+PciPdoAppendBridgeVgaRequirements(
+    _In_ PPCI_COMMON_CONFIG PciConfig,
+    _Inout_ PIO_RESOURCE_DESCRIPTOR Descriptor,
+    _In_ PIO_RESOURCE_DESCRIPTOR End)
+{
+    ULONG Count = PciBridgeVgaRangeCount(PciConfig->u.type1.BridgeControl);
+    ULONG Index;
+
+    ASSERT(PCI_CONFIGURATION_TYPE(PciConfig) == PCI_BRIDGE_TYPE);
+    ASSERT(Descriptor <= End);
+
+    if ((ULONG)(End - Descriptor) < Count)
+    {
+        DPRINT1("PCI PDO: no room for the VGA windows of a bridge\n");
+        return Descriptor;
+    }
+
+    for (Index = 0; Index < Count; Index++, Descriptor++)
+    {
+        BOOLEAN IsPort;
+        ULONGLONG Start;
+        ULONG Length;
+
+        PciBridgeVgaRange(Index, &IsPort, &Start, &Length);
+        ASSERT(Length != 0);
+
+        Descriptor->Option = 0;
+        Descriptor->ShareDisposition = CmResourceShareShared;
+        if (IsPort)
+        {
+            Descriptor->Type = CmResourceTypePort;
+            Descriptor->Flags = CM_RESOURCE_PORT_IO |
+                                CM_RESOURCE_PORT_POSITIVE_DECODE |
+                                CM_RESOURCE_PORT_10_BIT_DECODE |
+                                CM_RESOURCE_PORT_WINDOW_DECODE;
+            Descriptor->u.Port.Length = Length;
+            Descriptor->u.Port.Alignment = 1;
+            Descriptor->u.Port.MinimumAddress.QuadPart = (LONGLONG)Start;
+            Descriptor->u.Port.MaximumAddress.QuadPart = (LONGLONG)(Start + Length - 1);
+        }
+        else
+        {
+            Descriptor->Type = CmResourceTypeMemory;
+            Descriptor->Flags = CM_RESOURCE_MEMORY_READ_WRITE |
+                                CM_RESOURCE_MEMORY_WINDOW_DECODE;
+            Descriptor->u.Memory.Length = Length;
+            Descriptor->u.Memory.Alignment = 1;
+            Descriptor->u.Memory.MinimumAddress.QuadPart = (LONGLONG)Start;
+            Descriptor->u.Memory.MaximumAddress.QuadPart = (LONGLONG)(Start + Length - 1);
+        }
+    }
+
+    return Descriptor;
+}
+
+static
+PCM_PARTIAL_RESOURCE_DESCRIPTOR
+PciPdoAppendBridgeVgaResources(
+    _In_ PPCI_COMMON_CONFIG PciConfig,
+    _Inout_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
+{
+    ULONG Count = PciBridgeVgaRangeCount(PciConfig->u.type1.BridgeControl);
+    ULONG Index;
+
+    ASSERT(PCI_CONFIGURATION_TYPE(PciConfig) == PCI_BRIDGE_TYPE);
+
+    for (Index = 0; Index < Count; Index++, Descriptor++)
+    {
+        BOOLEAN IsPort;
+        ULONGLONG Start;
+        ULONG Length;
+
+        PciBridgeVgaRange(Index, &IsPort, &Start, &Length);
+        ASSERT(Length != 0);
+
+        Descriptor->ShareDisposition = CmResourceShareShared;
+        if (IsPort)
+        {
+            Descriptor->Type = CmResourceTypePort;
+            Descriptor->Flags = CM_RESOURCE_PORT_IO |
+                                CM_RESOURCE_PORT_POSITIVE_DECODE |
+                                CM_RESOURCE_PORT_10_BIT_DECODE |
+                                CM_RESOURCE_PORT_WINDOW_DECODE;
+            Descriptor->u.Port.Start.QuadPart = (LONGLONG)Start;
+            Descriptor->u.Port.Length = Length;
+        }
+        else
+        {
+            Descriptor->Type = CmResourceTypeMemory;
+            Descriptor->Flags = CM_RESOURCE_MEMORY_READ_WRITE |
+                                CM_RESOURCE_MEMORY_WINDOW_DECODE;
+            Descriptor->u.Memory.Start.QuadPart = (LONGLONG)Start;
+            Descriptor->u.Memory.Length = Length;
+        }
+    }
+
+    return Descriptor;
+}
+
 static NTSTATUS
 PdoQueryResourceRequirements(
     IN PDEVICE_OBJECT DeviceObject,
@@ -3448,6 +3549,8 @@ PdoQueryResourceRequirements(
                 Descriptor++;
             }
         }
+
+        Descriptor = PciPdoAppendBridgeVgaRequirements(&PciConfig, Descriptor, BaseDescriptors + RTL_NUMBER_OF(BaseDescriptors));
     }
     else if (PCI_CONFIGURATION_TYPE(&PciConfig) == PCI_CARDBUS_BRIDGE_TYPE)
     {
@@ -3743,6 +3846,8 @@ PdoQueryResources(
             if (PrefBaseFull <= PrefLimitFull)
                 ResCount++;
         }
+
+        ResCount += PciBridgeVgaRangeCount(PciConfig.u.type1.BridgeControl);
     }
     else if (PCI_CONFIGURATION_TYPE(&PciConfig) == PCI_CARDBUS_BRIDGE_TYPE)
     {
@@ -4000,6 +4105,8 @@ PdoQueryResources(
                 Descriptor++;
             }
         }
+
+        Descriptor = PciPdoAppendBridgeVgaResources(&PciConfig, Descriptor);
     }
     else if (PCI_CONFIGURATION_TYPE(&PciConfig) == PCI_CARDBUS_BRIDGE_TYPE)
     {
@@ -6245,6 +6352,19 @@ PdoEject(
 }
 
 static
+BOOLEAN
+PciPdoKeepsDecodesOnRemove(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
+{
+    PPCI_DEVICE Device = DeviceExtension->PciDevice;
+
+    return PciKeepsDecodesOnRemove(Device->PciConfig.BaseClass,
+                                   Device->PciConfig.SubClass,
+                                   Device->FirmwareCommand,
+                                   Device->IsDebuggingDevice);
+}
+
+static
 VOID
 PdoPowerDownForRemove(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -6254,7 +6374,7 @@ PdoPowerDownForRemove(
     POWER_STATE State;
     NTSTATUS Status;
 
-    if (!Device->Reported || Device->IsDebuggingDevice ||
+    if (!Device->Reported || PciPdoKeepsDecodesOnRemove(DeviceExtension) ||
         DeviceExtension->Common.DevicePowerState == PowerDeviceD3)
     {
         return;
@@ -6472,7 +6592,8 @@ PdoPnpControl(
         case IRP_MN_REMOVE_DEVICE:
             DeviceExtension->Started = FALSE;
             PdoCompleteWaitWake(DeviceExtension, STATUS_NO_SUCH_DEVICE);
-            PciPdoDisableDecodes(DeviceExtension);
+            if (!PciPdoKeepsDecodesOnRemove(DeviceExtension))
+                PciPdoDisableDecodes(DeviceExtension);
             PciPdoFreeMsixConfig(DeviceExtension->PciDevice);
             PciPdoReleaseMessageRoutes(DeviceExtension);
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);

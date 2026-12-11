@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include <libernt/drivers/cmreslist.h>
+#include "pnplegacy.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -350,7 +351,7 @@ IopResDbReserveBoot(_In_ PDEVICE_NODE DeviceNode, _In_opt_ PCM_RESOURCE_LIST Boo
 static
 BOOLEAN
 IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant,
-              _In_ BOOLEAN BootSetting, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
+              _In_ IOP_CANDIDATE_KIND Kind, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
 {
     PI_RES_CLASS cls;
     PLIST_ENTRY le;
@@ -362,6 +363,7 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
     CM_PARTIAL_RESOURCE_DESCRIPTOR Other;
     PDEVICE_OBJECT OtherPdo = NULL;
     PVOID OtherClaimant = NULL;
+    IOP_CLAIM_KIND ClaimKind;
 
     if (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge)
     {
@@ -388,12 +390,13 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
             continue;
         if (Claimant != NULL && entry->Claimant == Claimant)
             continue;
-        /* A firmware setting is not refused for what the HAL reports or another device's firmware setting holds */
-        if (BootSetting && (entry->Claimant == &IopResDbHalReport || entry->Claimant == &IopResDbBootClaim))
+        ClaimKind = entry->Claimant == &IopResDbHalReport ? IopClaimHalReport :
+                    entry->Claimant == &IopResDbBootClaim ? IopClaimBootSetting : IopClaimAssigned;
+        if (!IopResDbClaimBlocks(Kind, ClaimKind))
             continue;
         if (IopResDbConflict(Candidate, CandidateOwner, &entry->Desc, entry->Owner))
         {
-            if (BootSetting && (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge))
+            if (Kind == IopCandidateBootSetting && (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge))
             {
                 Report = TRUE;
                 Other = entry->Desc;
@@ -434,14 +437,21 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
 BOOLEAN
 IopResDbCheckDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant, _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Conflicting)
 {
-    return IopResDbCheck(Candidate, CandidateOwner, Claimant, FALSE, Conflicting);
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, IopCandidateOrdinary, Conflicting);
+}
+
+/* Windows gives a device a fixed legacy range that motherboard resources reserve through firmware */
+BOOLEAN
+IopResDbCheckLegacyDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant)
+{
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, IopCandidateFixedLegacy, NULL);
 }
 
 /* Windows 11 gives a device the boot configuration its firmware describes even where the HAL reports the same range */
 BOOLEAN
 IopResDbCheckBootDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant)
 {
-    return IopResDbCheck(Candidate, CandidateOwner, Claimant, TRUE, NULL);
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, IopCandidateBootSetting, NULL);
 }
 
 static

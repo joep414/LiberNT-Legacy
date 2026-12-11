@@ -896,6 +896,26 @@ IntVideoPortDispatchOpen(
 
     TRACE_(VIDEOPRT, "IntVideoPortDispatchOpen\n");
 
+    DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    if (!DeviceExtension->Common.Fdo)
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    if (!VpAdapterMayOpen(VpGetAdapterState(DeviceExtension)))
+    {
+        ERR_(VIDEOPRT, "Refusing to open \\Device\\Video%lu: the miniport has not found its adapter (state %ld)\n",
+             DeviceExtension->DeviceNumber, (LONG)VpGetAdapterState(DeviceExtension));
+        /* FIXME: the status Windows returns for an open of an adapter it never found is unknown */
+        Irp->IoStatus.Status = STATUS_DEVICE_NOT_READY;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
     if (!CsrProcess)
     {
         /*
@@ -920,8 +940,8 @@ IntVideoPortDispatchOpen(
         }
     }
 
-    DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
     DriverExtension = DeviceExtension->DriverExtension;
+    ASSERT(DriverExtension != NULL);
 
     // FIXME: (Re-)initialize INBV only if DeviceObject doesn't belong to a mirror driver.
     IntVideoPortInbvInitialize();
@@ -1733,15 +1753,43 @@ IntVideoPortDispatchFdoPnp(
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+        {
+            VP_ADAPTER_STATE AdapterState = VpGetAdapterState(DeviceExtension);
+
+            ASSERT(AdapterState != VpAdapterRemoved);
+            ASSERT(DeviceExtension->NextDeviceObject != NULL);
+            VpTeardownWmi(DeviceExtension);
+            VpSetAdapterState(DeviceExtension, VpAdapterRemoved);
+
+            if (VpAdapterRemoveDeletesDevice(AdapterState))
+            {
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+                IoSkipCurrentIrpStackLocation(Irp);
+                Status = IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
+                IntVideoPortDeleteUnstartedAdapter(DeviceObject);
+                break;
+            }
+
+            IntVideoPortWithdrawDisplayInterface(DeviceExtension, TRUE);
+            /* TODO: tear down a started adapter on removal; it keeps its device object and DEVICEMAP entry */
+            Status = IntVideoPortForwardIrpAndWait(DeviceObject, Irp);
+            if (NT_SUCCESS(Status) && NT_SUCCESS(Irp->IoStatus.Status))
+                Status = STATUS_SUCCESS;
+            Irp->IoStatus.Status = Status;
+            Irp->IoStatus.Information = 0;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            break;
+        }
+
         case IRP_MN_QUERY_REMOVE_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
 
         case IRP_MN_STOP_DEVICE:
-            if ((IrpSp->MinorFunction == IRP_MN_REMOVE_DEVICE) ||
-                (IrpSp->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
+            if (IrpSp->MinorFunction == IRP_MN_SURPRISE_REMOVAL)
             {
                 VpTeardownWmi(DeviceExtension);
+                IntVideoPortWithdrawDisplayInterface(DeviceExtension, FALSE);
             }
 
             Status = IntVideoPortForwardIrpAndWait(DeviceObject, Irp);
@@ -1761,8 +1809,10 @@ IntVideoPortDispatchFdoPnp(
             break;
 
         default:
-            Status = Irp->IoStatus.Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            ASSERT(!VpFdoHandlesPnpMinor(IrpSp->MinorFunction));
+            ASSERT(DeviceExtension->NextDeviceObject != NULL);
+            IoSkipCurrentIrpStackLocation(Irp);
+            Status = IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
             break;
     }
 

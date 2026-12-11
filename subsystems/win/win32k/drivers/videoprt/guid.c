@@ -3,6 +3,7 @@
 #include <initguid.h>
 #include <wdmguid.h>
 #include <potypes.h>
+#include <ntddvdeo.h>
 
 /* ReactOS: wdmguid.h does not carry the video power GUID, so emit it here. */
 DEFINE_GUID(GUID_VIDEO_POWERDOWN_TIMEOUT,

@@ -844,6 +844,7 @@ struct _DXGKRNL_ADAPTER
      * is disabled and expose it again if rollback restarts it.
      */
     volatile LONG               BasicDisplayUiSuppressed;
+    volatile LONG               XddmRetired;
     BOOLEAN                     IsBasicDisplayFallback;
     volatile LONG               MiniportStartFailed;
     volatile LONG               DeviceFailed;
@@ -2791,6 +2792,24 @@ DRIVER_DISPATCH DxgkpMiniportPowerDispatch;
 
 /* Installed into miniport DriverObject->DriverUnload */
 DRIVER_UNLOAD DxgkpDriverUnload;
+
+BOOLEAN
+DxgkIsAdapterDisplayInterface(
+    _In_ PCUNICODE_STRING SymbolicLinkName);
+
+VOID
+DxgkAcquirePostDisplayOwnershipLock(VOID);
+
+VOID
+DxgkReleasePostDisplayOwnershipLock(VOID);
+
+VOID
+DxgkSetXddmDisplayPresent(
+    _In_ BOOLEAN Present);
+
+NTSTATUS
+DxgkXddmInitialize(
+    _In_ PDRIVER_OBJECT DriverObject);
 
 /* Per-adapter lifecycle helpers */
 NTSTATUS

@@ -67,6 +67,7 @@
 #include <ndk/mmfuncs.h>
 #include "adapter_start_core.h"
 #include "stopscreen_core.h"
+#include "xddm_core.h"
 
 #include <ndk/inbvfuncs.h>
 #include <drivers/bootvid/bootvid.h>
@@ -156,6 +157,7 @@ InbvSetRestoreDisplayRoutine(
  * ====================================================================== */
 static KSPIN_LOCK g_PostDisplayOwnerLock;
 static KMUTEX g_PostDisplayOwnershipMutex;
+static LONG g_XddmDisplayPresent;
 static KMUTEX g_MiniportRegistrationMutex;
 static UCHAR g_MiniportContextClientId;
 static PDXGKRNL_ADAPTER g_PostDisplayOwnerAdapter = NULL;
@@ -992,6 +994,15 @@ DxgkpStopPostDisplayOwner(
     return Status;
 }
 
+static BOOLEAN
+DxgkpIsSoftwareFallback(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->MiniportContext != NULL &&
+           DxgkXddmIsFallback(Adapter->IsBasicDisplayFallback,
+                              Adapter->MiniportContext->IsBasicRenderAdapter);
+}
+
 static VOID
 DxgkpSetBasicDisplayUiSuppressed(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1001,9 +1012,10 @@ DxgkpSetBasicDisplayUiSuppressed(
 
     ASSERT(Adapter != NULL);
     ASSERT(Adapter->MiniportContext != NULL);
-    ASSERT(Adapter->MiniportContext->IsBasicDisplayFallback);
+    ASSERT(Adapter->MiniportContext->IsBasicDisplayFallback ||
+           Adapter->MiniportContext->IsBasicRenderAdapter);
 
-    if (!Adapter->IsBasicDisplayFallback)
+    if (!DxgkpIsSoftwareFallback(Adapter))
         return;
 
     Previous = InterlockedExchange(&Adapter->BasicDisplayUiSuppressed,
@@ -15427,8 +15439,8 @@ DxgkpQueryStartNodeMetadata(
  *
  * IRQL: PASSIVE_LEVEL
  */
-NTSTATUS
-DxgkAdapterStart(
+static NTSTATUS
+DxgkpAdapterStartWorker(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PCM_RESOURCE_LIST AllocatedResources,
     _In_ PCM_RESOURCE_LIST TranslatedResources)
@@ -16464,6 +16476,217 @@ StartRollback:
         InterlockedExchange(&Adapter->DeviceFailed, 1);
     DxgkpCompleteAdapterStart(Adapter, StartGeneration, Status, Restartable);
     return Status;
+}
+
+NTSTATUS
+DxgkAdapterStart(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PCM_RESOURCE_LIST AllocatedResources,
+    _In_ PCM_RESOURCE_LIST TranslatedResources)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!DxgkpIsSoftwareFallback(Adapter))
+        return DxgkpAdapterStartWorker(Adapter, AllocatedResources, TranslatedResources);
+
+    (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
+                                Executive,
+                                KernelMode,
+                                FALSE,
+                                NULL);
+    if (DxgkXddmFallbackYieldsAtStart(TRUE, g_XddmDisplayPresent != 0))
+    {
+        InterlockedExchange(&Adapter->XddmRetired, 1);
+        DxgkpSetBasicDisplayUiSuppressed(Adapter, TRUE);
+        DXGKRNL_INFO("XDDM_DISPLAY: fallback adapter %p stays retired; "
+                     "an XDDM display owns the desktop\n",
+                     Adapter);
+        KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
+        return STATUS_SUCCESS;
+    }
+    Status = DxgkpAdapterStartWorker(Adapter, AllocatedResources, TranslatedResources);
+    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
+    return Status;
+}
+
+static ULONG
+DxgkpReferenceAllAdapters(
+    _Out_writes_(Capacity) PDXGKRNL_ADAPTER *Adapters,
+    _In_ ULONG Capacity)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Count = 0;
+
+    KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &OldIrql);
+    for (Entry = DxgkAdapterGlobalListHead.Flink;
+         Entry != &DxgkAdapterGlobalListHead && Count < Capacity;
+         Entry = Entry->Flink)
+    {
+        PDXGKRNL_ADAPTER Adapter = CONTAINING_RECORD(Entry, DXGKRNL_ADAPTER, GlobalAdapterListEntry);
+
+        if (ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
+            Adapters[Count++] = Adapter;
+    }
+    KeReleaseSpinLock(&DxgkAdapterGlobalListLock, OldIrql);
+    return Count;
+}
+
+BOOLEAN
+DxgkIsAdapterDisplayInterface(
+    _In_ PCUNICODE_STRING SymbolicLinkName)
+{
+    PDXGKRNL_ADAPTER Adapters[MAX_ENUM_ADAPTERS];
+    BOOLEAN Found = FALSE;
+    ULONG Count;
+    ULONG i;
+
+    PAGED_CODE();
+    ASSERT(SymbolicLinkName != NULL);
+
+    Count = DxgkpReferenceAllAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+    for (i = 0; i < Count; ++i)
+    {
+        if (!Found &&
+            Adapters[i]->DisplayAdapterInterfaceName.Buffer != NULL &&
+            RtlEqualUnicodeString(&Adapters[i]->DisplayAdapterInterfaceName, SymbolicLinkName, TRUE))
+        {
+            Found = TRUE;
+        }
+        ExReleaseRundownProtection(&Adapters[i]->RemoveRundownRef);
+    }
+    return Found;
+}
+
+static VOID
+DxgkpRetireFallbackForXddm(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DXGK_DISPLAY_INFORMATION ReleasedPostDisplayInformation;
+    BOOLEAN ReleasedByDriver;
+    BOOLEAN Detached = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DxgkpIsSoftwareFallback(Adapter));
+    ASSERT(Adapter->State == DxgkAdapterStateStarted);
+
+    if (DxgkDisplayMapsDesktop(Adapter))
+    {
+        Status = DxgkDisplayDetachDesktop(Adapter);
+        if (!NT_SUCCESS(Status))
+        {
+            DXGKRNL_WARN("XDDM_DISPLAY: win32k still maps the desktop of "
+                         "fallback adapter %p (0x%08lX); it stays started\n",
+                         Adapter,
+                         Status);
+            return;
+        }
+        Detached = TRUE;
+    }
+
+    if (DxgkpIsPostDisplayOwner(Adapter))
+        Status = DxgkpStopPostDisplayOwner(Adapter, &ReleasedPostDisplayInformation, &ReleasedByDriver);
+    else
+        Status = DxgkAdapterStop(Adapter);
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("XDDM_DISPLAY: fallback adapter %p could not be stopped 0x%08lX\n",
+                    Adapter,
+                    Status);
+        if (Detached)
+            DxgkDisplayAbortDetach(Adapter);
+        return;
+    }
+
+    InterlockedExchange(&Adapter->XddmRetired, 1);
+    DxgkpSetBasicDisplayUiSuppressed(Adapter, TRUE);
+    DXGKRNL_INFO("XDDM_DISPLAY: fallback adapter %p retired; an XDDM display "
+                 "owns the desktop\n",
+                 Adapter);
+}
+
+static VOID
+DxgkpRestoreFallbackAfterXddm(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DxgkpIsSoftwareFallback(Adapter));
+    ASSERT(Adapter->State != DxgkAdapterStateStarted);
+
+    InterlockedExchange(&Adapter->XddmRetired, 0);
+    DxgkpSetBasicDisplayUiSuppressed(Adapter, FALSE);
+    Status = DxgkAdapterStart(Adapter, NULL, NULL);
+    if (NT_SUCCESS(Status))
+        DXGKRNL_INFO("XDDM_DISPLAY: fallback adapter %p restored\n", Adapter);
+    else
+        DXGKRNL_ERR("XDDM_DISPLAY: fallback adapter %p restart failed 0x%08lX\n",
+                    Adapter,
+                    Status);
+}
+
+VOID
+DxgkAcquirePostDisplayOwnershipLock(VOID)
+{
+    PAGED_CODE();
+    (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
+                                Executive,
+                                KernelMode,
+                                FALSE,
+                                NULL);
+}
+
+VOID
+DxgkReleasePostDisplayOwnershipLock(VOID)
+{
+    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
+}
+
+VOID
+DxgkSetXddmDisplayPresent(
+    _In_ BOOLEAN Present)
+{
+    PDXGKRNL_ADAPTER Adapters[MAX_ENUM_ADAPTERS];
+    ULONG Count;
+    ULONG i;
+
+    PAGED_CODE();
+
+    (VOID)KeWaitForSingleObject(&g_PostDisplayOwnershipMutex,
+                                Executive,
+                                KernelMode,
+                                FALSE,
+                                NULL);
+    InterlockedExchange(&g_XddmDisplayPresent, Present ? 1 : 0);
+    Count = DxgkpReferenceAllAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+    for (i = 0; i < Count; ++i)
+    {
+        PDXGKRNL_ADAPTER Adapter = Adapters[i];
+
+        if (InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) == 0)
+        {
+            switch (DxgkXddmFallbackAction(DxgkpIsSoftwareFallback(Adapter),
+                                           Present,
+                                           Adapter->State == DxgkAdapterStateStarted,
+                                           InterlockedCompareExchange(&Adapter->XddmRetired, 0, 0) != 0))
+            {
+                case DxgkXddmFallbackRetire:
+                    DxgkpRetireFallbackForXddm(Adapter);
+                    break;
+                case DxgkXddmFallbackRestore:
+                    DxgkpRestoreFallbackAfterXddm(Adapter);
+                    break;
+                case DxgkXddmFallbackKeep:
+                    break;
+            }
+        }
+        ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    }
+    KeReleaseMutex(&g_PostDisplayOwnershipMutex, FALSE);
 }
 
 /*
@@ -18084,6 +18307,11 @@ DxgkpMiniportPnpDispatch(
                 InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
             {
                 Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+            }
+            if (InterlockedCompareExchange(&Adapter->BasicDisplayUiSuppressed, 0, 0) != 0)
+            {
+                Irp->IoStatus.Information |= PNP_DEVICE_DONT_DISPLAY_IN_UI;
                 Irp->IoStatus.Status = STATUS_SUCCESS;
             }
             return DxgkpForwardIrp(Adapter, Irp);

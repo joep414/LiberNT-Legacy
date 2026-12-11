@@ -40,6 +40,10 @@
 
 #include "intsel.h"
 #include "vprange.h"
+#include "vpstate.h"
+#include "vprom.h"
+#include "vppnp.h"
+#include "vpdesc.h"
 
 #define TAG_VIDEO_PORT          'PDIV'
 #define TAG_VIDEO_PORT_BUFFER   '\0mpV'
@@ -127,6 +131,8 @@ typedef struct _VIDEO_PORT_DEVICE_EXTENSTION
    KDPC DpcObject;
    VIDEO_PORT_DRIVER_EXTENSION *DriverExtension;
    ULONG DeviceOpened;
+   volatile LONG AdapterState;
+   UNICODE_STRING DisplayAdapterInterfaceName;
    AGP_BUS_INTERFACE_STANDARD AgpInterface;
    KMUTEX DeviceLock;
    LIST_ENTRY DmaAdapterList, ChildDeviceList;
@@ -182,10 +188,34 @@ typedef struct _VIDEO_PORT_CHILD_EXTENSION
       VIDEO_PORT_DEVICE_EXTENSION, \
       MiniPortDeviceExtension)
 
+FORCEINLINE
+VP_ADAPTER_STATE
+VpGetAdapterState(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
+{
+    return (VP_ADAPTER_STATE)InterlockedCompareExchange(&DeviceExtension->AdapterState, 0, 0);
+}
+
+FORCEINLINE
+VOID
+VpSetAdapterState(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _In_ VP_ADAPTER_STATE State)
+{
+    InterlockedExchange(&DeviceExtension->AdapterState, (LONG)State);
+}
+
 typedef struct _VIDEO_PORT_EVENT
 {
     ENG_EVENT;
 } VIDEO_PORT_EVENT, *PVIDEO_PORT_EVENT;
+
+/* videoprt.c */
+
+VOID
+IntVideoPortWithdrawDisplayInterface(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _In_ BOOLEAN Free);
 
 /* agp.c */
 
@@ -344,6 +374,10 @@ IntVideoPortFindAdapter(
    IN PDRIVER_OBJECT DriverObject,
    IN PVIDEO_PORT_DRIVER_EXTENSION DriverExtension,
    IN PDEVICE_OBJECT DeviceObject);
+
+VOID NTAPI
+IntVideoPortDeleteUnstartedAdapter(
+   _In_ PDEVICE_OBJECT DeviceObject);
 
 PVOID NTAPI
 IntVideoPortGetProcAddress(

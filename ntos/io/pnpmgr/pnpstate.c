@@ -1653,6 +1653,7 @@ PiProcessStartDevice(
     Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))
     {
+        DPRINT1("PnP: %wZ got no resources (%lx)\n", &DeviceNode->InstancePath, Status);
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
         IopDeviceNodeSetUserFlag(DeviceNode, DNUF_NEED_RESTART);
         PiRemoveFailedStack(DeviceNode);

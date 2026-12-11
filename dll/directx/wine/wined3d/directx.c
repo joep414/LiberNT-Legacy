@@ -25,6 +25,9 @@
 #include "wined3d_gl.h"
 #include "winternl.h"
 #include "wine/list.h"
+#ifdef __LIBERNT__
+#include "reactos_xddm.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d);
 WINE_DECLARE_DEBUG_CHANNEL(winediag);
@@ -83,6 +86,10 @@ void CDECL wined3d_output_release_ownership(const struct wined3d_output *output)
     TRACE("output %p.\n", output);
 
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#ifdef __LIBERNT__
+    if (!output->kmt_device)
+        return;
+#endif
     set_owner_desc.hDevice = output->kmt_device;
     D3DKMTSetVidPnSourceOwner(&set_owner_desc);
 #endif
@@ -99,6 +106,10 @@ HRESULT CDECL wined3d_output_take_ownership(const struct wined3d_output *output,
     TRACE("output %p, exclusive %#x.\n", output, exclusive);
 
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#ifdef __LIBERNT__
+    if (!output->kmt_device)
+        return WINED3D_OK;
+#endif
     owner_type = exclusive ? D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE : D3DKMT_VIDPNSOURCEOWNER_SHARED;
     set_owner_desc.pType = &owner_type;
     set_owner_desc.pVidPnSourceId = &output->vidpn_source_id;
@@ -134,6 +145,10 @@ static void wined3d_output_cleanup(const struct wined3d_output *output)
     TRACE("output %p.\n", output);
 
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#ifdef __LIBERNT__
+    if (!output->kmt_device)
+        return;
+#endif
     destroy_device_desc.hDevice = output->kmt_device;
     D3DKMTDestroyDevice(&destroy_device_desc);
 #endif
@@ -151,6 +166,11 @@ static HRESULT wined3d_output_init(struct wined3d_output *output, unsigned int o
     TRACE("output %p, device_name %s.\n", output, wine_dbgstr_w(device_name));
 
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
+#ifdef __LIBERNT__
+    memset(&open_adapter_desc, 0, sizeof(open_adapter_desc));
+    if (!adapter->kmt_adapter)
+        goto no_kmt;
+#endif
     lstrcpyW(open_adapter_desc.DeviceName, device_name);
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_desc))
         return E_INVALIDARG;
@@ -160,6 +180,9 @@ static HRESULT wined3d_output_init(struct wined3d_output *output, unsigned int o
     create_device_desc.hAdapter = adapter->kmt_adapter;
     if (D3DKMTCreateDevice(&create_device_desc))
         return E_FAIL;
+#ifdef __LIBERNT__
+no_kmt:
+#endif
 #endif
 
     output->ordinal = ordinal;
@@ -202,6 +225,10 @@ void wined3d_adapter_cleanup(struct wined3d_adapter *adapter)
         wined3d_output_cleanup(&adapter->outputs[output_idx]);
     free(adapter->outputs);
     free(adapter->formats);
+#ifdef __LIBERNT__
+    if (!adapter->kmt_adapter)
+        return;
+#endif
     close_adapter_desc.hAdapter = adapter->kmt_adapter;
     D3DKMTCloseAdapter(&close_adapter_desc);
 }
@@ -1827,6 +1854,8 @@ BOOL CDECL wined3d_output_is_exclusively_owned(const struct wined3d_output *outp
 {
     D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP check = {0};
 
+    if (!output->adapter->kmt_adapter)
+        return FALSE;
     check.hAdapter = output->adapter->kmt_adapter;
     check.VidPnSourceId = output->vidpn_source_id;
     return D3DKMTCheckVidPnExclusiveOwnership(&check) == STATUS_GRAPHICS_PRESENT_OCCLUDED;
@@ -1929,6 +1958,8 @@ HRESULT CDECL wined3d_output_wait_vblank(const struct wined3d_output *output)
 
     TRACE("output %p.\n", output);
 
+    if (!output->kmt_device)
+        return WINED3DERR_INVALIDCALL;
     wait_desc.hAdapter = output->adapter->kmt_adapter;
     wait_desc.hDevice = output->kmt_device;
     wait_desc.VidPnSourceId = output->vidpn_source_id;
@@ -4060,6 +4091,36 @@ static void wined3d_adapter_no3d_init_d3d_info(struct wined3d_adapter *adapter, 
 #endif
 }
 
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+static BOOL wined3d_display_has_wddm_owner(const WCHAR *device_name)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter_desc;
+    D3DKMT_CLOSEADAPTER close_adapter_desc;
+
+    memset(&open_adapter_desc, 0, sizeof(open_adapter_desc));
+    lstrcpynW(open_adapter_desc.DeviceName, device_name, ARRAY_SIZE(open_adapter_desc.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_desc))
+        return FALSE;
+    close_adapter_desc.hAdapter = open_adapter_desc.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter_desc);
+    return TRUE;
+}
+
+static BOOL wined3d_primary_display_has_wddm_owner(void)
+{
+    DISPLAY_DEVICEW display_device;
+    DWORD device_idx = 0;
+
+    display_device.cb = sizeof(display_device);
+    while (EnumDisplayDevicesW(NULL, device_idx++, &display_device, 0))
+    {
+        if (display_device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            return wined3d_display_has_wddm_owner(display_device.DeviceName);
+    }
+    return FALSE;
+}
+#endif
+
 static struct wined3d_adapter *wined3d_adapter_no3d_create(unsigned int ordinal, unsigned int wined3d_creation_flags)
 {
     struct wined3d_adapter *adapter;
@@ -4079,8 +4140,14 @@ static struct wined3d_adapter *wined3d_adapter_no3d_create(unsigned int ordinal,
     if (!(adapter = calloc(1, sizeof(*adapter))))
         return NULL;
 
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+    if (ordinal == 0 && wined3d_no3d_uses_primary_luid(wined3d_get_primary_adapter_luid(&primary_luid),
+            wined3d_primary_display_has_wddm_owner()))
+        luid = &primary_luid;
+#else
     if (ordinal == 0 && wined3d_get_primary_adapter_luid(&primary_luid))
         luid = &primary_luid;
+#endif
 
     if (!wined3d_adapter_init(adapter, ordinal, luid, &wined3d_adapter_no3d_ops))
     {
@@ -4137,22 +4204,6 @@ static BOOL wined3d_adapter_create_output(struct wined3d_adapter *adapter, const
     return TRUE;
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
-static BOOL wined3d_display_has_wddm_owner(const WCHAR *device_name)
-{
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter_desc;
-    D3DKMT_CLOSEADAPTER close_adapter_desc;
-
-    memset(&open_adapter_desc, 0, sizeof(open_adapter_desc));
-    lstrcpynW(open_adapter_desc.DeviceName, device_name, ARRAY_SIZE(open_adapter_desc.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_desc))
-        return FALSE;
-    close_adapter_desc.hAdapter = open_adapter_desc.hAdapter;
-    D3DKMTCloseAdapter(&close_adapter_desc);
-    return TRUE;
-}
-#endif
-
 BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal, const LUID *luid,
         const struct wined3d_adapter_ops *adapter_ops)
 {
@@ -4188,7 +4239,15 @@ BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal,
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
     open_adapter_desc.AdapterLuid = adapter->luid;
     if (D3DKMTOpenAdapterFromLuid(&open_adapter_desc))
+    {
+#ifdef __LIBERNT__
+        if (!wined3d_adapter_may_lack_kmt(adapter_ops == &wined3d_adapter_no3d_ops))
+            return FALSE;
+        open_adapter_desc.hAdapter = 0;
+#else
         return FALSE;
+#endif
+    }
     adapter->kmt_adapter = open_adapter_desc.hAdapter;
 #endif
 
@@ -4200,7 +4259,7 @@ BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal,
             continue;
 
 #if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
-        if (!wined3d_display_has_wddm_owner(display_device.DeviceName))
+        if (!wined3d_output_usable(adapter->kmt_adapter != 0, wined3d_display_has_wddm_owner(display_device.DeviceName)))
             continue;
 #endif
 
@@ -4235,8 +4294,13 @@ done:
             wined3d_output_cleanup(&adapter->outputs[output_idx]);
         free(adapter->outputs);
 #if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
-        close_adapter_desc.hAdapter = adapter->kmt_adapter;
-        D3DKMTCloseAdapter(&close_adapter_desc);
+#ifdef __LIBERNT__
+        if (adapter->kmt_adapter)
+#endif
+        {
+            close_adapter_desc.hAdapter = adapter->kmt_adapter;
+            D3DKMTCloseAdapter(&close_adapter_desc);
+        }
 #endif
     }
     return ret;
@@ -4267,7 +4331,16 @@ HRESULT wined3d_init(struct wined3d *wined3d, uint32_t flags)
 
     TRACE("Initialising adapters.\n");
 
-    if (!(wined3d->adapters[0] = wined3d_adapter_create(0, flags)))
+    wined3d->adapters[0] = wined3d_adapter_create(0, flags);
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+    if (wined3d->adapters[0] && wined3d_adapter_needs_no3d_fallback(!!(flags & WINED3D_NO3D),
+            wined3d->adapters[0]->output_count))
+    {
+        wined3d->adapters[0]->adapter_ops->adapter_destroy(wined3d->adapters[0]);
+        wined3d->adapters[0] = NULL;
+    }
+#endif
+    if (!wined3d->adapters[0])
     {
 #ifdef __LIBERNT__
         if (!(flags & WINED3D_NO3D) && wined3d_settings.renderer == WINED3D_RENDERER_AUTO)
