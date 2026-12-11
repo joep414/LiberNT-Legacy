@@ -4007,6 +4007,7 @@ NtUserYieldTask(VOID);
 #define ONEPARAM_ROUTINE_DWMFLUSH                  0xfffe001b
 #define ONEPARAM_ROUTINE_DWMPRESENTED              0xfffe001c
 #define ONEPARAM_ROUTINE_DWMDCOMP                  0xfffe0022
+#define ONEPARAM_ROUTINE_DWMSUPPORTED              0xfffe0025
 #define ONEPARAM_ROUTINE_DWMCHROME                 0xfffe0024
 #define ONEPARAM_ROUTINE_ISJOBUILIMITED            0xfffe001a
 #define ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS    0xfffe001d

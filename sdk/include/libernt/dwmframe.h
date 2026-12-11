@@ -38,6 +38,7 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_SUPPORTED    0xfffe0025
 #define DWM_ROUTINE_CHROME       0xfffe0024
 
 typedef struct _DWM_CHROME_COPY

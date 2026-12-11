@@ -75,6 +75,8 @@ typedef struct _GRAPHICS_DEVICE
     DWORD            dwMonCnt;
     PVIDEO_MONITOR_DEVICE pvMonDev;
     PFILE_OBJECT     FileObject;
+    BOOLEAN          WddmDevice;
+    BOOLEAN          VgaDriver;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
     BOOLEAN          bLeftThisSession;

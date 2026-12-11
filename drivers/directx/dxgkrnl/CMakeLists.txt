@@ -11,6 +11,7 @@ list(APPEND SOURCE
     iommu.c
     adapter.c
     acpievent.c
+    xddm.c
     adapter_map_core.c
     adapter_start_core.c
     child_core.c

@@ -354,6 +354,7 @@ IntVideoPortCreateAdapterDeviceObject(
     DeviceExtension->SessionId = -1;
     DeviceExtension->AdapterNumber = AdapterNumber;
     DeviceExtension->DisplayNumber = DisplayNumber;
+    VpSetAdapterState(DeviceExtension, VpAdapterAdded);
     DeviceExtension->CurrentPowerState = VideoPowerOn;
     DeviceExtension->DpmsVersion = 0;
     DeviceExtension->VideoPowerdownTimeout = 0;
@@ -662,6 +663,97 @@ VpCreateSecondaryAdapter(
     return STATUS_SUCCESS;
 }
 
+VOID
+NTAPI
+IntVideoPortDeleteUnstartedAdapter(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+
+    PAGED_CODE();
+    ASSERT(DeviceExtension->Common.Fdo);
+    ASSERT(DeviceExtension->FunctionalDeviceObject == DeviceObject);
+    ASSERT(VpGetAdapterState(DeviceExtension) == VpAdapterRemoved);
+    ASSERT(DeviceExtension->InterruptObject == NULL);
+    ASSERT(DeviceExtension->DeviceOpened == 0);
+    ASSERT(IsListEmpty(&DeviceExtension->ChildDeviceList));
+
+    IntVideoPortRemoveDeviceMapLink(DeviceExtension);
+
+    if (DeviceExtension->AllocatedResources != NULL)
+    {
+        ExFreePool(DeviceExtension->AllocatedResources);
+        DeviceExtension->AllocatedResources = NULL;
+    }
+    if (DeviceExtension->NewRegistryPath.Buffer != NULL)
+        ExFreePoolWithTag(DeviceExtension->NewRegistryPath.Buffer, TAG_VIDEO_PORT);
+    RtlInitEmptyUnicodeString(&DeviceExtension->NewRegistryPath, NULL, 0);
+    if (DeviceExtension->RegistryPath.Buffer != NULL)
+        ExFreePoolWithTag(DeviceExtension->RegistryPath.Buffer, TAG_VIDEO_PORT);
+    RtlInitEmptyUnicodeString(&DeviceExtension->RegistryPath, NULL, 0);
+
+    if (DeviceExtension->NextDeviceObject != NULL)
+    {
+        IoDetachDevice(DeviceExtension->NextDeviceObject);
+        DeviceExtension->NextDeviceObject = NULL;
+    }
+    IoDeleteDevice(DeviceObject);
+}
+
+static
+VOID
+IntVideoPortPublishDisplayInterface(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _In_opt_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!VpAdapterPublishesDisplayInterface(VpGetAdapterState(DeviceExtension)) ||
+        PhysicalDeviceObject == NULL)
+    {
+        return;
+    }
+
+    if (DeviceExtension->DisplayAdapterInterfaceName.Buffer == NULL)
+    {
+        Status = IoRegisterDeviceInterface(PhysicalDeviceObject,
+                                           &GUID_DEVINTERFACE_DISPLAY_ADAPTER,
+                                           NULL,
+                                           &DeviceExtension->DisplayAdapterInterfaceName);
+        if (!NT_SUCCESS(Status))
+        {
+            WARN_(VIDEOPRT, "IoRegisterDeviceInterface failed 0x%08lx\n", Status);
+            RtlInitUnicodeString(&DeviceExtension->DisplayAdapterInterfaceName, NULL);
+            return;
+        }
+    }
+
+    Status = IoSetDeviceInterfaceState(&DeviceExtension->DisplayAdapterInterfaceName, TRUE);
+    if (!NT_SUCCESS(Status))
+        WARN_(VIDEOPRT, "IoSetDeviceInterfaceState(%wZ) failed 0x%08lx\n",
+              &DeviceExtension->DisplayAdapterInterfaceName, Status);
+}
+
+VOID
+IntVideoPortWithdrawDisplayInterface(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _In_ BOOLEAN Free)
+{
+    PAGED_CODE();
+
+    if (DeviceExtension->DisplayAdapterInterfaceName.Buffer == NULL)
+        return;
+
+    (VOID)IoSetDeviceInterfaceState(&DeviceExtension->DisplayAdapterInterfaceName, FALSE);
+    if (Free)
+    {
+        RtlFreeUnicodeString(&DeviceExtension->DisplayAdapterInterfaceName);
+        RtlInitUnicodeString(&DeviceExtension->DisplayAdapterInterfaceName, NULL);
+    }
+}
+
 NTSTATUS
 NTAPI
 IntVideoPortFindAdapter(
@@ -677,8 +769,10 @@ IntVideoPortFindAdapter(
     UCHAR AgainValue = FALSE;
     BOOL LegacyDetection = FALSE;
     VP_INTERRUPT_REPORT BeforeFind;
+    PDEVICE_OBJECT InterfacePdo;
 
     DeviceExtension = (PVIDEO_PORT_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    InterfacePdo = DeviceExtension->PhysicalDeviceObject;
 
     /* Setup a ConfigInfo structure that we will pass to HwFindAdapter. */
     RtlZeroMemory(&ConfigInfo, sizeof(VIDEO_PORT_CONFIG_INFO));
@@ -863,8 +957,14 @@ IntVideoPortFindAdapter(
                   ReportedPdo,
                   DeviceExtension->SystemIoBusNumber,
                   DeviceExtension->SystemIoSlotNumber);
+            InterfacePdo = ReportedPdo;
         }
     }
+
+    ASSERT(VpGetAdapterState(DeviceExtension) != VpAdapterRemoved);
+    VpSetAdapterState(DeviceExtension, VpAdapterStateAfterFindAdapter(VpGetAdapterState(DeviceExtension), TRUE));
+    ASSERT(VpAdapterMayOpen(VpGetAdapterState(DeviceExtension)));
+    IntVideoPortPublishDisplayInterface(DeviceExtension, InterfacePdo);
 
     INFO_(VIDEOPRT, "STATUS_SUCCESS\n");
     return STATUS_SUCCESS;
@@ -884,6 +984,7 @@ IntAttachToCSRSS(
     PKPROCESS *CallingProcess,
     PKAPC_STATE ApcState)
 {
+    ASSERT(CsrProcess != NULL);
     *CallingProcess = (PKPROCESS)PsGetCurrentProcess();
     if (*CallingProcess != CsrProcess)
     {
@@ -1528,6 +1629,50 @@ VideoPortGetVgaStatus(
     return ERROR_INVALID_FUNCTION;
 }
 
+static
+ULONG
+IntVideoPortReadPciRom(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    IO_STATUS_BLOCK IoStatus;
+    PIO_STACK_LOCATION IrpSp;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    PAGED_CODE();
+    ASSERT(DeviceExtension->NextDeviceObject != NULL);
+    ASSERT(Length != 0);
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, DeviceExtension->NextDeviceObject, NULL, 0, NULL, &Event, &IoStatus);
+    if (Irp == NULL)
+        return 0;
+
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    IrpSp = IoGetNextIrpStackLocation(Irp);
+    IrpSp->MinorFunction = IRP_MN_READ_CONFIG;
+    IrpSp->Parameters.ReadWriteConfig.WhichSpace = PCI_WHICHSPACE_ROM;
+    IrpSp->Parameters.ReadWriteConfig.Buffer = Buffer;
+    IrpSp->Parameters.ReadWriteConfig.Offset = 0;
+    IrpSp->Parameters.ReadWriteConfig.Length = Length;
+
+    Status = IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    if (!NT_SUCCESS(Status))
+        return 0;
+
+    ASSERT(IoStatus.Information <= Length);
+    return (ULONG)IoStatus.Information;
+}
+
 /*
  * @implemented
  */
@@ -1540,50 +1685,53 @@ VideoPortGetRomImage(
     IN ULONG Length)
 {
     static PVOID RomImageBuffer = NULL;
+    PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension;
     PKPROCESS CallingProcess;
     KAPC_STATE ApcState;
+    VP_ROM_SOURCE Source;
 
+    PAGED_CODE();
     TRACE_(VIDEOPRT, "VideoPortGetRomImage(HwDeviceExtension 0x%X Length 0x%X)\n",
            HwDeviceExtension, Length);
 
-    /* If the length is zero then free the existing buffer. */
-    if (Length == 0)
+    if (RomImageBuffer != NULL)
     {
-        if (RomImageBuffer != NULL)
-        {
-            ExFreePool(RomImageBuffer);
-            RomImageBuffer = NULL;
-        }
-        return NULL;
+        ExFreePool(RomImageBuffer);
+        RomImageBuffer = NULL;
     }
-    else
+
+    if (Length == 0)
+        return NULL;
+
+    DeviceExtension = VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension);
+
+    RomImageBuffer = ExAllocatePool(PagedPool, Length);
+    if (RomImageBuffer == NULL)
+        return NULL;
+
+    Source = VpRomNone;
+    while ((Source = VpRomSourceAfter(Source,
+                                      DeviceExtension->AdapterInterfaceType == PCIBus,
+                                      CsrProcess != NULL)) != VpRomNone)
     {
-        /*
-         * The DDK says we shouldn't use the legacy C0000 method but get the
-         * rom base address from the corresponding pci or acpi register but
-         * lets ignore that and use C0000 anyway. We have already mapped the
-         * bios area into memory so we'll copy from there.
-         */
-
-        /* Copy the bios. */
-        Length = min(Length, 0x10000);
-        if (RomImageBuffer != NULL)
+        if (Source == VpRomFromPci)
         {
-            ExFreePool(RomImageBuffer);
+            if (IntVideoPortReadPciRom(DeviceExtension, RomImageBuffer, Length) == Length)
+                return RomImageBuffer;
+            continue;
         }
 
-        RomImageBuffer = ExAllocatePool(PagedPool, Length);
-        if (RomImageBuffer == NULL)
-        {
-            return NULL;
-        }
-
+        ASSERT(Source == VpRomFromShadow);
         IntAttachToCSRSS(&CallingProcess, &ApcState);
-        RtlCopyMemory(RomImageBuffer, (PUCHAR)0xC0000, Length);
+        RtlCopyMemory(RomImageBuffer, (PUCHAR)0xC0000, min(Length, 0x10000));
         IntDetachFromCSRSS(&CallingProcess, &ApcState);
-
         return RomImageBuffer;
     }
+
+    WARN_(VIDEOPRT, "No ROM image of 0x%lx bytes for the adapter\n", Length);
+    ExFreePool(RomImageBuffer);
+    RomImageBuffer = NULL;
+    return NULL;
 }
 
 /*
@@ -1991,6 +2139,9 @@ VideoPortCreateSecondaryDisplay(
     }
 
     DeviceExtension = DeviceObject->DeviceExtension;
+    ASSERT(VpAdapterMayOpen(VpGetAdapterState(FirstDeviceExtension)) ||
+           VpGetAdapterState(FirstDeviceExtension) == VpAdapterAdded);
+    VpSetAdapterState(DeviceExtension, VpAdapterStarted);
 
     /* Increment secondary display count */
     FirstDeviceExtension->NumberOfSecondaryDisplays++;

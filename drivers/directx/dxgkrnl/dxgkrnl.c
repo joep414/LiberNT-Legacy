@@ -1614,6 +1614,8 @@ DriverEntry(
         }
     }
 
+    (VOID)DxgkXddmInitialize(DriverObject);
+
     {
         UNICODE_STRING VideoMapName;
         OBJECT_ATTRIBUTES VideoMapAttributes;

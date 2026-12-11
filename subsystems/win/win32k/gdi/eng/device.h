@@ -122,6 +122,8 @@ EngpIsKeptOffForSession(
 BOOL
 EngpIsNewDisplay(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+BOOLEAN
+EngpIsCompositionSupported(VOID);
 
 /* Read acceleration level of a graphics card from registry
  * - pGraphicsDevice: instance of the graphics card

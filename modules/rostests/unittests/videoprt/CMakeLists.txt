@@ -4,8 +4,12 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/drivers/videoprt)
 
 list(APPEND SOURCE
+    AccessRangeTypes.c
+    AdapterState.c
+    FdoPnp.c
     InterruptSelection.c
     LegacyAccessRanges.c
+    RomImage.c
     testlist.c)
 
 add_executable(videoprt_unittest ${SOURCE})

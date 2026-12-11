@@ -164,6 +164,7 @@ FdoEnumerateDevices(
 
                 Device->BusNumber = Bus;
                 Device->Segment = DeviceExtension->BusSegment;
+                Device->FirmwareCommand = PciConfig.Command;
 
                 if (PciIsDeviceDebugging(Bus, SlotNumber))
                     Device->IsDebuggingDevice = TRUE;

@@ -21,6 +21,8 @@
 #include <ndk/setypes.h>
 #include <ndk/sefuncs.h>
 #include <libernt/desktopready.h>
+#include <libernt/dwmframe.h>
+#include "dwmstart.h"
 
 /* GLOBALS ******************************************************************/
 
@@ -360,6 +362,14 @@ StartDesktopCompositor(
     return TRUE;
 }
 
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+
+static BOOLEAN
+DesktopCompositionSupported(VOID)
+{
+    return NtUserCallOneParam(0, DWM_ROUTINE_SUPPORTED) != 0;
+}
+
 VOID
 RestartDesktopCompositor(
     _Inout_ PWLSESSION Session)
@@ -367,8 +377,13 @@ RestartDesktopCompositor(
     LPVOID lpEnvironment = NULL;
     BOOLEAN Old;
 
-    if ((Session->UserToken == NULL && !Session->LiveSystem) || Session->DwmProcess != NULL)
+    if (Session->DwmProcess != NULL ||
+        !WlShouldStartCompositor(Session->UserToken != NULL,
+                                 Session->LiveSystem,
+                                 DesktopCompositionSupported()))
+    {
         return;
+    }
     if (!CreateEnvironmentBlock(&lpEnvironment, Session->UserToken, TRUE))
     {
         ERR("WL: CreateEnvironmentBlock() failed with error %lu\n", GetLastError());
@@ -403,7 +418,8 @@ StartUserShell(
     /* FIXME: reverting to lower privileges after creating user shell? */
     RtlAdjustPrivilege(SE_ASSIGNPRIMARYTOKEN_PRIVILEGE, TRUE, FALSE, &Old);
 
-    if (Session->DwmProcess == NULL)
+    if (Session->DwmProcess == NULL &&
+        WlShouldStartCompositor(TRUE, Session->LiveSystem, DesktopCompositionSupported()))
         StartDesktopCompositor(Session, lpEnvironment);
     ReadyEvent = CreateUserDesktopReadyEvent(Session);
     ret = Session->Gina.Functions.WlxActivateUserShell(

@@ -10,6 +10,8 @@
 #include <acpiioct.h>
 #include <libernt/drivers/acpi/acpipci.h>
 #include "pcidef.h"
+#include <libernt/drivers/pci/pci.h>
+#include "pcipolicy.h"
 
 #define TAG_PCI '0ICP'
 #define TAG_PCI_ACPI 'aICP'
@@ -40,6 +42,8 @@ typedef struct _PCI_DEVICE
     BOOLEAN EnableBusMaster;
     // Whether the device is owned by the KD
     BOOLEAN IsDebuggingDevice;
+    // Command register as firmware left it
+    USHORT FirmwareCommand;
     // MSI capability offset (0 if none)
     UCHAR MsiCapability;
     // MSI-X capability offset (0 if none)

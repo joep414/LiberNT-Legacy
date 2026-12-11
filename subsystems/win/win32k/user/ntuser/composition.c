@@ -5690,6 +5690,8 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     {
         if (!IntCompositionIsDwmProcess())
             return STATUS_ACCESS_DENIED;
+        if (!EngpIsCompositionSupported())
+            return STATUS_NOT_SUPPORTED;
 
         /* Allocate the mandatory wake channel before disturbing an existing
          * attachment. Re-attach is therefore failure-atomic. */
