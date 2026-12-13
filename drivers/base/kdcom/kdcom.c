@@ -153,8 +153,7 @@ KdpDbg2PortInitialize(
         return Status;
 
     ASSERT(KdpDbg2Port.Address != NULL);
-    if (!KdpDbg2Port.Memory)
-        KdComPortInUse = KdpDbg2Port.Address;
+    KdComPortInUse = KdpDbg2Port.Address;
 
     KdpDbg2Active = TRUE;
     return STATUS_SUCCESS;

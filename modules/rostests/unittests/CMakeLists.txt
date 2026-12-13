@@ -2,6 +2,7 @@
 add_subdirectory(bootstartup)
 add_subdirectory(dxdiag)
 add_subdirectory(hal_apic)
+add_subdirectory(hal_kdport)
 add_subdirectory(interop)
 add_subdirectory(kd_wire)
 add_subdirectory(kdnet)
