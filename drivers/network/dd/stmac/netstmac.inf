@@ -1,0 +1,99 @@
+; PROJECT:     LiberNT Intel Quark Ethernet driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Intel Quark X1000 Ethernet miniport installation file
+; COPYRIGHT:   Copyright 2026 Joseph Poma <jpoma128@outlook.com>
+
+[Version]
+Signature="$Windows NT$"
+Class=Net
+ClassGUID={4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=12/13/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%IntelMfg%=IntelMfg
+
+[IntelMfg]
+%STMAC.DeviceDesc%=STMAC_Inst.ndi,PCI\VEN_8086&DEV_0937
+
+[STMAC_Inst.ndi.NT]
+Characteristics=0x4
+BusType=5
+*IfType=6
+*MediaType=0
+*PhysicalMediaType=14
+AddReg=STMAC_AddReg.NT,STMAC_Params.NT
+CopyFiles=STMAC_CopyFiles.NT
+
+[STMAC_Inst.ndi.NT.Services]
+AddService=stmac,0x00000002,STMAC_Service_Inst
+
+[STMAC_AddReg.NT]
+HKR,Ndi,Service,0,"stmac"
+HKR,Ndi\Interfaces,UpperRange,0,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,0,"ethernet"
+
+[STMAC_Params.NT]
+HKR,Ndi\params\*SpeedDuplex,ParamDesc,0,%SpeedDuplex%
+HKR,Ndi\params\*SpeedDuplex,type,0,"enum"
+HKR,Ndi\params\*SpeedDuplex,default,0,"0"
+HKR,Ndi\params\*SpeedDuplex\enum,"0",0,%Auto%
+HKR,Ndi\params\*SpeedDuplex\enum,"1",0,%10Half%
+HKR,Ndi\params\*SpeedDuplex\enum,"2",0,%10Full%
+HKR,Ndi\params\*SpeedDuplex\enum,"3",0,%100Half%
+HKR,Ndi\params\*SpeedDuplex\enum,"4",0,%100Full%
+HKR,,*SpeedDuplex,0,"0"
+HKR,Ndi\params\*ReceiveBuffers,ParamDesc,0,%ReceiveBuffers%
+HKR,Ndi\params\*ReceiveBuffers,type,0,"int"
+HKR,Ndi\params\*ReceiveBuffers,default,0,"256"
+HKR,Ndi\params\*ReceiveBuffers,min,0,"16"
+HKR,Ndi\params\*ReceiveBuffers,max,0,"1024"
+HKR,Ndi\params\*ReceiveBuffers,step,0,"8"
+HKR,,*ReceiveBuffers,0,"256"
+HKR,Ndi\params\*TransmitBuffers,ParamDesc,0,%TransmitBuffers%
+HKR,Ndi\params\*TransmitBuffers,type,0,"int"
+HKR,Ndi\params\*TransmitBuffers,default,0,"128"
+HKR,Ndi\params\*TransmitBuffers,min,0,"16"
+HKR,Ndi\params\*TransmitBuffers,max,0,"1024"
+HKR,Ndi\params\*TransmitBuffers,step,0,"8"
+HKR,,*TransmitBuffers,0,"128"
+HKR,Ndi\params\NetworkAddress,ParamDesc,0,%NetworkAddress%
+HKR,Ndi\params\NetworkAddress,type,0,"edit"
+HKR,Ndi\params\NetworkAddress,LimitText,0,"12"
+HKR,Ndi\params\NetworkAddress,UpperCase,0,"1"
+HKR,Ndi\params\NetworkAddress,default,0," "
+HKR,Ndi\params\NetworkAddress,optional,0,"1"
+
+[STMAC_CopyFiles.NT]
+stmac.sys
+
+[STMAC_Service_Inst]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\stmac.sys
+LoadOrderGroup=NDIS
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+stmac.sys=1
+
+[Strings]
+LiberNT="LiberNT Project"
+IntelMfg="Intel"
+DiskName="Intel Quark X1000 Ethernet Driver Disk"
+STMAC.DeviceDesc="Intel Quark STMAC PCI Ethernet Adapter"
+SpeedDuplex="Speed & Duplex"
+Auto="Auto Negotiation"
+10Half="10 Mbps Half Duplex"
+10Full="10 Mbps Full Duplex"
+100Half="100 Mbps Half Duplex"
+100Full="100 Mbps Full Duplex"
+ReceiveBuffers="Receive Buffers"
+TransmitBuffers="Transmit Buffers"
+NetworkAddress="Network Address"
