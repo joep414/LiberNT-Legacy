@@ -187,6 +187,123 @@ SerialAddDevice(
 	                               NULL);
 }
 
+static ULONG
+SerialQueryDeviceDword(
+	IN HANDLE Key,
+	IN PCWSTR Name,
+	IN ULONG Default)
+{
+	UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)];
+	PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+	UNICODE_STRING ValueName;
+	ULONG Length;
+
+	RtlInitUnicodeString(&ValueName, Name);
+	if (!NT_SUCCESS(ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Information, sizeof(Buffer), &Length)) ||
+	    Information->Type != REG_DWORD || Information->DataLength != sizeof(ULONG))
+	{
+		return Default;
+	}
+	return *(PULONG)Information->Data;
+}
+
+static VOID
+SerialQueryUartParameters(
+	IN PSERIAL_DEVICE_EXTENSION DeviceExtension)
+{
+	ULONG ClockRate = SERIAL_DEFAULT_CLOCK_RATE;
+	ULONG RegisterShift = 0;
+	HANDLE Key;
+
+	if (NT_SUCCESS(IoOpenDeviceRegistryKey(DeviceExtension->Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_QUERY_VALUE, &Key)))
+	{
+		ClockRate = SerialQueryDeviceDword(Key, L"ClockRate", SERIAL_DEFAULT_CLOCK_RATE);
+		RegisterShift = SerialQueryDeviceDword(Key, L"RegisterShift", 0);
+		ZwClose(Key);
+	}
+	if (ClockRate < SERIAL_CLOCKS_PER_BIT)
+	{
+		WARN_(SERIAL, "Ignoring clock rate %lu\n", ClockRate);
+		ClockRate = SERIAL_DEFAULT_CLOCK_RATE;
+	}
+	if (RegisterShift > SERIAL_MAX_REGISTER_SHIFT)
+	{
+		WARN_(SERIAL, "Ignoring register shift %lu\n", RegisterShift);
+		RegisterShift = 0;
+	}
+	DeviceExtension->ClockRate = ClockRate;
+	DeviceExtension->Uart.RegisterShift = (UCHAR)RegisterShift;
+}
+
+static NTSTATUS
+SerialMapUart(
+	IN PSERIAL_DEVICE_EXTENSION DeviceExtension,
+	IN PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated)
+{
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
+	ULONG Span = SerialUartSpan(Uart->RegisterShift);
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(Uart->Base == NULL);
+
+	if (Translated->Type == CmResourceTypePort)
+	{
+		if (Translated->u.Port.Length + 1 < Span)
+			return STATUS_INSUFFICIENT_RESOURCES;
+		Uart->Base = (PUCHAR)(ULONG_PTR)Translated->u.Port.Start.QuadPart;
+		Uart->Memory = FALSE;
+		return Uart->Base != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+	}
+
+	if (Translated->Type != CmResourceTypeMemory || Translated->u.Memory.Length < Span)
+		return STATUS_INSUFFICIENT_RESOURCES;
+	Uart->Base = MmMapIoSpace(Translated->u.Memory.Start, Span, MmNonCached);
+	if (Uart->Base == NULL)
+		return STATUS_INSUFFICIENT_RESOURCES;
+	Uart->Length = Span;
+	Uart->Memory = TRUE;
+	return STATUS_SUCCESS;
+}
+
+static VOID
+SerialUnmapUart(
+	IN PSERIAL_DEVICE_EXTENSION DeviceExtension)
+{
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	ASSERT(DeviceExtension->Interrupt == NULL);
+
+	if (Uart->Memory && Uart->Base != NULL)
+		MmUnmapIoSpace(Uart->Base, Uart->Length);
+	Uart->Base = NULL;
+	Uart->Length = 0;
+	Uart->Memory = FALSE;
+}
+
+static BOOLEAN
+SerialUsedByDebugger(
+	IN PCM_PARTIAL_RESOURCE_DESCRIPTOR Translated)
+{
+	BOOLEAN DebuggerMemory;
+	ULONGLONG DebuggerAddress;
+
+	if (KdComPortInUse == NULL)
+		return FALSE;
+
+	DebuggerMemory = (ULONG_PTR)KdComPortInUse >= (ULONG_PTR)MmSystemRangeStart;
+	DebuggerAddress = DebuggerMemory ? (ULONGLONG)MmGetPhysicalAddress(KdComPortInUse).QuadPart
+	                                 : (ULONGLONG)(ULONG_PTR)KdComPortInUse;
+	INFO_(SERIAL, "Comparing addresses: KdComPortInUse: %p, physical %I64x\n", KdComPortInUse, DebuggerAddress);
+	if (Translated->Type == CmResourceTypeMemory)
+	{
+		return SerialPortUsedByDebugger(TRUE, Translated->u.Memory.Start.QuadPart, Translated->u.Memory.Length,
+		                                DebuggerMemory, DebuggerAddress);
+	}
+	return SerialPortUsedByDebugger(FALSE, Translated->u.Port.Start.QuadPart, Translated->u.Port.Length,
+	                                DebuggerMemory, DebuggerAddress);
+}
+
 NTSTATUS NTAPI
 SerialPnpStartDevice(
 	IN PDEVICE_OBJECT DeviceObject,
@@ -208,7 +325,8 @@ SerialPnpStartDevice(
 	KINTERRUPT_MODE InterruptMode = Latched;
 	BOOLEAN ShareInterrupt = TRUE;
 	OBJECT_ATTRIBUTES objectAttributes;
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
+	PCM_PARTIAL_RESOURCE_DESCRIPTOR Registers = NULL;
 	UNICODE_STRING KeyName;
 	HANDLE hKey;
 	NTSTATUS Status;
@@ -241,7 +359,11 @@ SerialPnpStartDevice(
 	}
 
 	DeviceExtension->BaudRate = 1200;
-	DeviceExtension->BaseAddress = 0;
+	RtlZeroMemory(&DeviceExtension->Uart, sizeof(DeviceExtension->Uart));
+	SerialQueryUartParameters(DeviceExtension);
+	i = SerialFindRegisterResource(&ResourceList->List[0].PartialResourceList);
+	if (i != SERIAL_NO_REGISTERS)
+		Registers = &ResourceListTranslated->List[0].PartialResourceList.PartialDescriptors[i];
 	Dirql = 0;
 	for (i = 0; i < ResourceList->List[0].PartialResourceList.Count; i++)
 	{
@@ -249,13 +371,6 @@ SerialPnpStartDevice(
 		PCM_PARTIAL_RESOURCE_DESCRIPTOR PartialDescriptorTranslated = &ResourceListTranslated->List[0].PartialResourceList.PartialDescriptors[i];
 		switch (PartialDescriptor->Type)
 		{
-			case CmResourceTypePort:
-				if (PartialDescriptor->u.Port.Length < 7)
-					return STATUS_INSUFFICIENT_RESOURCES;
-				if (DeviceExtension->BaseAddress != 0)
-					return STATUS_UNSUCCESSFUL;
-				DeviceExtension->BaseAddress = PartialDescriptor->u.Port.Start.u.LowPart;
-				break;
 			case CmResourceTypeInterrupt:
 				Dirql = (KIRQL)PartialDescriptorTranslated->u.Interrupt.Level;
 				Vector = PartialDescriptorTranslated->u.Interrupt.Vector;
@@ -268,28 +383,31 @@ SerialPnpStartDevice(
 				break;
 		}
 	}
-	INFO_(SERIAL, "New COM port. Base = 0x%lx, Irql = %u\n",
-		DeviceExtension->BaseAddress, Dirql);
-	if (!DeviceExtension->BaseAddress)
+	if (Registers == NULL)
 		return STATUS_INSUFFICIENT_RESOURCES;
 	if (!Dirql)
 		return STATUS_INSUFFICIENT_RESOURCES;
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Status = SerialMapUart(DeviceExtension, Registers);
+	if (!NT_SUCCESS(Status))
+		return Status;
+	Uart = &DeviceExtension->Uart;
+	INFO_(SERIAL, "New COM port. Base = %p, Memory = %u, Shift = %u, Clock = %lu, Irql = %u\n",
+		Uart->Base, Uart->Memory, Uart->RegisterShift, DeviceExtension->ClockRate, Dirql);
 
 	/* Test if we are trying to start the serial port used for debugging */
-    INFO_(SERIAL, "Comparing addresses: KdComPortInUse: %p, ComPortBase: %p\n", KdComPortInUse, ComPortBase);
-	if (KdComPortInUse == ComPortBase)
+	if (SerialUsedByDebugger(Registers))
 	{
 		INFO_(SERIAL, "Failing IRP_MN_START_DEVICE as this serial port is used for debugging\n");
-		return STATUS_INSUFFICIENT_RESOURCES;
+		Status = STATUS_INSUFFICIENT_RESOURCES;
+		goto Unmap;
 	}
 
 	if (DeviceExtension->UartType == UartUnknown)
-		DeviceExtension->UartType = SerialDetectUartType(ComPortBase);
+		DeviceExtension->UartType = SerialDetectUartType(Uart);
 
 	/* Get current settings */
-	DeviceExtension->MCR = READ_PORT_UCHAR(SER_MCR(ComPortBase));
-	DeviceExtension->MSR = READ_PORT_UCHAR(SER_MSR(ComPortBase));
+	DeviceExtension->MCR = SerialReadUart(Uart, SER_MCR);
+	DeviceExtension->MSR = SerialReadUart(Uart, SER_MSR);
 	DeviceExtension->WaitMask = 0;
 
 	/* Set baud rate */
@@ -297,7 +415,7 @@ SerialPnpStartDevice(
 	if (!NT_SUCCESS(Status))
 	{
 		WARN_(SERIAL, "SerialSetBaudRate() failed with status 0x%08x\n", Status);
-		return Status;
+		goto Unmap;
 	}
 
 	/* Set line control */
@@ -308,14 +426,14 @@ SerialPnpStartDevice(
 	if (!NT_SUCCESS(Status))
 	{
 		WARN_(SERIAL, "SerialSetLineControl() failed with status 0x%08x\n", Status);
-		return Status;
+		goto Unmap;
 	}
 
 	/* Clear receive/transmit buffers */
 	if (DeviceExtension->UartType >= Uart16550A)
 	{
 		/* 16550 UARTs also have FIFO queues, but they are unusable due to a bug */
-		WRITE_PORT_UCHAR(SER_FCR(ComPortBase),
+		SerialWriteUart(Uart, SER_FCR,
 			SR_FCR_CLEAR_RCVR | SR_FCR_CLEAR_XMIT);
 	}
 
@@ -330,7 +448,7 @@ SerialPnpStartDevice(
 	if (!NT_SUCCESS(Status))
 	{
 		WARN_(SERIAL, "IoCreateSymbolicLink() failed with status 0x%08x\n", Status);
-		return Status;
+		goto Unmap;
 	}
 
 	/* Connect interrupt and enable them */
@@ -346,7 +464,7 @@ SerialPnpStartDevice(
 		if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->SerialInterfaceName, FALSE)))
 		    WARN_(SERIAL, "IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->SerialInterfaceName);
 		IoDeleteSymbolicLink(&LinkName);
-		return Status;
+		goto Unmap;
 	}
 
 	/* Write an entry value under HKLM\HARDWARE\DeviceMap\SERIALCOMM */
@@ -364,13 +482,13 @@ SerialPnpStartDevice(
 	DeviceExtension->PnpState = dsStarted;
 
 	/* Activate interrupt modes */
-	IER = READ_PORT_UCHAR(SER_IER(ComPortBase));
+	IER = SerialReadUart(Uart, SER_IER);
 	IER |= SR_IER_DATA_RECEIVED | SR_IER_THR_EMPTY | SR_IER_LSR_CHANGE | SR_IER_MSR_CHANGE;
-	WRITE_PORT_UCHAR(SER_IER(ComPortBase), IER);
+	SerialWriteUart(Uart, SER_IER, IER);
 
 	/* Activate DTR, RTS */
 	DeviceExtension->MCR |= SR_MCR_DTR | SR_MCR_RTS;
-	WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+	SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 
 	/* Activate serial interface */
 	if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->SerialInterfaceName, TRUE)))
@@ -378,6 +496,10 @@ SerialPnpStartDevice(
 	/* We don't really care if the call succeeded or not... */
 
 	return STATUS_SUCCESS;
+
+Unmap:
+	SerialUnmapUart(DeviceExtension);
+	return Status;
 }
 
 static VOID
@@ -397,7 +519,7 @@ SerialReleaseHardware(
 
 	if (DeviceExtension->Interrupt)
 	{
-		WRITE_PORT_UCHAR(SER_IER(ULongToPtr(DeviceExtension->BaseAddress)), 0);
+		SerialWriteUart(&DeviceExtension->Uart, SER_IER, 0);
 		IoDisconnectInterrupt(DeviceExtension->Interrupt);
 		DeviceExtension->Interrupt = NULL;
 	}
@@ -557,6 +679,7 @@ SerialPnp(
 			IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
 			KeCancelTimer(&DeviceExtension->WriteTimer);
 			KeFlushQueuedDpcs();
+			SerialUnmapUart(DeviceExtension);
 
 			Irp->IoStatus.Status = STATUS_SUCCESS;
 			IoSkipCurrentIrpStackLocation(Irp);

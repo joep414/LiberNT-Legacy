@@ -14,50 +14,50 @@
 
 UART_TYPE
 SerialDetectUartType(
-	IN PUCHAR BaseAddress)
+	IN PSERIAL_UART Uart)
 {
 	UCHAR Lcr, TestLcr;
 	UCHAR OldScr, Scr5A, ScrA5;
 	BOOLEAN FifoEnabled;
 	UCHAR NewFifoStatus;
 
-	Lcr = READ_PORT_UCHAR(SER_LCR(BaseAddress));
-	WRITE_PORT_UCHAR(SER_LCR(BaseAddress), Lcr ^ 0xFF);
-	TestLcr = READ_PORT_UCHAR(SER_LCR(BaseAddress)) ^ 0xFF;
-	WRITE_PORT_UCHAR(SER_LCR(BaseAddress), Lcr);
+	Lcr = SerialReadUart(Uart, SER_LCR);
+	SerialWriteUart(Uart, SER_LCR, Lcr ^ 0xFF);
+	TestLcr = SerialReadUart(Uart, SER_LCR) ^ 0xFF;
+	SerialWriteUart(Uart, SER_LCR, Lcr);
 
 	/* Accessing the LCR must work for a usable serial port */
 	if (TestLcr != Lcr)
 		return UartUnknown;
 
 	/* Ensure that all following accesses are done as required */
-	READ_PORT_UCHAR(SER_RBR(BaseAddress));
-	READ_PORT_UCHAR(SER_IER(BaseAddress));
-	READ_PORT_UCHAR(SER_IIR(BaseAddress));
-	READ_PORT_UCHAR(SER_LCR(BaseAddress));
-	READ_PORT_UCHAR(SER_MCR(BaseAddress));
-	READ_PORT_UCHAR(SER_LSR(BaseAddress));
-	READ_PORT_UCHAR(SER_MSR(BaseAddress));
-	READ_PORT_UCHAR(SER_SCR(BaseAddress));
+	SerialReadUart(Uart, SER_RBR);
+	SerialReadUart(Uart, SER_IER);
+	SerialReadUart(Uart, SER_IIR);
+	SerialReadUart(Uart, SER_LCR);
+	SerialReadUart(Uart, SER_MCR);
+	SerialReadUart(Uart, SER_LSR);
+	SerialReadUart(Uart, SER_MSR);
+	SerialReadUart(Uart, SER_SCR);
 
 	/* Test scratch pad */
-	OldScr = READ_PORT_UCHAR(SER_SCR(BaseAddress));
-	WRITE_PORT_UCHAR(SER_SCR(BaseAddress), 0x5A);
-	Scr5A = READ_PORT_UCHAR(SER_SCR(BaseAddress));
-	WRITE_PORT_UCHAR(SER_SCR(BaseAddress), 0xA5);
-	ScrA5 = READ_PORT_UCHAR(SER_SCR(BaseAddress));
-	WRITE_PORT_UCHAR(SER_SCR(BaseAddress), OldScr);
+	OldScr = SerialReadUart(Uart, SER_SCR);
+	SerialWriteUart(Uart, SER_SCR, 0x5A);
+	Scr5A = SerialReadUart(Uart, SER_SCR);
+	SerialWriteUart(Uart, SER_SCR, 0xA5);
+	ScrA5 = SerialReadUart(Uart, SER_SCR);
+	SerialWriteUart(Uart, SER_SCR, OldScr);
 
 	/* When non-functional, we have a 8250 */
 	if (Scr5A != 0x5A || ScrA5 != 0xA5)
 		return Uart8250;
 
 	/* Test FIFO type */
-	FifoEnabled = (READ_PORT_UCHAR(SER_IIR(BaseAddress)) & 0x80) != 0;
-	WRITE_PORT_UCHAR(SER_FCR(BaseAddress), SR_FCR_ENABLE_FIFO);
-	NewFifoStatus = READ_PORT_UCHAR(SER_IIR(BaseAddress)) & 0xC0;
+	FifoEnabled = (SerialReadUart(Uart, SER_IIR) & 0x80) != 0;
+	SerialWriteUart(Uart, SER_FCR, SR_FCR_ENABLE_FIFO);
+	NewFifoStatus = SerialReadUart(Uart, SER_IIR) & 0xC0;
 	if (!FifoEnabled)
-		WRITE_PORT_UCHAR(SER_FCR(BaseAddress), 0);
+		SerialWriteUart(Uart, SER_FCR, 0);
 	switch (NewFifoStatus)
 	{
 		case 0x00:
