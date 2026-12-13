@@ -8,6 +8,7 @@
 /* INCLUDES *******************************************************************/
 
 #include <hal.h>
+#include <kdport.h>
 
 /* GLOBALS ********************************************************************/
 
@@ -222,7 +223,7 @@ HalpReportResourceUsage(IN PUNICODE_STRING HalName,
     DbgPrint("%wZ detected\n", HalName);
 
     /* Check if KD is using a COM port */
-    if (KdComPortInUse)
+    if (HalpKdPortInIoSpace(KdComPortInUse))
     {
         /* Enter it into the I/O space */
         HalpComIoSpace.Element[0].Start = PtrToUlong(KdComPortInUse);
