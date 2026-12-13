@@ -155,14 +155,13 @@ CmpInitializeMachineDependentConfiguration(
     CHAR Identifier[CMP_X86_IDENTIFIER_MAX];
     CHAR Brand[CMP_X86_BRAND_MAX];
     CHAR Vendor[16];
+    CHAR SmbiosManufacturer[64];
     UNICODE_STRING KeyName;
     HANDLE SystemHandle;
     HANDLE KeyHandle;
     NTSTATUS Status;
     ULONG Processor;
     PKPRCB Prcb;
-
-    UNREFERENCED_PARAMETER(LoaderBlock);
 
     RtlInitUnicodeString(&KeyName,
                          L"\\Registry\\Machine\\Hardware\\Description\\System");
@@ -177,7 +176,16 @@ CmpInitializeMachineDependentConfiguration(
 
     CmpX86SetString(SystemHandle, L"Identifier", CmpX86Identifier);
 
-    CmpX86ReadBrandString(Brand, sizeof(Brand));
+    /* A processor without a brand string (Quark X1000, older family 5 and 6
+       parts) is named by the firmware's SMBIOS processor record instead */
+    if (!CmpX86ReadBrandString(Brand, sizeof(Brand)))
+    {
+        CmpGetSmbiosProcessorStrings(LoaderBlock,
+                                     SmbiosManufacturer,
+                                     sizeof(SmbiosManufacturer),
+                                     Brand,
+                                     sizeof(Brand));
+    }
 
     Identifier[0] = ANSI_NULL;
     if (KiProcessorBlock[0] != NULL)
