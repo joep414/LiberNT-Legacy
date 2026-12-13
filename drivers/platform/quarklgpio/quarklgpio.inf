@@ -1,0 +1,46 @@
+; PROJECT:     LiberNT Intel Quark legacy GPIO driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Intel Quark legacy GPIO driver installation file
+; COPYRIGHT:   Copyright 2026 Joseph Poma <jpoma128@outlook.com>
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+DriverVer = 12/13/2026,1.0.0.0
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%Intel% = Intel
+
+[Intel]
+%QuarkLgpio.DeviceDesc% = QuarkLgpio_Inst,ACPI\INT3488
+
+[QuarkLgpio_Inst.NT]
+CopyFiles = QuarkLgpio_CopyFiles
+
+[QuarkLgpio_CopyFiles]
+quarklgpio.sys
+
+[QuarkLgpio_Inst.NT.Services]
+AddService = quarklgpio,0x00000002,QuarkLgpio_Service
+
+[QuarkLgpio_Service]
+DisplayName = %QuarkLgpio.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\quarklgpio.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+Intel = "Intel"
+QuarkLgpio.DeviceDesc = "Intel Quark Legacy GPIO"
+QuarkLgpio.ServiceDesc = "LiberNT Intel Quark Legacy GPIO Driver"

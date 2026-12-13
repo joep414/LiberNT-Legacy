@@ -3,6 +3,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_subdirectory(intelgpio)
     add_subdirectory(intelpmc)
     add_subdirectory(intelocwdt)
+    add_subdirectory(quarklgpio)
     if(ARCH STREQUAL "amd64")
         # TODO: start it8613sensor from a hardware trigger; no service entry loads it
         add_subdirectory(it8613sensor)
