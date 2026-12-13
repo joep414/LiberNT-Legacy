@@ -1,0 +1,54 @@
+; PROJECT:     LiberNT DMap direct memory mapper
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     DMap direct memory mapper installation file for the Intel Quark X1000
+; COPYRIGHT:   Copyright 2026 Joseph Poma <jpoma128@outlook.com>
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+DriverVer = 12/13/2026,1.0.0.0
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%Intel% = Intel
+
+[Intel]
+%DMap.DeviceDesc% = DMap_Inst,PCI\VEN_8086&DEV_0934&SUBSYS_09348086&REV_10
+%DMap.DeviceDesc% = DMap_Inst,PCI\VEN_8086&DEV_0935
+
+[DMap_Inst.NT]
+CopyFiles = DMap_CopyFiles
+
+[DMap_Inst.NT.HW]
+AddReg = DMap_HwAddReg
+
+[DMap_HwAddReg]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+HKR,,DeviceCharacteristics,0x10001,0x100
+
+[DMap_CopyFiles]
+dmap.sys
+
+[DMap_Inst.NT.Services]
+AddService = dmap,0x00000002,DMap_Service
+
+[DMap_Service]
+DisplayName = %DMap.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\dmap.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+Intel = "Intel"
+DMap.DeviceDesc = "DMap Direct Memory Mapper Device"
+DMap.ServiceDesc = "LiberNT DMap Direct Memory Mapper"

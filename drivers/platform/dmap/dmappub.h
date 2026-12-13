@@ -1,0 +1,30 @@
+/*
+ * PROJECT:     LiberNT DMap direct memory mapper
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     DMap user interface as published with the Galileo Wiring SDK
+ * COPYRIGHT:   Copyright 2026 Joseph Poma <jpoma128@outlook.com>
+ */
+
+#pragma once
+
+DEFINE_GUID(GUID_DEVINTERFACE_DMap, 0x109b86ad, 0xf53d, 0x4b76, 0xaa, 0x5f, 0x82, 0x1e, 0x2d, 0xdf, 0x21, 0x41);
+
+#define FILE_DEVICE_DMAP        0x423
+
+#define IOCTL_DMAP_MAPMEMORY    CTL_CODE(FILE_DEVICE_DMAP, 0x100, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_DMAP_WRITEPORT    CTL_CODE(FILE_DEVICE_DMAP, 0x101, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_DMAP_READPORT     CTL_CODE(FILE_DEVICE_DMAP, 0x102, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _DMAP_MAPMEMORY_OUTPUT_BUFFER
+{
+    PVOID Address;
+    ULONG Length;
+} DMAP_MAPMEMORY_OUTPUT_BUFFER, *PDMAP_MAPMEMORY_OUTPUT_BUFFER;
+
+typedef struct _DMAP_MAPMEMORY_OUTPUT_BUFFER32
+{
+    ULONG Address;
+    ULONG Length;
+} DMAP_MAPMEMORY_OUTPUT_BUFFER32, *PDMAP_MAPMEMORY_OUTPUT_BUFFER32;
+
+C_ASSERT(sizeof(DMAP_MAPMEMORY_OUTPUT_BUFFER32) == 8);
