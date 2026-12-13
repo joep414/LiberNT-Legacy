@@ -51,6 +51,7 @@ extern "C" {
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "windowthread.h"
+#include "softrender.h"
 }
 #include <dwmoverlay.h>
 
@@ -1063,6 +1064,14 @@ void SetNativeTraceProvider(IDXGIAdapter1 *Adapter)
     DwmPresentTraceSetIcd(Control);
 }
 
+BOOL SoftwareRendererUsable()
+{
+    SYSTEM_INFO Info;
+    GetNativeSystemInfo(&Info);
+    return DwmSoftwareRendererUsable(Info.wProcessorArchitecture,
+                                     IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE));
+}
+
 BOOL CheckSharedSurfaceSupport()
 {
     /* An adapter can have a native UMD registered even when D3D11CreateDevice
@@ -1143,6 +1152,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&
                 (Pass != 3 || SkippedOwner) &&
+                (!IsSoftware || SoftwareRendererUsable()) &&
                 HasNativeDriver(Desc.AdapterLuid))
             {
                 /* A software adapter composes for an output listed under a skipped adapter. */

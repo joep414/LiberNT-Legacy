@@ -80,6 +80,7 @@ extern void func_screen_copy(void);
 extern void func_screen_reads(void);
 extern void func_screen_reads_restart(void);
 extern void func_material_key(void);
+extern void func_software_renderer(void);
 extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
@@ -160,6 +161,7 @@ const struct test winetest_testlist[] =
     { "screen_copy", func_screen_copy },
     { "screen_reads", func_screen_reads },
     { "material_key", func_material_key },
+    { "software_renderer", func_software_renderer },
     { "theme_glass", func_theme_glass },
     { "theme_tint", func_theme_tint },
     { "wallpaper_dim", func_wallpaper_dim },
