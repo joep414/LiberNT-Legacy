@@ -46,45 +46,9 @@ SerialGetUserBuffers(
 	}
 }
 
-static BOOLEAN
-SerialGetDivisor(
-	IN ULONG BaudRate,
-	OUT PUSHORT Divisor)
-{
-	static const ULONG StandardRates[] =
-	{
-		75, 110, 134, 150, 300, 600, 1200, 1800, 2400, 4800, 7200, 9600,
-		14400, 19200, 38400, 56000, 57600, 115200
-	};
-	ULONG Clock = BAUD_CLOCK / CLOCKS_PER_BIT;
-	ULONGLONG Produced, Error;
-	ULONG Value;
-	ULONG Index;
-
-	if (BaudRate == 0 || BaudRate > Clock)
-		return FALSE;
-
-	Value = (Clock + BaudRate / 2) / BaudRate;
-	if (Value > MAXUSHORT)
-		Value = MAXUSHORT;
-	*Divisor = (USHORT)Value;
-
-	for (Index = 0; Index < ARRAYSIZE(StandardRates); Index++)
-	{
-		if (StandardRates[Index] == BaudRate)
-			return TRUE;
-	}
-	if (Value == MAXUSHORT)
-		return TRUE;
-
-	Produced = (ULONGLONG)Value * BaudRate;
-	Error = Produced > Clock ? Produced - Clock : Clock - Produced;
-	return Error * 1000 <= Produced * 11;
-}
-
 typedef struct _SERIAL_DIVISOR_UPDATE
 {
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	USHORT Divisor;
 } SERIAL_DIVISOR_UPDATE, *PSERIAL_DIVISOR_UPDATE;
 
@@ -95,11 +59,11 @@ SerialWriteDivisorSync(
 	PSERIAL_DIVISOR_UPDATE Update = (PSERIAL_DIVISOR_UPDATE)SynchronizeContext;
 	UCHAR Lcr;
 
-	Lcr = READ_PORT_UCHAR(SER_LCR(Update->ComPortBase));
-	WRITE_PORT_UCHAR(SER_LCR(Update->ComPortBase), Lcr | SR_LCR_DLAB);
-	WRITE_PORT_UCHAR(SER_DLL(Update->ComPortBase), Update->Divisor & 0xff);
-	WRITE_PORT_UCHAR(SER_DLM(Update->ComPortBase), Update->Divisor >> 8);
-	WRITE_PORT_UCHAR(SER_LCR(Update->ComPortBase), Lcr);
+	Lcr = SerialReadUart(Update->Uart, SER_LCR);
+	SerialWriteUart(Update->Uart, SER_LCR, Lcr | SR_LCR_DLAB);
+	SerialWriteUart(Update->Uart, SER_DLL, Update->Divisor & 0xff);
+	SerialWriteUart(Update->Uart, SER_DLM, Update->Divisor >> 8);
+	SerialWriteUart(Update->Uart, SER_LCR, Lcr);
 	return TRUE;
 }
 
@@ -109,10 +73,10 @@ SerialSetBaudRate(
 	IN ULONG NewBaudRate)
 {
 	USHORT divisor;
-	PUCHAR ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
 	NTSTATUS Status = STATUS_SUCCESS;
 
-	if (!SerialGetDivisor(NewBaudRate, &divisor))
+	if (!SerialGetDivisor(DeviceExtension->ClockRate, NewBaudRate, &divisor))
 		return STATUS_INVALID_PARAMETER;
 
 	Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
@@ -121,7 +85,7 @@ SerialSetBaudRate(
 		SERIAL_DIVISOR_UPDATE Update;
 		KIRQL Irql;
 		TRACE_(SERIAL, "SerialSetBaudRate(COM%lu, %lu Bauds)\n", DeviceExtension->ComPort, NewBaudRate);
-		Update.ComPortBase = ComPortBase;
+		Update.Uart = Uart;
 		Update.Divisor = divisor;
 		KeAcquireSpinLock(&DeviceExtension->InputBufferLock, &Irql);
 		KeAcquireSpinLockAtDpcLevel(&DeviceExtension->OutputBufferLock);
@@ -145,7 +109,7 @@ SerialSetHandFlow(
 	IN PSERIAL_DEVICE_EXTENSION DeviceExtension,
 	IN PSERIAL_HANDFLOW HandFlow)
 {
-	PUCHAR ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
 	KIRQL Irql;
 	NTSTATUS Status;
 
@@ -181,7 +145,7 @@ SerialSetHandFlow(
 			DeviceExtension->MCR &= ~SR_MCR_RTS;
 			break;
 	}
-	WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+	SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 	SerialUpdateReceiveFlow(DeviceExtension);
 	KeReleaseSpinLock(&DeviceExtension->InputBufferLock, Irql);
 	IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
@@ -195,7 +159,7 @@ SerialTransmitImmediate(
 	IN PSERIAL_DEVICE_EXTENSION DeviceExtension,
 	IN UCHAR Character)
 {
-	PUCHAR ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
 	KIRQL Irql;
 	ULONG Wait;
 	NTSTATUS Status;
@@ -208,9 +172,9 @@ SerialTransmitImmediate(
 	for (Wait = 0; Wait < 100 && Status == STATUS_IO_TIMEOUT; Wait++)
 	{
 		KeAcquireSpinLock(&DeviceExtension->OutputBufferLock, &Irql);
-		if (READ_PORT_UCHAR(SER_LSR(ComPortBase)) & SR_LSR_THR_EMPTY)
+		if (SerialReadUart(Uart, SER_LSR) & SR_LSR_THR_EMPTY)
 		{
-			WRITE_PORT_UCHAR(SER_THR(ComPortBase), Character);
+			SerialWriteUart(Uart, SER_THR, Character);
 			DeviceExtension->SerialPerfStats.TransmittedCount++;
 			DeviceExtension->TxEmptyPending = TRUE;
 			Status = STATUS_SUCCESS;
@@ -233,7 +197,7 @@ SerialSetLineControl(
 	IN PSERIAL_DEVICE_EXTENSION DeviceExtension,
 	IN PSERIAL_LINE_CONTROL NewSettings)
 {
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	UCHAR Lcr = 0;
 	NTSTATUS Status;
 
@@ -286,14 +250,14 @@ SerialSetLineControl(
 	}
 
 	/* Update current parameters */
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Uart = &DeviceExtension->Uart;
 	Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 	if (!NT_SUCCESS(Status))
 		return Status;
-	WRITE_PORT_UCHAR(SER_LCR(ComPortBase), Lcr);
+	SerialWriteUart(Uart, SER_LCR, Lcr);
 
 	/* Read junk out of RBR */
-	READ_PORT_UCHAR(SER_RBR(ComPortBase));
+	SerialReadUart(Uart, SER_RBR);
 	IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 
 	if (NT_SUCCESS(Status))
@@ -421,7 +385,7 @@ SerialDeviceControl(
 	ULONG LengthIn, LengthOut;
 	ULONG_PTR Information = 0;
 	PVOID BufferIn, BufferOut;
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	NTSTATUS Status;
 
 	TRACE_(SERIAL, "IRP_MJ_DEVICE_CONTROL dispatch\n");
@@ -430,7 +394,7 @@ SerialDeviceControl(
 	LengthIn = Stack->Parameters.DeviceIoControl.InputBufferLength;
 	LengthOut = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 	DeviceExtension = (PSERIAL_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Uart = &DeviceExtension->Uart;
 	IoControlCode = Stack->Parameters.DeviceIoControl.IoControlCode;
 	SerialGetUserBuffers(Irp, IoControlCode, &BufferIn, &BufferOut);
 
@@ -460,7 +424,7 @@ SerialDeviceControl(
 			if (NT_SUCCESS(Status))
 			{
 				DeviceExtension->MCR &= ~SR_MCR_DTR;
-				WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+				SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 				IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 			}
 			break;
@@ -477,7 +441,7 @@ SerialDeviceControl(
 			if (NT_SUCCESS(Status))
 			{
 				DeviceExtension->MCR &= ~SR_MCR_RTS;
-				WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+				SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 				IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 			}
 			break;
@@ -720,7 +684,7 @@ SerialDeviceControl(
 						Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 						if (NT_SUCCESS(Status))
 						{
-							WRITE_PORT_UCHAR(SER_FCR(ComPortBase), SR_FCR_CLEAR_RCVR);
+							SerialWriteUart(Uart, SER_FCR, SR_FCR_CLEAR_RCVR);
 							IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 						}
 					}
@@ -736,7 +700,7 @@ SerialDeviceControl(
 						Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 						if (NT_SUCCESS(Status))
 						{
-							WRITE_PORT_UCHAR(SER_FCR(ComPortBase), SR_FCR_CLEAR_XMIT);
+							SerialWriteUart(Uart, SER_FCR, SR_FCR_CLEAR_XMIT);
 							IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 						}
 					}
@@ -771,12 +735,12 @@ SerialDeviceControl(
 			Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 			if (NT_SUCCESS(Status))
 			{
-				UCHAR Lcr = READ_PORT_UCHAR(SER_LCR(ComPortBase));
+				UCHAR Lcr = SerialReadUart(Uart, SER_LCR);
 				if (IoControlCode == IOCTL_SERIAL_SET_BREAK_ON)
 					Lcr |= SR_LCR_BRK;
 				else
 					Lcr &= ~SR_LCR_BRK;
-				WRITE_PORT_UCHAR(SER_LCR(ComPortBase), Lcr);
+				SerialWriteUart(Uart, SER_LCR, Lcr);
 				IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 			}
 			break;
@@ -806,7 +770,7 @@ SerialDeviceControl(
 				if (NT_SUCCESS(Status))
 				{
 					DeviceExtension->MCR |= SR_MCR_DTR;
-					WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+					SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 					IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 				}
 			}
@@ -824,7 +788,7 @@ SerialDeviceControl(
 				Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 				if (NT_SUCCESS(Status))
 				{
-					WRITE_PORT_UCHAR(SER_FCR(ComPortBase), (UCHAR)((*(PULONG)BufferIn) & 0xff));
+					SerialWriteUart(Uart, SER_FCR, (UCHAR)((*(PULONG)BufferIn) & 0xff));
 					IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 				}
 			}
@@ -865,7 +829,7 @@ SerialDeviceControl(
 				{
 					pMCR = (PULONG)BufferIn;
 					DeviceExtension->MCR = (UCHAR)(*pMCR & 0xff);
-					WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+					SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 					IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 				}
 			}
@@ -902,7 +866,7 @@ SerialDeviceControl(
 				if (NT_SUCCESS(Status))
 				{
 					DeviceExtension->MCR |= SR_MCR_RTS;
-					WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+					SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 					IoReleaseRemoveLock(&DeviceExtension->RemoveLock, ULongToPtr(DeviceExtension->ComPort));
 				}
 			}

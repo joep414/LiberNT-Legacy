@@ -37,9 +37,9 @@ SerialEnableInterruptsSync(
 	IN PVOID SynchronizeContext)
 {
 	PSERIAL_IER_UPDATE Update = (PSERIAL_IER_UPDATE)SynchronizeContext;
-	PUCHAR ComPortBase = ULongToPtr(Update->DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &Update->DeviceExtension->Uart;
 
-	WRITE_PORT_UCHAR(SER_IER(ComPortBase), READ_PORT_UCHAR(SER_IER(ComPortBase)) | Update->Bits);
+	SerialWriteUart(Uart, SER_IER, SerialReadUart(Uart, SER_IER) | Update->Bits);
 	return TRUE;
 }
 
@@ -293,7 +293,7 @@ SerialReceiveByte(
 	IN PVOID Unused2)
 {
 	PSERIAL_DEVICE_EXTENSION DeviceExtension;
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	UCHAR Byte;
 	KIRQL Irql;
 	ULONG Events = 0;
@@ -301,7 +301,7 @@ SerialReceiveByte(
 	NTSTATUS Status;
 
 	DeviceExtension = (PSERIAL_DEVICE_EXTENSION)pDeviceExtension;
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Uart = &DeviceExtension->Uart;
 
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
@@ -309,9 +309,9 @@ SerialReceiveByte(
 	Limit = DeviceExtension->InputBuffer.Length * 4;
 	if (GetNumberOfElementsInCircularBuffer(&DeviceExtension->InputBuffer) * 5 >= Limit)
 		Limit = MAXULONG;
-	while (READ_PORT_UCHAR(SER_LSR(ComPortBase)) & SR_LSR_DATA_RECEIVED)
+	while (SerialReadUart(Uart, SER_LSR) & SR_LSR_DATA_RECEIVED)
 	{
-		Byte = READ_PORT_UCHAR(SER_RBR(ComPortBase));
+		Byte = SerialReadUart(Uart, SER_RBR);
 		INFO_(SERIAL, "Byte received on COM%lu: 0x%02x\n",
 			DeviceExtension->ComPort, Byte);
 		if (DeviceExtension->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT)
@@ -356,7 +356,7 @@ VOID
 SerialUpdateReceiveFlow(
 	IN PSERIAL_DEVICE_EXTENSION DeviceExtension)
 {
-	PUCHAR ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
 	ULONG Control = DeviceExtension->HandFlow.ControlHandShake;
 	ULONG Flow = DeviceExtension->HandFlow.FlowReplace;
 	ULONG Used = GetNumberOfElementsInCircularBuffer(&DeviceExtension->InputBuffer);
@@ -393,7 +393,7 @@ SerialUpdateReceiveFlow(
 		else
 			DeviceExtension->MCR |= SR_MCR_RTS;
 	}
-	WRITE_PORT_UCHAR(SER_MCR(ComPortBase), DeviceExtension->MCR);
+	SerialWriteUart(Uart, SER_MCR, DeviceExtension->MCR);
 
 	if (Flow & SERIAL_AUTO_RECEIVE)
 	{
@@ -439,7 +439,7 @@ SerialSendByte(
 	IN PVOID Unused2)
 {
 	PSERIAL_DEVICE_EXTENSION DeviceExtension;
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	UCHAR Byte;
 	KIRQL Irql;
 	LIST_ENTRY CompletedList;
@@ -447,25 +447,25 @@ SerialSendByte(
 	PIRP Irp;
 
 	DeviceExtension = (PSERIAL_DEVICE_EXTENSION)pDeviceExtension;
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Uart = &DeviceExtension->Uart;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 	InitializeListHead(&CompletedList);
 
 	KeAcquireSpinLock(&DeviceExtension->OutputBufferLock, &Irql);
 	if (DeviceExtension->PendingFlowChar >= 0 &&
-	    (READ_PORT_UCHAR(SER_LSR(ComPortBase)) & SR_LSR_THR_EMPTY))
+	    (SerialReadUart(Uart, SER_LSR) & SR_LSR_THR_EMPTY))
 	{
 		LONG FlowChar = InterlockedExchange(&DeviceExtension->PendingFlowChar, -1);
 		if (FlowChar >= 0)
-			WRITE_PORT_UCHAR(SER_THR(ComPortBase), (UCHAR)FlowChar);
+			SerialWriteUart(Uart, SER_THR, (UCHAR)FlowChar);
 	}
 	Irp = SerialCurrentWrite(DeviceExtension, &CompletedList);
 	while (Irp && !SerialTransmitBlocked(DeviceExtension)
-		&& READ_PORT_UCHAR(SER_LSR(ComPortBase)) & SR_LSR_THR_EMPTY)
+		&& SerialReadUart(Uart, SER_LSR) & SR_LSR_THR_EMPTY)
 	{
 		Byte = ((PUCHAR)Irp->Tail.Overlay.DriverContext[0])[Irp->IoStatus.Information++];
-		WRITE_PORT_UCHAR(SER_THR(ComPortBase), Byte);
+		SerialWriteUart(Uart, SER_THR, Byte);
 		INFO_(SERIAL, "Byte sent to COM%lu: 0x%02x\n",
 			DeviceExtension->ComPort, Byte);
 		DeviceExtension->SerialPerfStats.TransmittedCount++;
@@ -477,7 +477,7 @@ SerialSendByte(
 		}
 	}
 	if (!Irp && DeviceExtension->TxEmptyPending
-		&& READ_PORT_UCHAR(SER_LSR(ComPortBase)) & SR_LSR_THR_EMPTY)
+		&& SerialReadUart(Uart, SER_LSR) & SR_LSR_THR_EMPTY)
 	{
 		DeviceExtension->TxEmptyPending = FALSE;
 		Events = SERIAL_EV_TXEMPTY;
@@ -518,7 +518,7 @@ SerialServiceInterruptCause(
 	IN PSERIAL_DEVICE_EXTENSION DeviceExtension,
 	IN UCHAR Iir)
 {
-	PUCHAR ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	PSERIAL_UART Uart = &DeviceExtension->Uart;
 	ULONG Events = 0;
 
 	switch (Iir & SR_IIR_ID_MASK)
@@ -528,7 +528,7 @@ SerialServiceInterruptCause(
 			UCHAR MSR, IER;
 			TRACE_(SERIAL, "SR_IIR_MSR_CHANGE\n");
 
-			MSR = READ_PORT_UCHAR(SER_MSR(ComPortBase));
+			MSR = SerialReadUart(Uart, SER_MSR);
 			DeviceExtension->MSR = MSR;
 			KeInsertQueueDpc(&DeviceExtension->SendByteDpc, NULL, NULL);
 			if (MSR & SR_MSR_CTS_CHANGED)
@@ -561,8 +561,8 @@ SerialServiceInterruptCause(
 				INFO_(SERIAL, "SR_MSR_DCD_CHANGED changed: now %d\n", MSR & SR_MSR_DCD);
 				Events |= SERIAL_EV_RLSD;
 			}
-			IER = READ_PORT_UCHAR(SER_IER(ComPortBase));
-			WRITE_PORT_UCHAR(SER_IER(ComPortBase), IER | SR_IER_MSR_CHANGE);
+			IER = SerialReadUart(Uart, SER_IER);
+			SerialWriteUart(Uart, SER_IER, IER | SR_IER_MSR_CHANGE);
 
 			break;
 		}
@@ -579,8 +579,8 @@ SerialServiceInterruptCause(
 			UCHAR IER;
 			TRACE_(SERIAL, "SR_IIR_DATA_RECEIVED\n");
 
-			IER = READ_PORT_UCHAR(SER_IER(ComPortBase));
-			WRITE_PORT_UCHAR(SER_IER(ComPortBase), IER & ~SR_IER_DATA_RECEIVED);
+			IER = SerialReadUart(Uart, SER_IER);
+			SerialWriteUart(Uart, SER_IER, IER & ~SR_IER_DATA_RECEIVED);
 			KeInsertQueueDpc(&DeviceExtension->ReceivedByteDpc, NULL, NULL);
 
 			break;
@@ -590,7 +590,7 @@ SerialServiceInterruptCause(
 			UCHAR LSR;
 			TRACE_(SERIAL, "SR_IIR_ERROR\n");
 
-			LSR = READ_PORT_UCHAR(SER_LSR(ComPortBase));
+			LSR = SerialReadUart(Uart, SER_LSR);
 			if (LSR & SR_LSR_OVERRUN_ERROR)
 			{
 				InterlockedIncrement((PLONG)&DeviceExtension->SerialPerfStats.SerialOverrunErrorCount);
@@ -626,15 +626,15 @@ SerialInterruptService(
 {
 	PDEVICE_OBJECT DeviceObject;
 	PSERIAL_DEVICE_EXTENSION DeviceExtension;
-	PUCHAR ComPortBase;
+	PSERIAL_UART Uart;
 	UCHAR Iir;
 	ULONG Events = 0;
 
 	DeviceObject = (PDEVICE_OBJECT)ServiceContext;
 	DeviceExtension = (PSERIAL_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-	ComPortBase = ULongToPtr(DeviceExtension->BaseAddress);
+	Uart = &DeviceExtension->Uart;
 
-	Iir = READ_PORT_UCHAR(SER_IIR(ComPortBase));
+	Iir = SerialReadUart(Uart, SER_IIR);
 	if (Iir == 0xff)
 		return TRUE;
 	if (Iir & SR_IIR_NO_INTERRUPT)
@@ -643,7 +643,7 @@ SerialInterruptService(
 	while (!(Iir & SR_IIR_NO_INTERRUPT))
 	{
 		Events |= SerialServiceInterruptCause(DeviceExtension, Iir);
-		Iir = READ_PORT_UCHAR(SER_IIR(ComPortBase));
+		Iir = SerialReadUart(Uart, SER_IIR);
 	}
 
 	if (Events)
