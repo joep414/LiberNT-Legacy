@@ -121,7 +121,7 @@ KipSampleCurrentProcessor(
 {
     ULONG Regs[4];
     ULONG MaxLeaf, MaxExtLeaf;
-    ULONG Leaf1Ebx, Leaf1Edx;
+    ULONG Leaf1Eax, Leaf1Ebx, Leaf1Edx;
     ULONG DetLeaf = 0;
     ULONG SubLeaf;
     BOOLEAN IsIntel, IsAmd;
@@ -143,6 +143,7 @@ KipSampleCurrentProcessor(
 
     /* initial (8-bit) APIC id; refined below by the topology leaves */
     KipCpuId(1, 0, Regs);
+    Leaf1Eax = Regs[0];
     Leaf1Ebx = Regs[1];
     Leaf1Edx = Regs[3];
     Sample->ApicId = (Leaf1Ebx >> 24) & 0xFF;
@@ -330,6 +331,14 @@ KipSampleCurrentProcessor(
                                                         16),
                               Sample->PackageShift);
         }
+    }
+
+    /* Quark SoC X1000 (family 5, model 9): CPUID leaves 2 and 4 describe no cache; 16 KB 4-way unified L1, 16-byte lines (Quark SoC X1000 datasheet) */
+    if (IsIntel && (Sample->CacheCount == 0) &&
+        (((Leaf1Eax >> 8) & 0xF) == 5) && (((Leaf1Eax >> 4) & 0xF) == 9))
+    {
+        KipAddCacheSample(Sample, 1, CacheUnified, 16 * 1024, 16, 4, SmtShift);
+        ASSERT(Sample->CacheCount == 1);
     }
 
     Sample->Valid = TRUE;
