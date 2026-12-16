@@ -14,50 +14,6 @@
 #include <debug.h>
 
 /************************************************************************/
-/* HeapVidMemAllocAligned                                               */
-/************************************************************************/
-FLATPTR
-APIENTRY
-HeapVidMemAllocAligned(LPVIDMEM lpVidMem,
-                       DWORD dwWidth,
-                       DWORD dwHeight,
-                       LPSURFACEALIGNMENT lpAlignment,
-                       LPLONG lpNewPitch)
-{
-    PGD_HEAPVIDMEMALLOCALIGNED pfnHeapVidMemAllocAligned = (PGD_HEAPVIDMEMALLOCALIGNED)gpDxFuncs[DXG_INDEX_DxDdHeapVidMemAllocAligned].pfn;
-
-    if (pfnHeapVidMemAllocAligned == NULL)
-    {
-        DPRINT1("Warning: no pfnHeapVidMemAllocAligned\n");
-        return 0;
-    }
-
-    DPRINT("Calling dxg.sys pfnHeapVidMemAllocAligned\n");
-    return pfnHeapVidMemAllocAligned(lpVidMem, dwWidth, dwHeight, lpAlignment, lpNewPitch);
-}
-
-/************************************************************************/
-/* VidMemFree                                                           */
-/************************************************************************/
-VOID
-APIENTRY
-VidMemFree(LPVMEMHEAP pvmh,
-           FLATPTR ptr)
-{
-    PGD_VIDMEMFREE pfnVidMemFree = (PGD_VIDMEMFREE)gpDxFuncs[DXG_INDEX_DxDdHeapVidMemFree].pfn;
-
-    if (pfnVidMemFree == NULL)
-    {
-        DPRINT1("Warning: no pfnVidMemFree\n");
-    }
-    else
-    {
-        DPRINT("Calling dxg.sys pfnVidMemFree\n");
-        pfnVidMemFree(pvmh, ptr);
-    }
-}
-
-/************************************************************************/
 /* EngAllocPrivateUserMem                                               */
 /************************************************************************/
 _Must_inspect_result_

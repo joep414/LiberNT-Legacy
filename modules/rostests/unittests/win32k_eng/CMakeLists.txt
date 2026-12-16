@@ -4,6 +4,7 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/gdi/eng)
 
 list(APPEND SOURCE
+    DeviceBitmapPolicy.c
     DisplayModel.c
     testlist.c)
 

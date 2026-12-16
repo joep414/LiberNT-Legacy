@@ -15,3 +15,7 @@ host_c_test(NAME win32k.eng_synchronize SOURCE t_eng_synchronize.c COMPONENT win
 host_c_test(NAME win32k.text_out SOURCE t_text_out.c COMPONENT win32k)
 host_c_test(NAME win32k.path_draw SOURCE t_path_draw.c COMPONENT win32k)
 host_c_test(NAME win32k.polygon_fill SOURCE t_polygon_fill.c COMPONENT win32k)
+host_c_test(NAME win32k.display_lock_order SOURCE t_display_lock_order.c COMPONENT win32k)
+host_c_test(NAME win32k.directdraw_device SOURCE t_directdraw_device.c COMPONENT win32k)
+host_c_test(NAME win32k.directdraw_object SOURCE t_directdraw_object.c COMPONENT win32k)
+host_c_test(NAME win32k.video_memory SOURCE t_video_memory.c COMPONENT win32k)

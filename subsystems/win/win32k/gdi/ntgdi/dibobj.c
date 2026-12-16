@@ -256,6 +256,7 @@ IntSetDIBits(
     HBITMAP     SourceBitmap;
     HBITMAP     hMaskBitmap = NULL;
     PSURFACE    psurfDst, psurfSrc;
+    PPDEVOBJ    ppdevLocked;
     SURFOBJ    *pMaskSurf = NULL;
     INT         result = 0;
     RECT		rcDst;
@@ -381,6 +382,8 @@ IntSetDIBits(
     ptSrc.x = 0;
     ptSrc.y = 0;
 
+    ppdevLocked = DEVBMP_ppdevLockBitmap(psurfDst);
+
     if (bRle)
     {
         /* The decoded image is placed with its top edge aligned to the
@@ -420,6 +423,8 @@ IntSetDIBits(
         if(result)
             result = ScanLines;
     }
+
+    DEVBMP_vUnlockBitmap(ppdevLocked);
 
     EXLATEOBJ_vCleanup(&exlo);
 
@@ -1111,6 +1116,7 @@ GreGetDIBitsInternal(
 {
     BITMAPCOREINFO* pbmci = NULL;
     PSURFACE psurf = NULL;
+    PPDEVOBJ ppdevLocked;
     PDC pDC = NULL;
     HDC hdcTemp = NULL;
     LONG width, height;
@@ -1517,12 +1523,14 @@ GreGetDIBitsInternal(
                               0xffffff,
                               0);
 
+        ppdevLocked = DEVBMP_ppdevLockBitmap(psurf);
         ret = IntEngCopyBits(&psurfDest->SurfObj,
                              &psurf->SurfObj,
                              NULL,
                              &exlo.xlo,
                              &rcDest,
                              &srcPoint);
+        DEVBMP_vUnlockBitmap(ppdevLocked);
 
         SURFACE_ShareUnlockSurface(psurfDest);
 

@@ -93,7 +93,7 @@ typedef struct _PDEVOBJ
     struct _PDEVOBJ *         ppdevParent;
     FLONG                     flFlags;  // flags
 //  FLONG                     flAccelerated;
-    HSEMAPHORE                hsemDevLock;    /* Device lock. */
+    HSEMAPHORE                hsemDevLock;    /* Device lock; the desktop's before those of its displays, and all before ghsemPDEV. */
     HSEMAPHORE                hsemPointer;    /* Pointer state; acquired after hsemDevLock when both are needed. */
     POINTL                    ptlPointer;
 //  SIZEL                     szlPointer;
@@ -154,7 +154,8 @@ typedef struct _PDEVOBJ
                               0 for not removed */
     UINT SafetyRemoveCount;
     BOOL SafetyWrote;
-    struct _EDD_DIRECTDRAW_GLOBAL * pEDDgpl;
+    struct _ENGDIRECTDRAW *pDirectDraw; /* DirectDraw state of the display driver instance in dhpdev. */
+    LIST_ENTRY    DeviceBitmapList; /* Driver-managed compatible bitmaps, protected by hsemDevLock. */
 } PDEVOBJ, *PPDEVOBJ;
 
 /* Function prototypes ********************************************************/

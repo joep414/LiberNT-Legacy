@@ -9,6 +9,8 @@
 
 #include <win32k.h>
 #include "multilayout.h"
+#include "devbmp.h"
+#include "ddobj.h"
 #define NDEBUG
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(EngPDev);
@@ -141,11 +143,7 @@ PDEVOBJ_AllocPDEV(VOID)
         return NULL;
     }
 
-    /* Allocate EDD_DIRECTDRAW_GLOBAL for our ReactX driver */
-    ppdev->pEDDgpl = ExAllocatePoolWithTag(PagedPool, sizeof(EDD_DIRECTDRAW_GLOBAL), GDITAG_PDEV);
-    if (ppdev->pEDDgpl)
-        RtlZeroMemory(ppdev->pEDDgpl, sizeof(EDD_DIRECTDRAW_GLOBAL));
-
+    InitializeListHead(&ppdev->DeviceBitmapList);
     ppdev->cPdevRefs = 1;
 
     return ppdev;
@@ -156,12 +154,12 @@ VOID
 PDEVOBJ_vDeletePDEV(
     PPDEVOBJ ppdev)
 {
+    ASSERT(IsListEmpty(&ppdev->DeviceBitmapList));
+    ASSERT(ppdev->pDirectDraw == NULL);
     EngDeleteSemaphore(ppdev->hsemPointer);
     EngDeleteSemaphore(ppdev->hsemDevLock);
     if (ppdev->pdmwDev)
         ExFreePoolWithTag(ppdev->pdmwDev, GDITAG_DEVMODE);
-    if (ppdev->pEDDgpl)
-        ExFreePoolWithTag(ppdev->pEDDgpl, GDITAG_PDEV);
     ExFreePoolWithTag(ppdev, GDITAG_PDEV);
 }
 
@@ -194,6 +192,8 @@ PDEVOBJ_vDisableDriver(
         TRACE("DrvDisablePDEV(dhpdev %p)\n", ppdev->dhpdev);
         ppdev->pfn.DisablePDEV(ppdev->dhpdev);
     }
+
+    DDRAW_vDetachDevice(ppdev);
 }
 
 VOID
@@ -464,53 +464,27 @@ PDEVOBJ_vFilterDriverHooks(
 {
     PLDEVOBJ pldev = ppdev->pldev;
     ULONG dwAccelerationLevel = ppdev->dwAccelerationLevel;
+    FLONG flHooks;
+
+    ASSERT(ppdev->pSurface != NULL);
 
     if (!pldev->pGdiDriverInfo)
         return;
     if (pldev->ldevtype != LDEV_DEVICE_DISPLAY)
         return;
 
-    if (dwAccelerationLevel >= 1)
+    if (!EngpAccelLevelAllowsDeviceBitmaps(dwAccelerationLevel))
     {
         ppdev->apfn[INDEX_DrvSetPointerShape] = NULL;
         ppdev->apfn[INDEX_DrvCreateDeviceBitmap] = NULL;
     }
 
-    if (dwAccelerationLevel >= 2)
-    {
-        /* Remove sophisticated display accelerations */
-        ppdev->pSurface->flags &= ~(HOOK_STRETCHBLT |
-                                    HOOK_FILLPATH |
-                                    HOOK_GRADIENTFILL |
-                                    HOOK_LINETO |
-                                    HOOK_ALPHABLEND |
-                                    HOOK_TRANSPARENTBLT);
-    }
+    if (!EngpAccelLevelAllowsEscape(dwAccelerationLevel))
+        ppdev->apfn[INDEX_DrvEscape] = NULL;
 
-    if (dwAccelerationLevel >= 3)
-    {
-        /* Disable DirectDraw and Direct3D accelerations */
-        /* FIXME: need to call DxDdSetAccelLevel */
-        UNIMPLEMENTED;
-    }
-
-    if (dwAccelerationLevel >= 4)
-    {
-        /* Remove almost all display accelerations */
-        ppdev->pSurface->flags &= ~HOOK_FLAGS |
-                                   HOOK_BITBLT |
-                                   HOOK_COPYBITS |
-                                   HOOK_TEXTOUT |
-                                   HOOK_STROKEPATH |
-                                   HOOK_SYNCHRONIZE;
-
-    }
-
-    if (dwAccelerationLevel >= 5)
-    {
-        /* Disable all display accelerations */
-        /* (nothing to do. Already handled in PDEVOBJ_Create) */
-    }
+    flHooks = EngpFilterHooksForAccelLevel(dwAccelerationLevel, ppdev->pSurface->flags & HOOK_FLAGS);
+    ASSERT((flHooks & ~(ppdev->pSurface->flags & HOOK_FLAGS)) == 0);
+    ppdev->pSurface->flags = (ppdev->pSurface->flags & ~HOOK_FLAGS) | flHooks;
 }
 
 PSURFACE
@@ -550,68 +524,6 @@ PDEVOBJ_pSurface(
     return pSurface;
 }
 
-BOOL
-PDEVOBJ_bEnableDirectDraw(
-    _Inout_ PPDEVOBJ ppdev)
-{
-    PGD_DXDDENABLEDIRECTDRAW pfnDdEnableDirectDraw = (PGD_DXDDENABLEDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw].pfn;
-    BOOL Success;
-
-    /* Without the legacy DirectX kernel there is nothing to enable. */
-    if (pfnDdEnableDirectDraw == NULL)
-        return TRUE;
-
-    /* Enable DirectDraw */
-    TRACE("DxDdEnableDirectDraw(ppdev %p)\n", ppdev);
-    Success = pfnDdEnableDirectDraw((HDEV)ppdev, TRUE);
-    TRACE("DxDdEnableDirectDraw(ppdev %p) => %d\n", ppdev, Success);
-
-    return Success;
-}
-
-VOID
-PDEVOBJ_vResumeDirectDraw(
-    _Inout_ PPDEVOBJ ppdev)
-{
-    PGD_DXDDRESUMEDIRECTDRAW pfnDdResumeDirectDraw = (PGD_DXDDRESUMEDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdResumeDirectDraw].pfn;
-
-    if (pfnDdResumeDirectDraw == NULL)
-        return;
-
-    /* Resume DirectDraw after mode change */
-    TRACE("DxDdResumeDirectDraw(ppdev %p)\n", ppdev);
-    pfnDdResumeDirectDraw((HDEV)ppdev, 0);
-}
-
-VOID
-PDEVOBJ_vSuspendDirectDraw(
-    _Inout_ PPDEVOBJ ppdev)
-{
-    PGD_DXDDSUSPENDDIRECTDRAW pfnDdSuspendDirectDraw = (PGD_DXDDSUSPENDDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdSuspendDirectDraw].pfn;
-
-    if (pfnDdSuspendDirectDraw == NULL)
-        return;
-
-    /* Suspend DirectDraw for mode change */
-    TRACE("DxDdSuspendDirectDraw(ppdev %p)\n", ppdev);
-    pfnDdSuspendDirectDraw((HDEV)ppdev, 0);
-}
-
-VOID
-PDEVOBJ_vSwitchDirectDraw(
-    _Inout_ PPDEVOBJ ppdev,
-    _Inout_ PPDEVOBJ ppdev2)
-{
-    PGD_DXDDDYNAMICMODECHANGE pfnDdDynamicModeChange = (PGD_DXDDDYNAMICMODECHANGE)gpDxFuncs[DXG_INDEX_DxDdDynamicModeChange].pfn;
-
-    if (pfnDdDynamicModeChange == NULL)
-        return;
-
-    /* Switch DirectDraw instances between the PDEVs */
-    TRACE("DxDdDynamicModeChange(ppdev %p, ppdev2 %p)\n", ppdev, ppdev2);
-    pfnDdDynamicModeChange((HDEV)ppdev, (HDEV)ppdev2, 0);
-}
-
 VOID
 PDEVOBJ_vEnableDisplay(
     _Inout_ PPDEVOBJ ppdev)
@@ -637,32 +549,60 @@ PDEVOBJ_vEnableDisplay(
     EngReleaseSemaphore(ppdev->hsemPointer);
 }
 
+/* A WDDM display has no device state, so callers that own ghsemPDEV never wait for its device lock */
+static
+BOOL
+PDEVOBJ_bHasDeviceState(
+    _In_ PPDEVOBJ ppdev)
+{
+    return ppdev->pDirectDraw != NULL || ppdev->pfn.CreateDeviceBitmap != NULL ||
+           !IsListEmpty(&ppdev->DeviceBitmapList);
+}
+
+static
+BOOL
+PDEVOBJ_bReleaseDeviceBitmaps(
+    _Inout_ PPDEVOBJ ppdev)
+{
+    ASSERT(EngIsSemaphoreOwnedByCurrentThread(ppdev->hsemDevLock));
+    return IsListEmpty(&ppdev->DeviceBitmapList) || DEVBMP_cConvertAllToDib(ppdev) == 0;
+}
+
 BOOL
 PDEVOBJ_bDisableDisplay(
     _Inout_ PPDEVOBJ ppdev)
 {
-    BOOL assertVal;
+    BOOL bDeviceState = PDEVOBJ_bHasDeviceState(ppdev);
+    BOOL assertVal = TRUE;
+
+    if (bDeviceState)
+    {
+        EngAcquireSemaphore(ppdev->hsemDevLock);
+        if (!(ppdev->flFlags & PDEV_DISABLED) && !PDEVOBJ_bReleaseDeviceBitmaps(ppdev))
+        {
+            EngReleaseSemaphore(ppdev->hsemDevLock);
+            return FALSE;
+        }
+        DDRAW_vLoseSurfaces(ppdev);
+    }
 
     EngAcquireSemaphore(ppdev->hsemPointer);
-    if (ppdev->flFlags & PDEV_DISABLED)
+    if (!(ppdev->flFlags & PDEV_DISABLED))
     {
-        EngReleaseSemaphore(ppdev->hsemPointer);
-        return TRUE;
+        TRACE("DrvAssertMode(dhpdev %p, FALSE)\n", ppdev->dhpdev);
+        assertVal = ppdev->pfn.AssertMode(ppdev->dhpdev, FALSE);
+        TRACE("DrvAssertMode(dhpdev %p, FALSE) => %d\n", ppdev->dhpdev, assertVal);
+
+        if (assertVal)
+        {
+            ppdev->flFlags |= PDEV_DISABLED;
+            ppdev->pfnAsyncMovePointer = NULL;
+        }
     }
-
-    PDEVOBJ_vSuspendDirectDraw(ppdev);
-
-    TRACE("DrvAssertMode(dhpdev %p, FALSE)\n", ppdev->dhpdev);
-    assertVal = ppdev->pfn.AssertMode(ppdev->dhpdev, FALSE);
-    TRACE("DrvAssertMode(dhpdev %p, FALSE) => %d\n", ppdev->dhpdev, assertVal);
-
-    if (assertVal)
-    {
-        ppdev->flFlags |= PDEV_DISABLED;
-        ppdev->pfnAsyncMovePointer = NULL;
-    }
-
     EngReleaseSemaphore(ppdev->hsemPointer);
+
+    if (bDeviceState)
+        EngReleaseSemaphore(ppdev->hsemDevLock);
     return assertVal;
 }
 
@@ -856,14 +796,7 @@ PDEVOBJ_CreateOrReuse(
     }
     SURFACE_ShareUnlockSurface(pSurface);
 
-    /* Enable DirectDraw */
-    if (!PDEVOBJ_bEnableDirectDraw(ppdev))
-    {
-        ERR("Failed to enable DirectDraw\n");
-        PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
-        return NULL;
-    }
+    DDRAW_vAttachDevice(ppdev);
 
     /* Remove some acceleration capabilities from driver */
     PDEVOBJ_vFilterDriverHooks(ppdev);
@@ -914,6 +847,7 @@ PDEVOBJ_bDynamicModeChange(
 {
     PPDEVOBJ ppdevFirst = (ULONG_PTR)ppdev < (ULONG_PTR)ppdev2 ? ppdev : ppdev2;
     PPDEVOBJ ppdevSecond = ppdevFirst == ppdev ? ppdev2 : ppdev;
+    BOOL bDeviceState = PDEVOBJ_bHasDeviceState(ppdev) || PDEVOBJ_bHasDeviceState(ppdev2);
     union
     {
         DRIVER_FUNCTIONS pfn;
@@ -921,6 +855,20 @@ PDEVOBJ_bDynamicModeChange(
         DEVINFO devinfo;
         DWORD StateFlags;
     } temp;
+
+    if (bDeviceState)
+    {
+        EngAcquireSemaphore(ppdev->hsemDevLock);
+        EngAcquireSemaphore(ppdev2->hsemDevLock);
+        if (!PDEVOBJ_bReleaseDeviceBitmaps(ppdev) || !PDEVOBJ_bReleaseDeviceBitmaps(ppdev2))
+        {
+            EngReleaseSemaphore(ppdev2->hsemDevLock);
+            EngReleaseSemaphore(ppdev->hsemDevLock);
+            return FALSE;
+        }
+        DDRAW_vLoseSurfaces(ppdev);
+        DDRAW_vLoseSurfaces(ppdev2);
+    }
 
     EngAcquireSemaphore(ppdevFirst->hsemPointer);
     EngAcquireSemaphore(ppdevSecond->hsemPointer);
@@ -941,6 +889,7 @@ PDEVOBJ_bDynamicModeChange(
 
     /* Exchange DHPDEV */
     SwitchPointer(&ppdev->dhpdev, &ppdev2->dhpdev);
+    DDRAW_vExchangeDevices(ppdev, ppdev2);
 
     /* Exchange surfaces and associate them with their new PDEV */
     SwitchPointer(&ppdev->pSurface, &ppdev2->pSurface);
@@ -972,13 +921,15 @@ PDEVOBJ_bDynamicModeChange(
     ppdev->pfn.CompletePDEV(ppdev->dhpdev, (HDEV)ppdev);
     ppdev2->pfn.CompletePDEV(ppdev2->dhpdev, (HDEV)ppdev2);
 
-    /* Switch DirectDraw mode */
-    PDEVOBJ_vSwitchDirectDraw(ppdev, ppdev2);
-
     InterlockedIncrement((PLONG)&GdiHandleTable->flDeviceUniq);
 
     EngReleaseSemaphore(ppdevSecond->hsemPointer);
     EngReleaseSemaphore(ppdevFirst->hsemPointer);
+    if (bDeviceState)
+    {
+        EngReleaseSemaphore(ppdev2->hsemDevLock);
+        EngReleaseSemaphore(ppdev->hsemDevLock);
+    }
     return TRUE;
 }
 
@@ -1007,24 +958,18 @@ PDEVOBJ_bSwitchMode(
     if (!PDEVOBJ_bDisableDisplay(ppdev))
     {
         DPRINT1("PDEVOBJ_bDisableDisplay() failed\n");
-        /* Resume DirectDraw in case of failure */
-        PDEVOBJ_vResumeDirectDraw(ppdev);
         goto leave;
     }
 
     /* 2. Create new PDEV */
-    ppdevTmp = PDEVOBJ_Create(ppdev->pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+    ppdevTmp = PDEVOBJ_Create(ppdev->pGraphicsDevice, pdm, ppdev->dwAccelerationLevel, LDEV_DEVICE_DISPLAY);
     if (!ppdevTmp)
     {
         DPRINT1("Failed to create a new PDEV\n");
         goto leave2;
     }
 
-    /* 4. Temporarily suspend DirectDraw for mode change */
-    PDEVOBJ_vSuspendDirectDraw(ppdev);
-    PDEVOBJ_vSuspendDirectDraw(ppdevTmp);
-
-    /* 5. Switch the PDEVs */
+    /* 3. Switch the PDEVs */
     if (!PDEVOBJ_bDynamicModeChange(ppdev, ppdevTmp))
     {
         DPRINT1("PDEVOBJ_bDynamicModeChange() failed\n");
@@ -1032,16 +977,8 @@ PDEVOBJ_bSwitchMode(
         goto leave2;
     }
 
-    /* 6. Resume DirectDraw */
-    PDEVOBJ_vResumeDirectDraw(ppdev);
-    PDEVOBJ_vResumeDirectDraw(ppdevTmp);
-
     /* Release temp PDEV */
     PDEVOBJ_vRelease(ppdevTmp);
-
-    /* Re-initialize DirectDraw data */
-    ppdev->pEDDgpl->hDev = (HDEV)ppdev;
-    ppdev->pEDDgpl->dhpdev = ppdev->dhpdev;
 
     /* Update primary display capabilities */
     if (ppdev == gpmdev->ppdevGlobal)
@@ -1112,11 +1049,7 @@ PDEVOBJ_bAttachDisplay(
         ppdevMeta = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdevNew, 0, LDEV_DEVICE_META);
         if (ppdevMeta != NULL && PDEVOBJ_pSurface(ppdevMeta) != NULL)
         {
-            PDEVOBJ_vSuspendDirectDraw(ppdevGlobal);
-            PDEVOBJ_vSuspendDirectDraw(ppdevMeta);
             bSuccess = PDEVOBJ_bDynamicModeChange(ppdevGlobal, ppdevMeta);
-            PDEVOBJ_vResumeDirectDraw(ppdevGlobal);
-            PDEVOBJ_vResumeDirectDraw(ppdevMeta);
         }
         if (bSuccess && bSingle)
         {
@@ -1177,8 +1110,9 @@ PDEVOBJ_bDetachDisplay(
 {
     PMDEVOBJ pmdevOld = *ppmdev, pmdevNew;
     PPDEVOBJ ppdevGlobal = pmdevOld->ppdevGlobal;
-    PPDEVOBJ ppdevSwap = NULL;
+    PPDEVOBJ ppdevSwap = NULL, ppdevRemaining;
     BOOL bSingle = pmdevOld->cDev == 2;
+    BOOL bDeviceState;
     BOOL bSuccess = FALSE;
     ULONG i, j;
 
@@ -1205,16 +1139,16 @@ PDEVOBJ_bDetachDisplay(
     ASSERT(j == pmdevOld->cDev - 1);
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
+    ppdevRemaining = pmdevNew->dev[0].ppdev;
+    bDeviceState = bSingle && PDEVOBJ_bHasDeviceState(ppdevRemaining);
+    if (bDeviceState)
+        EngAcquireSemaphore(ppdevRemaining->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
     if (bSingle)
     {
         /* The last display moves back into the desktop's PDEV, with its identity */
-        ppdevSwap = pmdevNew->dev[0].ppdev;
-        PDEVOBJ_vSuspendDirectDraw(ppdevGlobal);
-        PDEVOBJ_vSuspendDirectDraw(ppdevSwap);
+        ppdevSwap = ppdevRemaining;
         bSuccess = PDEVOBJ_bDynamicModeChange(ppdevGlobal, ppdevSwap);
-        PDEVOBJ_vResumeDirectDraw(ppdevGlobal);
-        PDEVOBJ_vResumeDirectDraw(ppdevSwap);
         if (bSuccess)
         {
             SwitchPointer(&ppdevGlobal->pGraphicsDevice, &ppdevSwap->pGraphicsDevice);
@@ -1242,11 +1176,7 @@ PDEVOBJ_bDetachDisplay(
         ppdevSwap = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdevNew, 0, LDEV_DEVICE_META);
         if (ppdevSwap != NULL && PDEVOBJ_pSurface(ppdevSwap) != NULL)
         {
-            PDEVOBJ_vSuspendDirectDraw(ppdevGlobal);
-            PDEVOBJ_vSuspendDirectDraw(ppdevSwap);
             bSuccess = PDEVOBJ_bDynamicModeChange(ppdevGlobal, ppdevSwap);
-            PDEVOBJ_vResumeDirectDraw(ppdevGlobal);
-            PDEVOBJ_vResumeDirectDraw(ppdevSwap);
         }
         if (ppdevSwap != NULL)
             PDEVOBJ_vRelease(ppdevSwap);
@@ -1265,6 +1195,8 @@ PDEVOBJ_bDetachDisplay(
         PDEVOBJ_vGetDeviceCaps(ppdevGlobal, &GdiHandleTable->DevCaps);
     }
     EngReleaseSemaphore(ghsemPDEV);
+    if (bDeviceState)
+        EngReleaseSemaphore(ppdevRemaining->hsemDevLock);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
 
     if (!bSuccess)
@@ -1277,6 +1209,36 @@ PDEVOBJ_bDetachDisplay(
     *ppmdev = pmdevNew;
     MDEVOBJ_vDestroy(pmdevOld);
     return TRUE;
+}
+
+static
+VOID
+PDEVOBJ_vLockDisplays(
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_ BOOL bAcquire)
+{
+    ULONG_PTR Bound = bAcquire ? MAXULONG_PTR : 0;
+    ULONG_PTR Lock, Next;
+    ULONG i, n;
+
+    for (n = 0; n < cDisplays; n++)
+    {
+        Next = bAcquire ? 0 : MAXULONG_PTR;
+        for (i = 0; i < cDisplays; i++)
+        {
+            Lock = (ULONG_PTR)appdevDisplay[i]->hsemDevLock;
+            if (bAcquire ? (Lock < Bound && Lock > Next) : (Lock > Bound && Lock < Next))
+                Next = Lock;
+        }
+        ASSERT(Next != 0);
+        ASSERT(Next != MAXULONG_PTR);
+        if (bAcquire)
+            EngAcquireSemaphore((HSEMAPHORE)Next);
+        else
+            EngReleaseSemaphore((HSEMAPHORE)Next);
+        Bound = Next;
+    }
 }
 
 /* Switches displays of a multi-display desktop, then rebuilds the desktop surface once for the new layout */
@@ -1325,6 +1287,8 @@ PDEVOBJ_bSwitchMultiDisplayMode(
 
     /* Drawing to the desktop waits on its device lock until the new desktop surface is in place */
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
+    /* Device locks of the displays are taken in the order of DC_vPrepareDCsForBlit */
+    PDEVOBJ_vLockDisplays(cDisplays, appdevDisplay, TRUE);
     EngAcquireSemaphore(ghsemPDEV);
     while (cSwitched < cDisplays && PDEVOBJ_bSwitchMode(appdevDisplay[cSwitched], apdm[cSwitched]))
         cSwitched++;
@@ -1335,11 +1299,7 @@ PDEVOBJ_bSwitchMultiDisplayMode(
         {
             if (PDEVOBJ_pSurface(ppdevTmp) != NULL)
             {
-                PDEVOBJ_vSuspendDirectDraw(ppdevGlobal);
-                PDEVOBJ_vSuspendDirectDraw(ppdevTmp);
                 bSuccess = PDEVOBJ_bDynamicModeChange(ppdevGlobal, ppdevTmp);
-                PDEVOBJ_vResumeDirectDraw(ppdevGlobal);
-                PDEVOBJ_vResumeDirectDraw(ppdevTmp);
             }
             PDEVOBJ_vRelease(ppdevTmp);
         }
@@ -1356,6 +1316,7 @@ PDEVOBJ_bSwitchMultiDisplayMode(
     if (bSuccess)
         PDEVOBJ_vGetDeviceCaps(ppdevGlobal, &GdiHandleTable->DevCaps);
     EngReleaseSemaphore(ghsemPDEV);
+    PDEVOBJ_vLockDisplays(cDisplays, appdevDisplay, FALSE);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
 
 Cleanup:
@@ -1381,33 +1342,16 @@ PDEVOBJ_bExchangeDisplay(
     ASSERT(ppdev->pGraphicsDevice != ppdev2->pGraphicsDevice);
     StateFlags = ppdev->pGraphicsDevice->StateFlags;
     StateFlags2 = ppdev2->pGraphicsDevice->StateFlags;
-    PDEVOBJ_vSuspendDirectDraw(ppdev);
-    PDEVOBJ_vSuspendDirectDraw(ppdev2);
     if (!PDEVOBJ_bDynamicModeChange(ppdev, ppdev2))
     {
-        PDEVOBJ_vResumeDirectDraw(ppdev);
-        PDEVOBJ_vResumeDirectDraw(ppdev2);
         return FALSE;
     }
-    PDEVOBJ_vResumeDirectDraw(ppdev);
-    PDEVOBJ_vResumeDirectDraw(ppdev2);
 
     /* Each graphics device keeps its own state flags and moves with the driver instance it backs */
     ppdev->pGraphicsDevice->StateFlags = StateFlags;
     ppdev2->pGraphicsDevice->StateFlags = StateFlags2;
     SwitchPointer(&ppdev->pGraphicsDevice, &ppdev2->pGraphicsDevice);
     SwitchPointer(&ppdev->hSpooler, &ppdev2->hSpooler);
-
-    if (ppdev->pEDDgpl)
-    {
-        ppdev->pEDDgpl->hDev = (HDEV)ppdev;
-        ppdev->pEDDgpl->dhpdev = ppdev->dhpdev;
-    }
-    if (ppdev2->pEDDgpl)
-    {
-        ppdev2->pEDDgpl->hDev = (HDEV)ppdev2;
-        ppdev2->pEDDgpl->dhpdev = ppdev2->dhpdev;
-    }
 
     pGraphicsDevice = ppdev2->pGraphicsDevice;
     pGraphicsDevice->StateFlags &= ~(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE);
@@ -1457,24 +1401,45 @@ NTAPI
 PDEVOBJ_bReturnToDetachedDisplay(
     _Inout_ PPDEVOBJ ppdev)
 {
-    PPDEVOBJ ppdevOld = NULL;
+    PPDEVOBJ ppdevDetached;
+    PPDEVOBJ ppdevFirst, ppdevSecond;
+    BOOL bDeviceState;
     BOOL bRet = FALSE;
 
-    EngAcquireSemaphore(ppdev->hsemDevLock);
+    ppdevDetached = EngpGetDetachedPDEV();
+    if (!ppdevDetached)
+        return FALSE;
+    ASSERT(ppdevDetached != ppdev);
+
+    /* Device locks are taken in the order of DC_vPrepareDCsForBlit, before ghsemPDEV */
+    bDeviceState = PDEVOBJ_bHasDeviceState(ppdev) || PDEVOBJ_bHasDeviceState(ppdevDetached);
+    ppdevFirst = ppdev;
+    ppdevSecond = ppdevDetached;
+    if (bDeviceState && (ULONG_PTR)ppdevDetached->hsemDevLock > (ULONG_PTR)ppdev->hsemDevLock)
+    {
+        ppdevFirst = ppdevDetached;
+        ppdevSecond = ppdev;
+    }
+
+    EngAcquireSemaphore(ppdevFirst->hsemDevLock);
+    if (bDeviceState)
+        EngAcquireSemaphore(ppdevSecond->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
 
-    if (gppdevDetached && PDEVOBJ_bExchangeDisplay(ppdev, gppdevDetached))
+    if (gppdevDetached == ppdevDetached && PDEVOBJ_bExchangeDisplay(ppdev, ppdevDetached))
     {
-        ppdevOld = gppdevDetached;
         gppdevDetached = NULL;
         bRet = TRUE;
     }
 
     EngReleaseSemaphore(ghsemPDEV);
-    EngReleaseSemaphore(ppdev->hsemDevLock);
+    if (bDeviceState)
+        EngReleaseSemaphore(ppdevSecond->hsemDevLock);
+    EngReleaseSemaphore(ppdevFirst->hsemDevLock);
 
-    if (ppdevOld)
-        PDEVOBJ_vRelease(ppdevOld);
+    if (bRet)
+        PDEVOBJ_vRelease(ppdevDetached);
+    PDEVOBJ_vRelease(ppdevDetached);
     return bRet;
 }
 

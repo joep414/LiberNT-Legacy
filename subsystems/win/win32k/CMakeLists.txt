@@ -65,6 +65,8 @@ list(APPEND SOURCE
     gdi/eng/engevent.c
     gdi/eng/clip.c
     gdi/eng/debug.c
+    gdi/eng/ddobj.c
+    gdi/eng/devbmp.c
     gdi/eng/device.c
     gdi/eng/driverobj.c
     gdi/eng/error.c
@@ -95,6 +97,7 @@ list(APPEND SOURCE
     gdi/eng/stretchblt.c
     gdi/eng/surface.c
     gdi/eng/transblt.c
+    gdi/eng/vidmem.c
     gdi/eng/engwindow.c
     gdi/eng/xlateobj.c
     user/ntuser/main.c
@@ -102,15 +105,7 @@ list(APPEND SOURCE
     user/ntuser/misc/rtlstr.c
     user/ntuser/misc/copy.c
     user/ntuser/misc/registry.c
-    reactx/ntddraw/ddraw.c
-    reactx/ntddraw/dd.c
-    reactx/ntddraw/ddsurf.c
-    reactx/ntddraw/d3d.c
     reactx/ntddraw/d3dkmt.c
-    reactx/ntddraw/dvp.c
-    reactx/ntddraw/mocomp.c
-    reactx/ntddraw/eng.c
-    reactx/ntddraw/dxeng.c
     user/ntuser/accelerator.c
     user/ntuser/callback.c
     user/ntuser/callproc.c
@@ -198,6 +193,8 @@ list(APPEND SOURCE
     gdi/ntgdi/device.c
     gdi/ntgdi/dibobj.c
     gdi/ntgdi/drawing.c
+    gdi/ntgdi/ddraw.c
+    gdi/ntgdi/ddrawext.c
     gdi/ntgdi/fillshap.c
     gdi/ntgdi/font.c
     gdi/ntgdi/freetype.c

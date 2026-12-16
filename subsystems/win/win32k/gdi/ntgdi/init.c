@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include "../eng/ddobj.h"
 DBG_DEFAULT_CHANNEL(UserMisc);
 
 USHORT gusLanguageID;
@@ -97,6 +98,7 @@ GdiProcessDestroy(PEPROCESS Process)
     ASSERT(ppiCurrent);
     ASSERT(ppiCurrent->peProcess == Process);
 
+    DDRAW_vCleanupProcess();
     IntGdiCleanupPrivateFontsForProcess();
 
     /* And GDI ones too */
@@ -131,13 +133,6 @@ InitializeGreCSRSS(VOID)
 {
     /* Initialize Dxgkrnl interfaces and run startup routine */
     DxStartupDxgkInt();
-
-    /* Initialize Legacy DirectX graphics driver */
-    if (DxDdStartupDxGraphics(0, NULL, 0, NULL, NULL, UserGetCurrentSession()->CsrProcess) != STATUS_SUCCESS)
-    {
-        ERR("Unable to initialize DirectX graphics\n");
-        return FALSE;
-    }
 
     /* Get global language ID */
     gusLanguageID = UserGetLanguageID();

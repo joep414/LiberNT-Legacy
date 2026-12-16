@@ -35,6 +35,7 @@ typedef struct _SURFACE
 
   /* reactos specific */
     DWORD biClrImportant;
+    LIST_ENTRY leDeviceBitmap; /* Link in PDEVOBJ::DeviceBitmapList, NULL Flink when not tracked. */
 } SURFACE, *PSURFACE;
 
 /* flags field */
@@ -165,3 +166,46 @@ SURFACE_vSetPalette(
         GDIOBJ_vReferenceObjectByPointer((POBJ)ppal);
     *(PVOID*)&psurf->ppal = ppal;
 }
+
+struct _PDEVOBJ;
+
+BOOLEAN
+DEVBMP_bIsDriverBitmap(
+    _In_ PSURFACE psurf);
+
+HBITMAP
+DEVBMP_hbmCreateCompatible(
+    _In_ struct _PDEVOBJ *ppdev,
+    _In_ LONG cx,
+    _In_ LONG cy,
+    _In_ ULONG iFormat,
+    _Out_ PBOOLEAN pbFailed);
+
+BOOLEAN
+DEVBMP_bDelete(
+    _Inout_ PSURFACE psurf);
+
+ULONG
+DEVBMP_cConvertAllToDib(
+    _Inout_ struct _PDEVOBJ *ppdev);
+
+struct _PDEVOBJ *
+DEVBMP_ppdevLockBitmap(
+    _In_ PSURFACE psurf);
+
+VOID
+DEVBMP_vUnlockBitmap(
+    _In_opt_ struct _PDEVOBJ *ppdev);
+
+PSURFACE
+DEVBMP_psurfAcquireBits(
+    _In_ PSURFACE psurf,
+    _In_ BOOLEAN bRead,
+    _Out_ struct _PDEVOBJ **pppdevLocked);
+
+BOOLEAN
+DEVBMP_bReleaseBits(
+    _In_ PSURFACE psurf,
+    _In_ PSURFACE psurfBits,
+    _In_ BOOLEAN bWrite,
+    _In_opt_ struct _PDEVOBJ *ppdevLocked);
