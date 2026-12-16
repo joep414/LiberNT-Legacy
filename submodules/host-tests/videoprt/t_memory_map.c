@@ -17,7 +17,7 @@
 static UCHAR Kernel[4096];
 static HANDLE ViewProcess;
 static BOOLEAN FailUser, FailKernel;
-static ULONG Unmaps, KernelMaps;
+static ULONG Unmaps, KernelMaps, ViewProtect;
 static VIDEO_PORT_DEVICE_EXTENSION *Device;
 
 BOOLEAN NTAPI HalTranslateBusAddress(INTERFACE_TYPE InterfaceType, ULONG BusNumber, PHYSICAL_ADDRESS BusAddress,
@@ -65,6 +65,7 @@ NTSTATUS NTAPI ZwMapViewOfSection(HANDLE SectionHandle, HANDLE ProcessHandle, PV
     if (FailUser)
         return STATUS_INVALID_PARAMETER;
     ViewProcess = ProcessHandle;
+    ViewProtect = Win32Protect;
     *BaseAddress = USER_VIEW;
     return STATUS_SUCCESS;
 }
@@ -112,6 +113,12 @@ int main(void)
     HOST_CHECK_MSG(Unmap(USER_VIEW, NULL) == ERROR_INVALID_PARAMETER, "a view released twice is an invalid parameter");
     HOST_CHECK_MSG(Map(PROCESS, 0) == NO_ERROR && Unmap(View, OTHER_PROCESS) == ERROR_INVALID_PARAMETER &&
                    ViewProcess == PROCESS, "a view of another process is an invalid parameter");
+    Unmap(USER_VIEW, PROCESS);
+
+    HOST_CHECK_MSG(Map(PROCESS, 0) == NO_ERROR && ViewProtect == PAGE_READWRITE, "a mapping in a process is not write-combined unasked");
+    Unmap(USER_VIEW, PROCESS);
+    HOST_CHECK_MSG(Map(PROCESS, VIDEO_MEMORY_SPACE_P6CACHE) == NO_ERROR && ViewProtect == (PAGE_READWRITE | PAGE_WRITECOMBINE),
+                   "a mapping in a process can be write-combined");
     Unmap(USER_VIEW, PROCESS);
 
     FailUser = TRUE;

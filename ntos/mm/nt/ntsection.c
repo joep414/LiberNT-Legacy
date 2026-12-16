@@ -2149,12 +2149,12 @@ MiMapPhysicalView(
 
     Count = (ULONG)(Size >> PAGE_SHIFT);
 
-    if (!MiFrameIsRam(FirstFrame))
+    if (Win32Protect & PAGE_WRITECOMBINE)
+        LeafFlags = MI_LEAF_WRITECOMBINE;
+    else if (!MiFrameIsRam(FirstFrame))
         LeafFlags = MI_LEAF_DEVICE;
     else if (Win32Protect & PAGE_NOCACHE)
         LeafFlags = MI_LEAF_NOCACHE;
-    else if (Win32Protect & PAGE_WRITECOMBINE)
-        LeafFlags = MI_LEAF_WRITECOMBINE;
 
     Frames = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Count * sizeof(*Frames), 'hPmM');
     if (Frames == NULL)
