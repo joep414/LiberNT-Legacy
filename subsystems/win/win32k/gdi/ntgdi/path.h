@@ -29,7 +29,21 @@ typedef struct _EXTPATHDATA
 {
     PATHDATA pd;
     struct _EXTPATHDATA *ppdNext;
+    PPOINTFIX pptfxInteger;
 } EXTPATHDATA, *PEXTPATHDATA;
+
+typedef struct _CLIPLINEENUM
+{
+    CLIPOBJ *pco;
+    RECTL rclSurface;
+    PEXTPATHDATA pepd;
+    ULONG iPoint;
+    ULONG iRect;
+    POINTFIX ptfxStart;
+    POINTFIX ptfxA;
+    POINTFIX ptfxB;
+    BOOLEAN bSegment;
+} CLIPLINEENUM, *PCLIPLINEENUM;
 
 typedef struct _PATH
 {
@@ -63,6 +77,7 @@ typedef struct _EPATHOBJ
   PATHOBJ  po;
   PPATH    pPath;
   CLIPOBJ *pco;
+  CLIPLINEENUM ClipLines;
 } EPATHOBJ, *PEPATHOBJ;
 
 #define  PATH_AllocPath() ((PPATH) GDIOBJ_AllocObj(GDIObjType_PATH_TYPE))
@@ -92,6 +107,7 @@ BOOL FASTCALL PATH_AddEntry (PPATH pPath, const POINT *pPoint, BYTE flags);
 BOOL FASTCALL PATH_AddFlatBezier (PPATH pPath, POINT *pt, BOOL closed);
 BOOL FASTCALL PATH_FillPath( PDC dc, PPATH pPath );
 BOOL FASTCALL PATH_FillPathEx(PDC dc, PPATH pPath, PBRUSH pbrFill);
+BOOL FASTCALL PATH_DriverFill(PDC dc, PPATH pPath, PBRUSH pbrFill, BOOL *pbResult);
 PPATH FASTCALL PATH_FlattenPath (PPATH pPath);
 PPATH FASTCALL PATH_WidenPathEx(DC *dc, PPATH pPath);
 

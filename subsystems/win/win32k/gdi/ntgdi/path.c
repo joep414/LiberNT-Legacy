@@ -1548,6 +1548,10 @@ PATH_FillPathEx(
     XFORML xform;
     PREGION  Rgn;
     PDC_ATTR pdcattr = dc->pdcattr;
+    BOOL bResult;
+
+    if (PATH_DriverFill(dc, pPath, pbrFill, &bResult))
+        return bResult;
 
     /* Allocate a temporary region */
     Rgn = IntSysCreateRectpRgn(0, 0, 0, 0);

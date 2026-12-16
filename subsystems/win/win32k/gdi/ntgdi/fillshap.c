@@ -98,7 +98,9 @@ IntGdiPolygon(PDC    dc,
                                   Points,
                                   Count,
                                   DestRect,
-                                  &BrushOrigin);
+                                  &BrushOrigin,
+                                  pdcattr->jFillMode,
+                                  pdcattr->jROP2);
         }
 
         // Draw the Polygon Edges with the current pen ( if not a NULL pen )
@@ -106,37 +108,42 @@ IntGdiPolygon(PDC    dc,
         {
             if (IntIsEffectiveWidePen(pbrLine))
             {
-                /* Clear the path */
-                PATH_Delete(dc->dclevel.hPath);
-                dc->dclevel.hPath = NULL;
+                HPATH hPath;
+                POINT pt;
+                INT cPoints = Count;
 
-                /* Begin a path */
-                pPath = PATH_CreatePath(Count + 1);
+                while (cPoints > 2 &&
+                       Points[cPoints - 1].x == Points[0].x && Points[cPoints - 1].y == Points[0].y)
+                {
+                    cPoints--;
+                }
+
+                pPath = PATH_CreatePath(cPoints);
                 if (!pPath)
                     return FALSE;
-                dc->dclevel.flPath |= DCPATH_ACTIVE;
-                dc->dclevel.hPath = pPath->BaseObject.hHmgr;
-                pPath->pos = Points[0];
-                IntLPtoDP(dc, &pPath->pos, 1);
+                hPath = pPath->BaseObject.hHmgr;
 
-                PATH_MoveTo(dc, pPath);
-                for (i = 1; i < Count; ++i)
+                /* The points of a path do not include the DC origin */
+                ret = TRUE;
+                for (i = 0; ret && i < cPoints; i++)
                 {
-                    PATH_LineTo(dc, Points[i].x, Points[i].y);
+                    pt.x = Points[i].x - dc->ptlDCOrig.x;
+                    pt.y = Points[i].y - dc->ptlDCOrig.y;
+                    ret = PATH_AddEntry(pPath, &pt,
+                                        i == 0 ? PT_MOVETO :
+                                        i == cPoints - 1 ? PT_LINETO | PT_CLOSEFIGURE : PT_LINETO);
                 }
-                PATH_LineTo(dc, Points[0].x, Points[0].y);
 
-                /* Close the path */
+                pPath->newStroke = FALSE;
                 pPath->state = PATH_Closed;
-                dc->dclevel.flPath &= ~DCPATH_ACTIVE;
+                if (ret)
+                {
+                    ASSERT(pPath->numEntriesUsed == cPoints);
+                    ret = PATH_StrokePath(dc, pPath);
+                }
 
-                /* Actually stroke a path */
-                ret = PATH_StrokePath(dc, pPath);
-
-                /* Clear the path */
                 PATH_UnlockPath(pPath);
-                PATH_Delete(dc->dclevel.hPath);
-                dc->dclevel.hPath = NULL;
+                PATH_Delete(hPath);
             }
             else
             {
@@ -367,27 +374,6 @@ NtGdiEllipse(
     DPRINT("Ellipse Exit.\n");
     return ret;
 }
-
-#if 0
-
-// When the fill mode is ALTERNATE, GDI fills the area between odd-numbered and
-// even-numbered polygon sides on each scan line. That is, GDI fills the area between the
-// first and second side, between the third and fourth side, and so on.
-
-// WINDING Selects winding mode (fills any region with a nonzero winding value).
-// When the fill mode is WINDING, GDI fills any region that has a nonzero winding value.
-// This value is defined as the number of times a pen used to draw the polygon would go around the region.
-// The direction of each edge of the polygon is important.
-
-extern BOOL FillPolygon(PDC dc,
-                            SURFOBJ *SurfObj,
-                            PBRUSHOBJ BrushObj,
-                            MIX RopMode,
-                            CONST PPOINT Points,
-                            int Count,
-                            RECTL BoundRect);
-
-#endif
 
 BOOL
 IntIsMappedUserRange(const VOID *Address, SIZE_T Size)
