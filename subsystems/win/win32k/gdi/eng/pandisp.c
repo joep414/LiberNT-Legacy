@@ -371,9 +371,22 @@ PanTextOut(
     _In_ PPOINTL pptlOrg,
     _In_ MIX mix)
 {
-    UNIMPLEMENTED;
-    ASSERT(FALSE);
-    return FALSE;
+    PPANDEV pandev;
+    BOOL res;
+
+    if (pso->iType == STYPE_DEVICE)
+    {
+        pandev = (PPANDEV)pso->dhpdev;
+        pso = pandev->psoShadow;
+    }
+
+    res = EngTextOut(pso, pstro, pfo, pco, prclExtra, prclOpaque, pboFore, pboOpaque, pptlOrg, mix);
+
+    /* FIXME: GCAPS2_SYNCTIMER is set, but nothing calls PanSynchronize periodically */
+    if (res)
+        PanSynchronize(gPan, NULL);
+
+    return res;
 }
 
 VOID

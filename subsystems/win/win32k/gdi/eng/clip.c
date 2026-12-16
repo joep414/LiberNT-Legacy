@@ -168,6 +168,81 @@ IntEngFreeClipResources(XCLIPOBJ *Clip)
 }
 
 
+BOOL
+FASTCALL
+IntEngIntersectClipRect(
+    _Out_ XCLIPOBJ *pxcoDst,
+    _In_ const XCLIPOBJ *pxcoSrc,
+    _In_ const RECTL *prcl,
+    _Out_ ULONG *pcRects)
+{
+    const RECTL *prclSrc;
+    RECTL rclSingle, rclBounds, rcl;
+    RECTL *prclRects;
+    ULONG cSrc, cRects = 0, i;
+
+    ASSERT(pxcoDst != NULL);
+    ASSERT(pxcoSrc != NULL);
+    ASSERT(prcl != NULL);
+    ASSERT(pxcoDst != pxcoSrc);
+
+    RtlZeroMemory(pxcoDst, sizeof(*pxcoDst));
+    IntEngInitClipObj(pxcoDst);
+    *pcRects = 0;
+
+    if (pxcoSrc->iDComplexity == DC_COMPLEX)
+    {
+        prclSrc = pxcoSrc->Rects;
+        cSrc = pxcoSrc->RectCount;
+        ASSERT(prclSrc != NULL);
+    }
+    else
+    {
+        prclSrc = &pxcoSrc->rclBounds;
+        cSrc = 1;
+    }
+
+    if (cSrc > 1)
+    {
+        prclRects = EngAllocMem(0, cSrc * sizeof(RECTL), GDITAG_CLIPOBJ);
+        if (prclRects == NULL)
+            return FALSE;
+    }
+    else
+    {
+        prclRects = &rclSingle;
+    }
+
+    RtlZeroMemory(&rclBounds, sizeof(rclBounds));
+    for (i = 0; i < cSrc; i++)
+    {
+        if (!RECTL_bIntersectRect(&rcl, &prclSrc[i], prcl))
+            continue;
+        if (cRects == 0)
+            rclBounds = rcl;
+        else
+            RECTL_bUnionRect(&rclBounds, &rclBounds, &rcl);
+        prclRects[cRects++] = rcl;
+    }
+
+    if (cRects != 0)
+    {
+        IntEngUpdateClipRegion(pxcoDst, cRects, prclRects, &rclBounds);
+        if (pxcoDst->RectCount != cRects)
+        {
+            if (prclRects != &rclSingle)
+                EngFreeMem(prclRects);
+            return FALSE;
+        }
+    }
+
+    if (prclRects != &rclSingle)
+        EngFreeMem(prclRects);
+
+    *pcRects = cRects;
+    return TRUE;
+}
+
 VOID
 FASTCALL
 IntEngUpdateClipRegion(

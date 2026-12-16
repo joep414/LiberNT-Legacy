@@ -11,28 +11,6 @@
 /*
  * @unimplemented
  */
-BOOL
-APIENTRY
-EngTextOut(
-    SURFOBJ  *pso,
-    STROBJ   *pstro,
-    FONTOBJ  *pfo,
-    CLIPOBJ  *pco,
-    RECTL    *prclExtra,
-    RECTL    *prclOpaque,
-    BRUSHOBJ *pboFore,
-    BRUSHOBJ *pboOpaque,
-    POINTL   *pptlOrg,
-    MIX       mix)
-{
-    // www.osr.com/ddk/graphics/gdifncs_4tgn.htm
-    UNIMPLEMENTED;
-    return FALSE;
-}
-
-/*
- * @unimplemented
- */
 PATHOBJ*
 APIENTRY
 CLIPOBJ_ppoGetPath(IN CLIPOBJ *pco)
@@ -384,22 +362,6 @@ FONTOBJ_cGetAllGlyphHandles(
 /*
  * @unimplemented
  */
-ULONG
-APIENTRY
-FONTOBJ_cGetGlyphs(
-    IN FONTOBJ *FontObj,
-    IN ULONG    Mode,
-    IN ULONG    NumGlyphs,
-    IN HGLYPH  *GlyphHandles,
-    IN PVOID   *OutGlyphs)
-{
-    UNIMPLEMENTED;
-    return 0;
-}
-
-/*
- * @unimplemented
- */
 IFIMETRICS*
 APIENTRY
 FONTOBJ_pifi(IN FONTOBJ *FontObj)
@@ -432,19 +394,6 @@ FONTOBJ_pxoGetXform(IN FONTOBJ *FontObj)
 {
     UNIMPLEMENTED;
     return NULL;
-}
-
-/*
- * @unimplemented
- */
-VOID
-APIENTRY
-FONTOBJ_vGetInfo(
-    IN  FONTOBJ *FontObj,
-    IN  ULONG InfoSize,
-    OUT PFONTINFO FontInfo)
-{
-    UNIMPLEMENTED;
 }
 
 LONG
