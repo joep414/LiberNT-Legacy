@@ -1793,6 +1793,14 @@ HRESULT CDECL wined3d_output_set_display_mode(struct wined3d_output *output,
     new_mode.dmBitsPerPel = format->byte_count * CHAR_BIT;
     new_mode.dmPelsWidth = mode->width;
     new_mode.dmPelsHeight = mode->height;
+#ifdef __LIBERNT__
+    if (mode->format_id == WINED3DFMT_B5G5R5X1_UNORM)
+    {
+        new_mode.dmBitsPerPel = 15;
+        if (ChangeDisplaySettingsExW(output->device_name, &new_mode, NULL, CDS_TEST, NULL) != DISP_CHANGE_SUCCESSFUL)
+            new_mode.dmBitsPerPel = format->byte_count * CHAR_BIT;
+    }
+#endif
     new_mode.dmDisplayFrequency = mode->refresh_rate;
     if (mode->refresh_rate)
         new_mode.dmFields |= DM_DISPLAYFREQUENCY;

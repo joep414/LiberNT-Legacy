@@ -585,7 +585,8 @@ static HRESULT ddraw_surface_set_palette(struct ddraw_surface *surface, IDirectD
             palette_impl->flags |= DDPCAPS_PRIMARYSURFACE;
         wined3d_swapchain_set_palette(surface->ddraw->wined3d_swapchain,
                 palette_impl ? palette_impl->wined3d_palette : NULL);
-        ddraw_surface_update_frontbuffer(surface, NULL, FALSE, 0);
+        if (!ddraw_realize_palette(surface->ddraw, palette_impl))
+            ddraw_surface_update_frontbuffer(surface, NULL, FALSE, 0);
     }
     if (palette_impl)
         IDirectDrawPalette_AddRef(&palette_impl->IDirectDrawPalette_iface);
@@ -1554,6 +1555,8 @@ static HRESULT ddraw_surface_hal_restore(struct ddraw_surface *surface)
         if (surface->ddraw->primary)
             ddraw_surface_hal_sync_front(surface->ddraw->primary);
     }
+    if (SUCCEEDED(hr) && surface == surface->ddraw->primary && surface->palette)
+        ddraw_realize_palette(surface->ddraw, surface->palette);
     free(lost);
     return hr;
 }
@@ -1840,9 +1843,7 @@ static HRESULT ddraw_surface_hal_blt(struct ddraw_surface *dst_surface, const RE
         }
         else if (dst_rect->right - dst_rect->left == src_rect->right - src_rect->left
                 && dst_rect->bottom - dst_rect->top == src_rect->bottom - src_rect->top
-                && dst_format->dwFlags == src_format->dwFlags && dst_format->dwRGBBitCount == src_format->dwRGBBitCount
-                && dst_format->dwRBitMask == src_format->dwRBitMask && dst_format->dwGBitMask == src_format->dwGBitMask
-                && dst_format->dwBBitMask == src_format->dwBBitMask)
+                && ddraw_hal_same_format(dst_format, src_format))
         {
             return ddraw_surface_hal_upload(dst_surface, dst_rect, src_surface, src_rect, colour_key);
         }
@@ -4318,11 +4319,10 @@ static HRESULT WINAPI ddraw_surface7_Restore(IDirectDrawSurface7 *iface)
 
     if (surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
     {
-        struct wined3d_swapchain *swapchain = surface->ddraw->wined3d_swapchain;
         struct wined3d_sub_resource_desc wined3d_desc;
         struct wined3d_display_mode mode;
 
-        if (FAILED(hr = wined3d_swapchain_get_display_mode(swapchain, &mode, NULL)))
+        if (FAILED(hr = ddraw_get_display_mode(surface->ddraw, &mode)))
         {
             WARN("Failed to get display mode, hr %#lx.\n", hr);
             return hr;
@@ -7112,6 +7112,8 @@ static HRESULT ddraw_surface_create_hal(struct ddraw *ddraw, const DDSURFACEDESC
             || !ddraw_hal_refresh(ddraw->hal) || !ddraw_hal_supports(ddraw->hal, &desc->ddpfPixelFormat,
             caps, desc->ddsCaps.dwCaps2, desc->dwWidth, desc->dwHeight))
         return DDERR_NODIRECTDRAWHW;
+    if ((desc->ddpfPixelFormat.dwFlags & DDPF_PALETTEINDEXED8) && !ddraw_can_realize_palette())
+        return DDERR_NODIRECTDRAWHW;
     *count = backbuffer_count + 1;
     if (!(*surfaces = calloc(*count, sizeof(**surfaces))))
         return E_OUTOFMEMORY;
@@ -7308,7 +7310,7 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
         return DDERR_INVALIDCAPS;
     }
 
-    if (FAILED(hr = wined3d_output_get_display_mode(ddraw->wined3d_output, &mode, NULL)))
+    if (FAILED(hr = ddraw_get_display_mode(ddraw, &mode)))
     {
         ERR("Failed to get display mode, hr %#lx.\n", hr);
         free(texture);

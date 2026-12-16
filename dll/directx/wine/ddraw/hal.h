@@ -42,6 +42,7 @@ struct ddraw_hal_surface
 struct ddraw_hal *ddraw_hal_create(HDC dc);
 void ddraw_hal_decref(struct ddraw_hal *hal);
 BOOL ddraw_hal_refresh(struct ddraw_hal *hal);
+BOOL ddraw_hal_same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b);
 BOOL ddraw_hal_supports(const struct ddraw_hal *hal, const DDPIXELFORMAT *format,
         DWORD caps, DWORD caps2, DWORD width, DWORD height);
 void ddraw_hal_set_exclusive(struct ddraw_hal *hal, BOOL exclusive);

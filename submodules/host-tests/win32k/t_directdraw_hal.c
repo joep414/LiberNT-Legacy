@@ -167,10 +167,28 @@ ULONG DEVBMP_cConvertAllToDib(PPDEVOBJ ppdev)
 
 static BYTE VideoMemory[(600 + HEAP_LINES) * PITCH] __attribute__((aligned(4096)));
 static DWORD dwTestCaps, dwTestFxCaps, dwTestBits, cBusy, bRefuseBlt;
-static DWORD *pdwPixel(PDD_SURFACE_LOCAL p, LONG x, LONG y)
+static DDPIXELFORMAT TestFormat(DWORD dwBits)
+{
+    DDPIXELFORMAT f = { sizeof(f), DDPF_RGB, 0, {dwBits} };
+    switch (dwBits)
+    {
+        case 8: f.dwFlags |= DDPF_PALETTEINDEXED8; break;
+        case 15: f.dwRGBBitCount = 16; f.dwRBitMask = 0x7c00; f.dwGBitMask = 0x3e0; f.dwBBitMask = 0x1f; break;
+        case 16: f.dwRBitMask = 0xf800; f.dwGBitMask = 0x7e0; f.dwBBitMask = 0x1f; break;
+        default: f.dwRBitMask = 0xff0000; f.dwGBitMask = 0xff00; f.dwBBitMask = 0xff; break;
+    }
+    return f;
+}
+static DWORD GetPixelAt(const BYTE *p)
+{
+    DWORD dw = 0;
+    memcpy(&dw, p, (dwTestBits + 1) / 8);
+    return dw;
+}
+static BYTE *pjPixel(PDD_SURFACE_LOCAL p, LONG x, LONG y)
 {
     HOST_CHECK(x >= 0 && y >= 0 && x < p->lpGbl->wWidth && y < p->lpGbl->wHeight);
-    return (DWORD *)(VideoMemory + p->lpGbl->fpVidMem + y * p->lpGbl->lPitch + x * 4);
+    return VideoMemory + p->lpGbl->fpVidMem + y * p->lpGbl->lPitch + x * ((dwTestBits + 1) / 8);
 }
 static DWORD APIENTRY HalBlt(PDD_BLTDATA p)
 {
@@ -186,12 +204,12 @@ static DWORD APIENTRY HalBlt(PDD_BLTDATA p)
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
         {
-            if (p->dwFlags & DDBLT_COLORFILL) { *pdwPixel(p->lpDDDestSurface, p->rDest.left + x, p->rDest.top + y) = p->bltFX.dwFillColor; continue; }
+            if (p->dwFlags & DDBLT_COLORFILL) { memcpy(pjPixel(p->lpDDDestSurface, p->rDest.left + x, p->rDest.top + y), &p->bltFX.dwFillColor, (dwTestBits + 1) / 8); continue; }
             HOST_CHECK((p->dwFlags & DDBLT_ROP) && p->bltFX.dwROP == SRCCOPY);
-            dw = *pdwPixel(p->lpDDSrcSurface, p->rSrc.left + x * (p->rSrc.right - p->rSrc.left) / w,
-                           p->rSrc.top + y * (p->rSrc.bottom - p->rSrc.top) / h);
+            dw = GetPixelAt(pjPixel(p->lpDDSrcSurface, p->rSrc.left + x * (p->rSrc.right - p->rSrc.left) / w,
+                                    p->rSrc.top + y * (p->rSrc.bottom - p->rSrc.top) / h));
             if (!(p->dwFlags & DDBLT_KEYSRCOVERRIDE) || dw != p->bltFX.ddckSrcColorkey.dwColorSpaceLowValue)
-                *pdwPixel(p->lpDDDestSurface, p->rDest.left + x, p->rDest.top + y) = dw;
+                memcpy(pjPixel(p->lpDDDestSurface, p->rDest.left + x, p->rDest.top + y), &dw, (dwTestBits + 1) / 8);
         }
     return DDHAL_DRIVER_HANDLED;
 }
@@ -401,12 +419,7 @@ static BOOL APIENTRY HalInfoQuery(DHPDEV dhpdev, DD_HALINFO *ph, DWORD *pcHeaps,
     ph->vmiData.lDisplayPitch = PITCH;
     ph->vmiData.pvPrimary = (PVOID)0xdeadbeef;
     ph->vmiData.dwOffscreenAlign = 16;
-    ph->vmiData.ddpfDisplay.dwSize = sizeof(DDPIXELFORMAT);
-    ph->vmiData.ddpfDisplay.dwFlags = DDPF_RGB;
-    ph->vmiData.ddpfDisplay.dwRGBBitCount = dwTestBits;
-    ph->vmiData.ddpfDisplay.dwRBitMask = 0xff0000;
-    ph->vmiData.ddpfDisplay.dwGBitMask = 0xff00;
-    ph->vmiData.ddpfDisplay.dwBBitMask = 0xff;
+    ph->vmiData.ddpfDisplay = TestFormat(dwTestBits);
     *pcHeaps = 1;
     *pc4 = 1;
     if (pvm)
@@ -610,14 +623,15 @@ NTSTATUS APIENTRY D3DKMTDestroyDCFromMemory(const D3DKMT_DESTROYDCFROMMEMORY *p)
 static const DDPIXELFORMAT Rgb32 = { sizeof(DDPIXELFORMAT), DDPF_RGB, 0, {32}, {0xff0000}, {0xff00}, {0xff}, {0} };
 #define FULL_FX (DDFXCAPS_BLTSTRETCHX | DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY)
 static RECT R(LONG l, LONG t, LONG r, LONG b) { RECT rc = { l, t, r, b }; return rc; }
-static struct ddraw_hal *Open(DWORD dwCaps, DWORD dwFx)
+static struct ddraw_hal *OpenDepth(DWORD dwBits, DWORD dwCaps, DWORD dwFx)
 {
     memset(VideoMemory, 0, sizeof(VideoMemory));
     cSleeps = cBusy = bRefuseBlt = cGdiFlush = bMemoryDcFails = 0;
-    dwTestCaps = dwCaps | DDCAPS_3D | DDCAPS_OVERLAY; dwTestFxCaps = dwFx; dwTestBits = 32;
+    dwTestCaps = dwCaps | DDCAPS_3D | DDCAPS_OVERLAY; dwTestFxCaps = dwFx; dwTestBits = dwBits;
     Start();
     return ddraw_hal_create((HDC)&Screen);
 }
+static struct ddraw_hal *Open(DWORD dwCaps, DWORD dwFx) { return OpenDepth(32, dwCaps, dwFx); }
 static void ChangeMode(DWORD dwBits)
 {
     Lose();
@@ -630,7 +644,7 @@ static DWORD Pixel(struct ddraw_hal_surface *s, LONG x, LONG y)
     RECT rc = R(x, y, x + 1, y + 1);
     void *pv;
     DWORD dw = 0xdead;
-    if (ddraw_hal_surface_lock(s, &rc, DDLOCK_READONLY, &pv) == DD_OK) { dw = *(DWORD *)pv; ddraw_hal_surface_unlock(s); }
+    if (ddraw_hal_surface_lock(s, &rc, DDLOCK_READONLY, &pv) == DD_OK) { dw = GetPixelAt(pv); ddraw_hal_surface_unlock(s); }
     return dw;
 }
 static struct ddraw_hal_surface *Off(struct ddraw_hal *hal, DWORD cx, DWORD cy)
@@ -720,6 +734,70 @@ static void TestDraw(void)
            !Drv.cBlt && Pixel(a, 63, 15) == 5);
     ddraw_hal_surface_destroy(a); ddraw_hal_surface_destroy(b); ddraw_hal_decref(hal);
     Finish("a simple driver leaves nothing behind");
+}
+
+static void TestDepth(DWORD dwBits, D3DDDIFORMAT DcFormat)
+{
+    static char sz[160];
+#define DEPTH(what) (snprintf(sz, sizeof(sz), "%u bpp: %s", (unsigned)dwBits, what), sz)
+    struct ddraw_hal *hal = OpenDepth(dwBits, DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_COLORKEY, 0);
+    DWORD cj = (dwBits + 1) / 8, dwMax = cj == 4 ? ~0u : (1u << cj * 8) - 1, x;
+    DWORD a1 = 0x1234a5a7 & dwMax, a2 = 0x0055c35b & dwMax, key = 0x00fe81e3 & (dwBits == 15 ? 0x7fff : dwMax), used = dwBits == 15 ? 0x7fff : dwBits == 32 ? 0xffffff : dwMax;
+    DDPIXELFORMAT f = TestFormat(dwBits), g = f;
+    struct ddraw_hal_surface *a = Off(hal, 64, 16), *b = Off(hal, 64, 16), *c[2];
+    RECT all = R(0, 0, 64, 16), part = R(5, 4, 12, 6);
+    BYTE System[2][7 * 4], Read[2][7 * 4];
+    HDC dc;
+
+    Expect(DEPTH("the display format is supported"), ddraw_hal_supports(hal, &f, DDSCAPS_OFFSCREENPLAIN, 0, 64, 16) &&
+           ddraw_hal_supports(hal, &f, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 0, 800, 600));
+    g.dwRGBBitCount = dwBits == 32 ? 24 : 32; g.dwFlags = DDPF_RGB;
+    Expect(DEPTH("another depth keeps its route"), !ddraw_hal_supports(hal, &g, DDSCAPS_OFFSCREENPLAIN, 0, 64, 16));
+    Expect(DEPTH("the driver fills"), ddraw_hal_surface_fill(a, &part, a1, TRUE) == DD_OK && Drv.cBlt == 1 && Pixel(a, 5, 4) == a1 && Pixel(a, 11, 5) == a1 &&
+           Pixel(a, 4, 4) == 0 && Pixel(a, 12, 5) == 0);
+    ddraw_hal_surface_fill(b, &all, a2, TRUE);
+    x = 0;
+    Expect(DEPTH("the driver copies with a key"), ddraw_hal_surface_copy(b, &all, a, &all, &x, TRUE) == DD_OK && Drv.cBlt == 3 && Pixel(b, 5, 4) == a1 && Pixel(b, 4, 4) == a2);
+    bRefuseBlt = 1;
+    Expect(DEPTH("the processor fills"), ddraw_hal_surface_fill(a, &part, a2, TRUE) == DD_OK && Pixel(a, 5, 4) == a2 && Pixel(a, 11, 5) == a2 &&
+           Pixel(a, 4, 4) == 0 && Pixel(a, 12, 4) == 0 && Pixel(a, 5, 6) == 0);
+    bRefuseBlt = 0;
+    for (x = 0; x < 14; x++) memcpy(&System[x / 7][x % 7 * cj], x % 3 == 1 ? &key : &a1, cj);
+    Expect(DEPTH("an upload skips its key"), ddraw_hal_surface_write(a, &part, System, sizeof(System[0]), &key, FALSE) == DD_OK &&
+           Pixel(a, 5, 4) == a1 && Pixel(a, 6, 4) == a2 && Pixel(a, 7, 4) == a1 && Pixel(a, 11, 5) == a2 && Pixel(a, 12, 5) == 0);
+    x = key | (dwMax & ~used);
+    memcpy(&System[0][0], &x, cj);
+    ddraw_hal_surface_fill(a, &part, a2, TRUE);
+    ddraw_hal_surface_write(a, &part, System, sizeof(System[0]), &key, FALSE);
+    Expect(DEPTH("a key ignores unused bits"), Pixel(a, 5, 4) == a2);
+    ddraw_hal_surface_write(a, &part, System, sizeof(System[0]), NULL, FALSE);
+    memset(Read, 0xee, sizeof(Read));
+    Expect(DEPTH("a download is exact"), ddraw_hal_surface_read(a, &part, Read, sizeof(Read[0])) == DD_OK && !memcmp(Read[0], System[0], 7 * cj) &&
+           !memcmp(Read[1], System[1], 7 * cj) && (cj == 4 || Read[0][7 * cj] == 0xee));
+    Expect(DEPTH("a DC has the depth of the display"), ddraw_hal_surface_get_dc(a, &dc) == DD_OK && LastDc.Format == DcFormat && LastDc.Pitch == a->pitch &&
+           ddraw_hal_surface_release_dc(a) == DD_OK);
+    ddraw_hal_surface_destroy(a); ddraw_hal_surface_destroy(b);
+    Expect(DEPTH("a chain flips"), ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 800, 600, 2, c) == DD_OK &&
+           ddraw_hal_surface_flip(c[0], c[1], 0, TRUE) == DD_OK && hal->visible == c[1]->handle);
+    Lose();
+    Expect(DEPTH("a chain is restored"), ddraw_hal_restore_surfaces(c, 2) == DD_OK);
+    ddraw_hal_surface_destroy(c[1]); ddraw_hal_surface_destroy(c[0]); ddraw_hal_decref(hal);
+    Finish(DEPTH("nothing is left behind"));
+}
+
+static void TestIndexedFlags(void)
+{
+    struct ddraw_hal *hal = OpenDepth(8, DDCAPS_BLT, 0);
+    DDPIXELFORMAT f = TestFormat(8);
+
+    hal->format.dwRBitMask = 0xe0; hal->format.dwGBitMask = 0x1c; hal->format.dwBBitMask = 3;
+    Expect("masks mean nothing in a palette-indexed format", ddraw_hal_supports(hal, &f, DDSCAPS_OFFSCREENPLAIN, 0, 64, 16));
+    f.dwFlags = DDPF_PALETTEINDEXED8;
+    Expect("a palette-indexed format needs no RGB flag", ddraw_hal_supports(hal, &f, DDSCAPS_OFFSCREENPLAIN, 0, 64, 16));
+    f.dwFlags = DDPF_RGB;
+    Expect("8 bit RGB is not palette-indexed", !ddraw_hal_supports(hal, &f, DDSCAPS_OFFSCREENPLAIN, 0, 64, 16));
+    ddraw_hal_decref(hal);
+    Finish("palette-indexed formats leave nothing behind");
 }
 
 static void TestTransfer(void)
@@ -862,8 +940,10 @@ struct wined3d_box { UINT left, top, right, bottom, front, back; };
 struct wined3d_color_key { DWORD color_space_low_value, color_space_high_value; };
 struct wined3d_blt_fx { DWORD fx; struct wined3d_color_key dst_color_key, src_color_key; };
 struct ddraw { struct wined3d_device_context *immediate_context; LONG device_state; struct ddraw_surface *primary; struct wined3d_texture *gdi_surface; };
+struct ddraw_palette { int Unused; };
 struct ddraw_surface
 {
+    struct ddraw_palette *palette;
     IDirectDrawSurface IDirectDrawSurface_iface;
     struct ddraw *ddraw;
     struct wined3d_texture *wined3d_texture;
@@ -917,6 +997,8 @@ static ULONG ddraw_surface1_Release(IDirectDrawSurface *p) { return --cChainRefs
 static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,
         struct ddraw_surface *src_surface, const RECT *src_rect, DWORD flags, DWORD fill_colour,
         const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter);
+static int cRealized;
+static BOOL ddraw_realize_palette(struct ddraw *d, struct ddraw_palette *p) { HOST_CHECK(p && p == d->primary->palette); cRealized++; return TRUE; }
 #include "ddraw_surface_hal.inc"
 static HRESULT ddraw_surface_blt(struct ddraw_surface *d, const RECT *rd, struct ddraw_surface *s, const RECT *rs,
         DWORD f, DWORD c, const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type t)
@@ -1009,6 +1091,24 @@ static void TestDispatch(void)
     Finish("dispatch leaves nothing behind");
 }
 
+static void TestIndexedUpload(void)
+{
+    struct ddraw_hal *hal = OpenDepth(8, DDCAPS_BLT, 0);
+    struct ddraw_surface *v, *m;
+    RECT all = R(0, 0, 64, 16);
+
+    Context.cBlt = 0; memset(&Ddraw, 0, sizeof(Ddraw)); Ddraw.immediate_context = &Context;
+    v = Surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY, 64, 16, Off(hal, 64, 16));
+    m = Surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, 64, 16, NULL);
+    v->surface_desc.ddpfPixelFormat = m->surface_desc.ddpfPixelFormat = TestFormat(8);
+    m->surface_desc.ddpfPixelFormat.dwFlags = DDPF_PALETTEINDEXED8;
+    memset(m->wined3d_texture->Bits, 0x5a, 64);
+    Expect("palette indexes are uploaded without emulation", ddraw_surface_blt(v, &all, m, &all, DDBLT_WAIT, 0, NULL, 0) == DD_OK && !Context.cBlt &&
+           Pixel(v->hal, 0, 0) == 0x5a && Pixel(v->hal, 63, 0) == 0x5a && Pixel(v->hal, 0, 1) == 0);
+    Free(v); Free(m); ddraw_hal_decref(hal);
+    Finish("an indexed upload leaves nothing behind");
+}
+
 static void TestChain(void)
 {
     struct ddraw_hal *hal = Open(DDCAPS_BLT | DDCAPS_BLTCOLORFILL, 0);
@@ -1046,6 +1146,14 @@ static void TestChain(void)
            Ddraw.gdi_surface == f->wined3d_texture && !ddraw_hal_surface_lost(front) && !ddraw_hal_surface_lost(back) && f->surface_desc.lPitch == front->pitch);
     Expect("restoring twice changes nothing", ddraw_surface_hal_restore(b) == DD_OK && f->hal == front);
     Expect("a system surface needs no restoring", ddraw_surface_hal_restore(s) == DD_OK);
+    {
+        struct ddraw_palette Palette;
+        f->palette = &Palette;
+        cRealized = 0;
+        Expect("restoring the primary realizes its palette", ddraw_surface_hal_restore(f) == DD_OK && cRealized == 1);
+        Expect("restoring another surface does not", ddraw_surface_hal_restore(b) == DD_OK && cRealized == 1);
+        f->palette = NULL;
+    }
     ChangeMode(16);
     Expect("another mode is the wrong mode for the chain", ddraw_surface_hal_restore(f) == DDERR_WRONGMODE);
     ChangeMode(32);
@@ -1064,11 +1172,18 @@ static void TestChain(void)
 int main(void)
 {
     TestDispatch();
+    TestIndexedUpload();
     TestChain();
     TestNoHal();
     TestDraw();
     TestTransfer();
+    TestDepth(32, D3DDDIFMT_X8R8G8B8);
+    TestDepth(24, D3DDDIFMT_R8G8B8);
+    TestDepth(16, D3DDDIFMT_R5G6B5);
+    TestDepth(15, D3DDDIFMT_X1R5G5B5);
+    TestIndexedFlags();
     TestFlipping();
     TestServices();
+    TestDepth(8, D3DDDIFMT_P8);
     return HOST_CHECK_DONE();
 }

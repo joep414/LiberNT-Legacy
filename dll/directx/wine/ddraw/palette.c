@@ -94,7 +94,10 @@ static ULONG WINAPI ddraw_palette_Release(IDirectDrawPalette *iface)
         wined3d_mutex_lock();
         wined3d_palette_decref(palette->wined3d_palette);
         if ((palette->flags & DDPCAPS_PRIMARYSURFACE) && palette->ddraw->primary)
+        {
             palette->ddraw->primary->palette = NULL;
+            ddraw_realize_palette(palette->ddraw, NULL);
+        }
         if (palette->ifaceToRelease)
             IUnknown_Release(palette->ifaceToRelease);
         wined3d_mutex_unlock();
@@ -177,7 +180,8 @@ static HRESULT WINAPI ddraw_palette_SetEntries(IDirectDrawPalette *iface,
     wined3d_mutex_lock();
     hr = wined3d_palette_set_entries(palette->wined3d_palette, flags, start, count, entries);
 
-    if (SUCCEEDED(hr) && palette->flags & DDPCAPS_PRIMARYSURFACE)
+    if (SUCCEEDED(hr) && palette->flags & DDPCAPS_PRIMARYSURFACE
+            && !ddraw_realize_palette(palette->ddraw, palette))
         ddraw_surface_update_frontbuffer(palette->ddraw->primary, NULL, FALSE, 0);
 
     wined3d_mutex_unlock();
@@ -259,6 +263,127 @@ static unsigned int palette_size(DWORD flags)
         default:
             return ~0u;
     }
+}
+
+static BOOL ddraw_is_foreground(void)
+{
+    DWORD process = 0;
+
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId();
+}
+
+static BOOL ddraw_screen_has_colours(HDC dc, const PALETTEENTRY *entries, unsigned int reserved)
+{
+    PALETTEENTRY current[256];
+    unsigned int i;
+
+    if (GetSystemPaletteEntries(dc, 0, 256, current) != 256)
+        return FALSE;
+    for (i = reserved; i < 256 - reserved; ++i)
+    {
+        if (current[i].peRed != entries[i].peRed || current[i].peGreen != entries[i].peGreen
+                || current[i].peBlue != entries[i].peBlue)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void ddraw_release_gdi_palette(struct ddraw *ddraw, HDC dc)
+{
+    HPALETTE previous;
+
+    if (!ddraw->gdi_palette)
+        return;
+    if (GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE)
+    {
+        SetSystemPaletteUse(dc, SYSPAL_STATIC);
+        previous = SelectPalette(dc, GetStockObject(DEFAULT_PALETTE), FALSE);
+        RealizePalette(dc);
+        if (previous)
+            SelectPalette(dc, previous, FALSE);
+    }
+    DeleteObject(ddraw->gdi_palette);
+    ddraw->gdi_palette = NULL;
+}
+
+/* Returns TRUE when the pixels on the screen already show the new colours. */
+BOOL ddraw_can_realize_palette(void)
+{
+    BOOL ret;
+    HDC dc;
+
+    if (!(dc = GetDC(NULL)))
+        return FALSE;
+    ret = !!(GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE);
+    ReleaseDC(NULL, dc);
+    return ret;
+}
+
+BOOL ddraw_realize_palette(struct ddraw *ddraw, struct ddraw_palette *palette)
+{
+    struct
+    {
+        WORD version;
+        WORD count;
+        PALETTEENTRY entries[256];
+    } colours;
+    BOOL exclusive = !!(ddraw->cooperative_level & DDSCL_EXCLUSIVE);
+    UINT usage = exclusive ? SYSPAL_NOSTATIC256 : SYSPAL_STATIC;
+    unsigned int reserved = exclusive ? 0 : 10, i;
+    HPALETTE previous;
+    BOOL ret = FALSE;
+    HDC dc;
+
+    if (!palette && !ddraw->gdi_palette)
+        return FALSE;
+    if (!(dc = GetDC(NULL)))
+        return FALSE;
+
+    if (!palette || ddraw->device_state == DDRAW_DEVICE_STATE_LOST || palette_size(palette->flags) != 256
+            || !(GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE)
+            || FAILED(wined3d_palette_get_entries(palette->wined3d_palette, 0, 0, 256, colours.entries)))
+    {
+        ddraw_release_gdi_palette(ddraw, dc);
+        goto done;
+    }
+    for (i = 0; i < 256; ++i)
+    {
+        colours.entries[i].peFlags = PC_RESERVED;
+        if (i < reserved || i >= 256 - reserved)
+        {
+            colours.entries[i].peRed = i;
+            colours.entries[i].peGreen = colours.entries[i].peBlue = 0;
+            colours.entries[i].peFlags = PC_EXPLICIT;
+        }
+    }
+
+    if (ddraw->gdi_palette && GetSystemPaletteUse(dc) != usage)
+        ddraw_release_gdi_palette(ddraw, dc);
+    if (ddraw->gdi_palette)
+    {
+        AnimatePalette(ddraw->gdi_palette, 0, 256, colours.entries);
+        if ((ret = ddraw_screen_has_colours(dc, colours.entries, reserved)))
+            goto done;
+        if (!exclusive && !ddraw_is_foreground())
+            goto done;
+        ddraw_release_gdi_palette(ddraw, dc);
+    }
+
+    colours.version = 0x300;
+    colours.count = 256;
+    if (!(ddraw->gdi_palette = CreatePalette((const LOGPALETTE *)&colours)))
+        goto done;
+    SetSystemPaletteUse(dc, usage);
+    if ((previous = SelectPalette(dc, ddraw->gdi_palette, FALSE)))
+    {
+        RealizePalette(dc);
+        SelectPalette(dc, previous, FALSE);
+    }
+
+done:
+    ReleaseDC(NULL, dc);
+    return ret;
 }
 
 HRESULT ddraw_palette_init(struct ddraw_palette *palette,

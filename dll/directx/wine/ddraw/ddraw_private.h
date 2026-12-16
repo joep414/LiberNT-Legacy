@@ -143,6 +143,8 @@ struct ddraw
 
     unsigned int frames;
     DWORD prev_frame_time;
+
+    HPALETTE gdi_palette;
 };
 
 #define DDRAW_WINDOW_CLASS_NAME "DirectDrawDeviceWnd"
@@ -448,6 +450,9 @@ struct ddraw_palette *unsafe_impl_from_IDirectDrawPalette(IDirectDrawPalette *if
 
 HRESULT ddraw_palette_init(struct ddraw_palette *palette,
         struct ddraw *ddraw, DWORD flags, PALETTEENTRY *entries);
+BOOL ddraw_can_realize_palette(void);
+BOOL ddraw_realize_palette(struct ddraw *ddraw, struct ddraw_palette *palette);
+HRESULT ddraw_get_display_mode(struct ddraw *ddraw, struct wined3d_display_mode *mode);
 
 /* Helper structures */
 struct object_creation_info
