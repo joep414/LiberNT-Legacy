@@ -887,6 +887,9 @@ PDEVOBJ_bDynamicModeChange(
     /* Exchange LDEVs */
     SwitchPointer(&ppdev->pldev, &ppdev2->pldev);
 
+    ppdev->hpalRealized = NULL;
+    ppdev2->hpalRealized = NULL;
+
     /* Exchange DHPDEV */
     SwitchPointer(&ppdev->dhpdev, &ppdev2->dhpdev);
     DDRAW_vExchangeDevices(ppdev, ppdev2);

@@ -586,8 +586,10 @@ DC_vPrepareDCsForBlit(
     PDC pdcFirst, pdcSecond;
     const RECT *prcFirst, *prcSecond;
 
-    if (pdcDest->dclevel.ppal &&
-        pdcDest->eboFill.ulDCPalTime != pdcDest->dclevel.ppal->ulTime)
+    if ((pdcDest->dclevel.ppal &&
+         pdcDest->eboFill.ulDCPalTime != pdcDest->dclevel.ppal->ulTime) ||
+        (pdcDest->eboFill.ppalSurf &&
+         pdcDest->eboFill.ulSurfPalTime != pdcDest->eboFill.ppalSurf->ulTime))
     {
         pdcDest->pdcattr->ulDirty_ |= DIRTY_FILL | DIRTY_LINE | DIRTY_TEXT | DIRTY_BACKGROUND;
     }

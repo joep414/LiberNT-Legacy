@@ -15,7 +15,7 @@
 #define PAL_SETPOWNER 0x8000
 #define MAX_PALCOLORS 65536
 
-static UINT SystemPaletteUse = SYSPAL_NOSTATIC;  /* The program need save the pallete and restore it */
+static UINT SystemPaletteUse = SYSPAL_STATIC;  /* The program need save the pallete and restore it */
 
 PALETTE gpalRGB, gpalBGR, gpalRGB555, gpalRGB565, *gppalMono, *gppalDefault;
 PPALETTE appalSurfaceDefault[11];
@@ -754,13 +754,118 @@ NtGdiGetNearestPaletteIndex(
     return index;
 }
 
+static
+BOOLEAN
+PALETTE_bSetSlot(
+    _Inout_ PPALETTE ppalSurf,
+    _In_ ULONG iSlot,
+    _In_ PALETTEENTRY pe,
+    _In_ BYTE fjFlags)
+{
+    PPALETTEENTRY ppeSlot = &ppalSurf->IndexedColors[iSlot];
+    BOOLEAN bChanged;
+
+    ASSERT(iSlot < ppalSurf->NumColors);
+    bChanged = ppeSlot->peRed != pe.peRed || ppeSlot->peGreen != pe.peGreen || ppeSlot->peBlue != pe.peBlue;
+    *ppeSlot = pe;
+    ppeSlot->peFlags = fjFlags;
+    return bChanged;
+}
+
+/* Returns the number of changed colors of the surface palette. */
+static
+ULONG
+PALETTE_cMapToSurface(
+    _In_ PPALETTE ppalDC,
+    _Inout_ PPALETTE ppalSurf,
+    _In_ UINT uUsage,
+    _Out_writes_(256) PBYTE pjMap)
+{
+    ULONG cStatic = (uUsage == SYSPAL_STATIC) ? NB_RESERVED_COLORS / 2 : (uUsage == SYSPAL_NOSTATIC) ? 1 : 0;
+    ULONG iFree = cStatic, iEnd = 256 - cStatic, cColors = min(ppalDC->NumColors, 256);
+    ULONG i, iSlot, cChanged = 0;
+    PALETTEENTRY pe;
+
+    ASSERT(ppalDC->flFlags & PAL_INDEXED);
+    ASSERT(ppalSurf->flFlags & PAL_INDEXED);
+    ASSERT(ppalSurf->NumColors == 256);
+    RtlZeroMemory(pjMap, 256);
+
+    for (i = 0; i < cStatic; i++)
+    {
+        cChanged += PALETTE_bSetSlot(ppalSurf, i, g_sysPalTemplate[i], 0);
+        cChanged += PALETTE_bSetSlot(ppalSurf, 255 - i, g_sysPalTemplate[NB_RESERVED_COLORS - 1 - i], 0);
+    }
+
+    for (i = 0; i < cColors; i++)
+    {
+        pe = ppalDC->IndexedColors[i];
+        if (pe.peFlags & PC_EXPLICIT)
+        {
+            pjMap[i] = pe.peRed;
+            continue;
+        }
+
+        if (!(pe.peFlags & (PC_RESERVED | PC_NOCOLLAPSE)))
+        {
+            for (iSlot = 0; iSlot < 256; iSlot++)
+            {
+                const PALETTEENTRY *ppeSlot = &ppalSurf->IndexedColors[iSlot];
+
+                if (iSlot >= iFree && iSlot < iEnd)
+                    continue;
+                if (!(ppeSlot->peFlags & PC_RESERVED) && ppeSlot->peRed == pe.peRed &&
+                    ppeSlot->peGreen == pe.peGreen && ppeSlot->peBlue == pe.peBlue)
+                {
+                    break;
+                }
+            }
+            if (iSlot < 256)
+            {
+                pjMap[i] = (BYTE)iSlot;
+                continue;
+            }
+        }
+
+        if (iFree < iEnd)
+        {
+            cChanged += PALETTE_bSetSlot(ppalSurf, iFree, pe, pe.peFlags & PC_RESERVED);
+            pjMap[i] = (BYTE)iFree++;
+        }
+        else
+        {
+            pjMap[i] = (BYTE)PALETTE_ulGetNearestPaletteIndex(ppalSurf, RGB(pe.peRed, pe.peGreen, pe.peBlue));
+        }
+    }
+
+    return cChanged;
+}
+
+static
+PPALETTE
+PALETTE_ppalManaged(
+    _In_ PPDEVOBJ ppdev)
+{
+    PPALETTE ppalSurf;
+
+    ASSERT(EngIsSemaphoreOwnedByCurrentThread(ppdev->hsemDevLock));
+    if (!(ppdev->gdiinfo.flRaster & RC_PALETTE) || !ppdev->DriverFunctions.SetPalette || !ppdev->pSurface)
+        return NULL;
+    ppalSurf = ppdev->pSurface->ppal;
+    if (!(ppalSurf->flFlags & PAL_INDEXED) || ppalSurf->NumColors != 256)
+        return NULL;
+    return ppalSurf;
+}
+
+/* TODO: a palette selected for the background takes free colors as a foreground one does */
 UINT
 FASTCALL
 IntGdiRealizePalette(HDC hDC)
 {
     UINT realize = 0;
     PDC pdc;
-    PALETTE *ppalSurf, *ppalDC;
+    PPDEVOBJ ppdev;
+    PPALETTE ppalSurf, ppalDC;
 
     pdc = DC_LockDc(hDC);
     if (!pdc)
@@ -769,40 +874,67 @@ IntGdiRealizePalette(HDC hDC)
         return 0;
     }
 
-    if (!pdc->dclevel.pSurface)
-    {
-        goto cleanup;
-    }
-
-    if (pdc->dctype == DCTYPE_DIRECT)
-    {
-        static BOOL g_WarnedOnce = FALSE;
-        if (!g_WarnedOnce)
-        {
-            g_WarnedOnce = TRUE;
-            UNIMPLEMENTED;
-        }
-        goto cleanup;
-    }
-
-    /// FIXME: shouldn't dereference pSurface while the PDEV is not locked
-    ppalSurf = pdc->dclevel.pSurface->ppal;
     ppalDC = pdc->dclevel.ppal;
-
-    if (!(ppalSurf->flFlags & PAL_INDEXED))
+    if (pdc->dctype == DCTYPE_DIRECT && ppalDC && (ppalDC->flFlags & PAL_INDEXED))
     {
-        // FIXME: Set error?
-        goto cleanup;
+        ppdev = pdc->ppdev;
+        EngAcquireSemaphore(ppdev->hsemDevLock);
+        ppalSurf = PALETTE_ppalManaged(ppdev);
+        if (ppalSurf)
+        {
+            realize = PALETTE_cMapToSurface(ppalDC, ppalSurf, SystemPaletteUse, ppdev->ajRealizedMap);
+            ppdev->hpalRealized = pdc->dclevel.hpal;
+            if (realize)
+            {
+                ppalSurf->ulTime++;
+                ppdev->DriverFunctions.SetPalette(ppdev->dhpdev, (PALOBJ *)ppalSurf, 0, 0, 256);
+            }
+        }
+        EngReleaseSemaphore(ppdev->hsemDevLock);
     }
 
-    ASSERT(ppalDC->flFlags & PAL_INDEXED);
-
-    DPRINT1("RealizePalette unimplemented for %s\n",
-            (pdc->dctype == DCTYPE_MEMORY ? "memory managed DCs" : "device DCs"));
-
-cleanup:
     DC_UnlockDc(pdc);
     return realize;
+}
+
+static
+VOID
+PALETTE_vAnimateDevice(
+    _In_ HPALETTE hpal,
+    _In_ PPALETTE ppal,
+    _In_ ULONG iStart,
+    _In_ ULONG iEnd)
+{
+    PPDEVOBJ ppdev = EngpGetPDEV(NULL);
+    ULONG i, iSlot, iFirst = 256, iLast = 0;
+    PPALETTE ppalSurf;
+
+    if (!ppdev)
+        return;
+
+    EngAcquireSemaphore(ppdev->hsemDevLock);
+    ppalSurf = PALETTE_ppalManaged(ppdev);
+    if (ppalSurf && ppdev->hpalRealized == hpal)
+    {
+        for (i = iStart; i < min(iEnd, 256); i++)
+        {
+            iSlot = ppdev->ajRealizedMap[i];
+            if (!(ppalSurf->IndexedColors[iSlot].peFlags & PC_RESERVED))
+                continue;
+            if (PALETTE_bSetSlot(ppalSurf, iSlot, ppal->IndexedColors[i], PC_RESERVED))
+            {
+                iFirst = min(iFirst, iSlot);
+                iLast = max(iLast, iSlot);
+            }
+        }
+        if (iFirst <= iLast)
+        {
+            ppalSurf->ulTime++;
+            ppdev->DriverFunctions.SetPalette(ppdev->dhpdev, (PALOBJ *)ppalSurf, 0, iFirst, iLast - iFirst + 1);
+        }
+    }
+    EngReleaseSemaphore(ppdev->hsemDevLock);
+    PDEVOBJ_vRelease(ppdev);
 }
 
 UINT APIENTRY
@@ -817,6 +949,7 @@ IntAnimatePalette(HPALETTE hPal,
     {
         PPALETTE palPtr;
         UINT pal_entries;
+        UINT iFirst = StartIndex;
         const PALETTEENTRY *pptr = PaletteColors;
 
         palPtr = PALETTE_ShareLockPalette(hPal);
@@ -841,36 +974,12 @@ IntAnimatePalette(HPALETTE hPal,
             }
         }
         if (ret)
+        {
             palPtr->ulTime++;
+            PALETTE_vAnimateDevice(hPal, palPtr, iFirst, NumEntries);
+        }
 
         PALETTE_ShareUnlockPalette(palPtr);
-
-#if 0
-/* FIXME: This is completely broken! We cannot call UserGetDesktopWindow
-   without first acquiring the USER lock. But the whole process here is
-   screwed anyway. Instead of messing with the desktop DC, we need to
-   check, whether the palette is associated with a PDEV and whether that
-   PDEV supports palette operations. Then we need to call pfnDrvSetPalette.
-   But since IntGdiRealizePalette() is not even implemented for direct DCs,
-   we can as well just do nothing, that will at least not ASSERT!
-   I leave the whole thing here, to scare people away, who want to "fix" it. */
-
-        /* Immediately apply the new palette if current window uses it */
-        Wnd = UserGetInputDesktopWindow();
-        hDC =  UserGetWindowDC(Wnd);
-        dc = DC_LockDc(hDC);
-        if (NULL != dc)
-        {
-            if (dc->dclevel.hpal == hPal)
-            {
-                DC_UnlockDc(dc);
-                IntGdiRealizePalette(hDC);
-            }
-            else
-                DC_UnlockDc(dc);
-        }
-        UserReleaseDC(Wnd,hDC, FALSE);
-#endif // 0
     }
     return ret;
 }
@@ -951,6 +1060,27 @@ IntGetSystemPaletteEntries(HDC  hDC,
     {
         EngSetLastError(ERROR_INVALID_HANDLE);
         return 0;
+    }
+
+    if (dc->dctype == DCTYPE_DIRECT && pe != NULL)
+    {
+        EngAcquireSemaphore(dc->ppdev->hsemDevLock);
+        palGDI = PALETTE_ppalManaged(dc->ppdev);
+        if (palGDI != NULL && StartIndex < 256)
+        {
+            Ret = min(Entries, 256 - StartIndex);
+            for (UINT i = 0; i < Ret; i++)
+            {
+                pe[i] = palGDI->IndexedColors[StartIndex + i];
+                pe[i].peFlags = 0;
+            }
+        }
+        EngReleaseSemaphore(dc->ppdev->hsemDevLock);
+        if (palGDI != NULL)
+        {
+            DC_UnlockDc(dc);
+            return Ret;
+        }
     }
 
     palGDI = PALETTE_ShareLockPalette(dc->dclevel.hpal);

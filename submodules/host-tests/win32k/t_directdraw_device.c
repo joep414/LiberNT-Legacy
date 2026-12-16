@@ -259,12 +259,14 @@ static VOID Exchange(const char *Case, ULONG Kind, ULONG Kind2, BOOL bExpected, 
     b.pSurface = &SurfaceB;
     pdd = a.pDirectDraw;
     pdd2 = b.pDirectDraw;
+    a.hpalRealized = b.hpalRealized = (HPALETTE)&a;
     bResult = PDEVOBJ_bDynamicModeChange(&a, &b);
     HOST_CHECK_MSG(bResult == bExpected, "%s: returned %d", Case, bResult);
     HOST_CHECK_MSG(strcmp(Log, Expected) == 0, "%s: %s", Case, Log);
     HOST_CHECK_MSG(Owned(TRUE) == 0 && Owned(FALSE) == 0, "%s: locks left owned", Case);
     HOST_CHECK_MSG(a.pDirectDraw == (bExpected ? pdd2 : pdd) && b.pDirectDraw == (bExpected ? pdd : pdd2), "%s: DirectDraw state", Case);
     HOST_CHECK_MSG(a.pSurface == (bExpected ? &SurfaceB : &SurfaceA), "%s: surfaces", Case);
+    HOST_CHECK_MSG(a.hpalRealized == (bExpected ? NULL : (HPALETTE)&a) && b.hpalRealized == a.hpalRealized, "%s: realized palette", Case);
     InitializeListHead(&a.DeviceBitmapList);
     InitializeListHead(&b.DeviceBitmapList);
     DDRAW_vDetachDevice(&a);

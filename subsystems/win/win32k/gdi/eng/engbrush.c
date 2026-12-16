@@ -190,6 +190,7 @@ EBRUSHOBJ_vInit(EBRUSHOBJ *pebo,
     pebo->ppalDIB = NULL;
 
     pebo->ulDCPalTime = pebo->ppalDC->ulTime;
+    pebo->ulSurfPalTime = pebo->ppalSurf->ulTime;
 
     if (pbrush->flAttrs & BR_IS_NULL)
     {

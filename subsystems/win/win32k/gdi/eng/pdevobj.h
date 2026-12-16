@@ -155,6 +155,8 @@ typedef struct _PDEVOBJ
     UINT SafetyRemoveCount;
     BOOL SafetyWrote;
     struct _ENGDIRECTDRAW *pDirectDraw; /* DirectDraw state of the display driver instance in dhpdev. */
+    HPALETTE      hpalRealized; /* Palette that ajRealizedMap maps to the surface palette, protected by hsemDevLock. */
+    BYTE          ajRealizedMap[256];
     LIST_ENTRY    DeviceBitmapList; /* Driver-managed compatible bitmaps, protected by hsemDevLock. */
 } PDEVOBJ, *PPDEVOBJ;
 
