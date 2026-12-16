@@ -580,6 +580,26 @@ XlateNeedsFieldExpansion(PPALETTE ppalSrc, PPALETTE ppalDst)
     return FALSE;
 }
 
+static BOOL
+XlateHasSameColors(PPALETTE ppalSrc, PPALETTE ppalDst)
+{
+    const PALETTEENTRY *ppeSrc = ppalSrc->IndexedColors, *ppeDst = ppalDst->IndexedColors;
+    ULONG i;
+
+    if (!(ppalDst->flFlags & PAL_INDEXED) || ppalSrc->NumColors > ppalDst->NumColors)
+        return FALSE;
+
+    for (i = 0; i < ppalSrc->NumColors; i++)
+    {
+        if (ppeSrc[i].peRed != ppeDst[i].peRed || ppeSrc[i].peGreen != ppeDst[i].peGreen ||
+            ppeSrc[i].peBlue != ppeDst[i].peBlue)
+        {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
 
 /** Private Functions *********************************************************/
 
@@ -789,6 +809,12 @@ EXLATEOBJ_vInitialize(
     else if (ppalSrc->flFlags & PAL_INDEXED)
     {
         cEntries = ppalSrc->NumColors;
+
+        if (XlateHasSameColors(ppalSrc, ppalDst))
+        {
+            pexlo->xlo.flXlate = XO_TRIVIAL;
+            return;
+        }
 
         /* Allocate buffer if needed */
         if (cEntries > 6)

@@ -25,6 +25,8 @@ host_c_test(NAME win32k.directdraw_device SOURCE t_directdraw_device.c COMPONENT
 host_c_test(NAME win32k.directdraw_object SOURCE t_directdraw_object.c COMPONENT win32k)
 host_c_test(NAME win32k.video_memory SOURCE t_video_memory.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_damage SOURCE t_pointer_damage.c COMPONENT win32k)
+host_c_test(NAME win32k.realize_palette SOURCE t_realize_palette.c COMPONENT win32k)
+host_c_test(NAME win32k.brush_palette SOURCE t_brush_palette.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
 
