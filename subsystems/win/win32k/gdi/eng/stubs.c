@@ -68,25 +68,6 @@ EngEnumForms(
 /*
  * @unimplemented
  */
-BOOL
-APIENTRY
-EngFillPath(
-    IN SURFOBJ   *pso,
-    IN PATHOBJ   *ppo,
-    IN CLIPOBJ   *pco,
-    IN BRUSHOBJ  *pbo,
-    IN POINTL    *pptlBrushOrg,
-    IN MIX        mix,
-    IN FLONG      flOptions)
-{
-    // www.osr.com/ddk/graphics/gdifncs_9pyf.htm
-    UNIMPLEMENTED;
-    return FALSE;
-}
-
-/*
- * @unimplemented
- */
 PVOID
 APIENTRY
 EngFindResource(
@@ -298,23 +279,6 @@ EngStrokeAndFillPath(
     IN FLONG  flOptions)
 {
     // www.osr.com/ddk/graphics/gdifncs_2xwn.htm
-    UNIMPLEMENTED;
-    return FALSE;
-}
-
-BOOL
-APIENTRY
-EngStrokePath(
-    IN SURFOBJ  *pso,
-    IN PATHOBJ  *ppo,
-    IN CLIPOBJ  *pco,
-    IN XFORMOBJ  *pxo,
-    IN BRUSHOBJ  *pbo,
-    IN POINTL  *pptlBrushOrg,
-    IN LINEATTRS  *plineattrs,
-    IN MIX  mix)
-{
-    // www.osr.com/ddk/graphics/gdifncs_4yaw.htm
     UNIMPLEMENTED;
     return FALSE;
 }

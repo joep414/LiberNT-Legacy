@@ -17,6 +17,8 @@ host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c
 host_c_test(NAME win32k.copybits_overlap SOURCE t_copybits_overlap.c COMPONENT win32k)
 host_c_test(NAME win32k.eng_synchronize SOURCE t_eng_synchronize.c COMPONENT win32k)
 host_c_test(NAME win32k.text_out SOURCE t_text_out.c COMPONENT win32k)
+host_c_test(NAME win32k.path_draw SOURCE t_path_draw.c COMPONENT win32k)
+host_c_test(NAME win32k.polygon_fill SOURCE t_polygon_fill.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
 host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT win32k)

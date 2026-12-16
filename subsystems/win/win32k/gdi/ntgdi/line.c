@@ -1034,7 +1034,8 @@ IntGdiPolyline(DC      *dc,
                                      Points,
                                      Count,
                                      IntGdiLineMix(dc),
-                                     TranslateCOLORREF(dc, pdcattr->crBackgroundClr));
+                                     TranslateCOLORREF(dc, pdcattr->crBackgroundClr),
+                                     pdcattr->iGraphicsMode == GM_COMPATIBLE);
             }
             EngFreeMem(Points);
         }

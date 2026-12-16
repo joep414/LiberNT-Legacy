@@ -17,7 +17,6 @@
 /* FUNCTIONS *****************************************************************/
 
 /* FIXME: set last error */
-/* FIXME: PATHOBJ_vEnumStartClipLines and PATHOBJ_bEnumClipLines */
 
 /*
  * @implemented
@@ -38,6 +37,7 @@ EngCreatePath(VOID)
     pPathObj = ExAllocatePoolWithTag(PagedPool, size, GDITAG_PATHOBJ);
     if (pPathObj == NULL)
     {
+        GDIOBJ_vDeleteObject(&pPath->BaseObject);
         return NULL;
     }
     RtlZeroMemory(pPathObj, size);
@@ -70,6 +70,8 @@ EngDeletePath(IN PATHOBJ *ppo)
     for (ppd = pPath->ppdFirst; ppd; ppd = ppdNext)
     {
         ppdNext = ppd->ppdNext;
+        if (ppd->pd.pptfx != NULL)
+            ExFreePoolWithTag(ppd->pd.pptfx, GDITAG_PATHOBJ);
         ExFreePoolWithTag(ppd, GDITAG_PATHOBJ);
     }
     ExFreePoolWithTag(pPathObj, GDITAG_PATHOBJ);
@@ -124,6 +126,11 @@ PATHOBJ_bEnum(
         return FALSE;
 
     *ppd = pPathObj->pPath->ppdCurrent->pd;
+    if ((ppo->fl & (PO_ENUM_AS_INTEGERS | PO_ALL_INTEGERS)) == (PO_ENUM_AS_INTEGERS | PO_ALL_INTEGERS))
+    {
+        ASSERT(pPathObj->pPath->ppdCurrent->pptfxInteger != NULL);
+        ppd->pptfx = pPathObj->pPath->ppdCurrent->pptfxInteger;
+    }
 
     pPathObj->pPath->ppdCurrent = pPathObj->pPath->ppdCurrent->ppdNext;
     return (pPathObj->pPath->ppdCurrent != NULL);
@@ -378,28 +385,6 @@ PATHOBJ_bPolyBezierTo(
     pPathObj->po.fl |= PO_BEZIERS;
 
     return TRUE;
-}
-
-VOID
-APIENTRY
-PATHOBJ_vEnumStartClipLines(
-    IN PATHOBJ  *ppo,
-    IN CLIPOBJ  *pco,
-    IN SURFOBJ  *pso,
-    IN LINEATTRS  *pla)
-{
-    UNIMPLEMENTED;
-}
-
-BOOL
-APIENTRY
-PATHOBJ_bEnumClipLines(
-    IN PATHOBJ  *ppo,
-    IN ULONG  cb,
-    OUT CLIPLINE  *pcl)
-{
-    UNIMPLEMENTED;
-    return FALSE;
 }
 
 /*

@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include "pathdraw.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -729,6 +730,9 @@ IntEngLineToEx(SURFOBJ *psoDest,
     PEBRUSHOBJ GdiBrush;
     RECTL b;
     LONG lStyle = 0;
+    BOOLEAN bSolidLine;
+    POINT apt[2];
+    ENGP_DRIVER_DRAW Result;
 
     ASSERT(psoDest);
     psurfDest = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
@@ -780,19 +784,26 @@ IntEngLineToEx(SURFOBJ *psoDest,
     if (b.left == b.right) b.right++;
     if (b.top == b.bottom) b.bottom++;
 
-    if (psurfDest->flags & HOOK_LINETO)
+    bSolidLine = GdiBrush->pbrush->dwStyleCount == 0 && pbo->iSolidColor != 0xFFFFFFFF;
+
+    if (bSolidLine && (psurfDest->flags & HOOK_LINETO))
     {
         /* Call the driver's DrvLineTo */
         ret = GDIDEVFUNCS(psoDest).LineTo(
                   psoDest, ClipObj, pbo, x1, y1, x2, y2, &b, Mix);
     }
 
-#if 0
-    if (! ret && (psurfDest->flags & HOOK_STROKEPATH))
+    if (!ret && bSolidLine && (psurfDest->flags & HOOK_STROKEPATH))
     {
-        /* FIXME: Emulate LineTo using drivers DrvStrokePath and set ret on success */
+        apt[0].x = x1;
+        apt[0].y = y1;
+        apt[1].x = x2;
+        apt[1].y = y2;
+        Result = EngpDriverStrokeLines(psoDest, ClipObj, pbo, apt, 2, Mix, FALSE);
+        if (Result == EngpDriverDrawFailed)
+            return FALSE;
+        ret = (Result == EngpDriverDrawDone);
     }
-#endif
 
     if (! ret)
     {
@@ -825,12 +836,22 @@ IntEngPolyline(SURFOBJ *psoDest,
                CONST LPPOINT  pt,
                LONG dCount,
                MIX Mix,
-               ULONG iBackColor)
+               ULONG iBackColor,
+               BOOLEAN bAllIntegers)
 {
     LONG i;
     RECTL rect;
     BOOL ret = FALSE;
     LONG lStyle = 0;
+    PEBRUSHOBJ pebo = CONTAINING_RECORD(pbo, EBRUSHOBJ, BrushObject);
+    ENGP_DRIVER_DRAW Result;
+
+    if (dCount > 2 && pebo->pbrush->dwStyleCount == 0 && !(pebo->pbrush->flAttrs & BR_IS_NULL))
+    {
+        Result = EngpDriverStrokeLines(psoDest, Clip, pbo, pt, dCount, Mix, bAllIntegers);
+        if (Result != EngpDriverDrawNotHandled)
+            return Result == EngpDriverDrawDone;
+    }
 
     // Draw the Polyline with a call to IntEngLineTo for each segment.
     for (i = 1; i < dCount; i++)

@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <gdi/eng/pathdraw.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -381,147 +382,69 @@ POLYGONFILL_BuildActiveList(
 
 /*
 ** This method fills the portion of the polygon that intersects with the scanline
-** Scanline.
+** Scanline. Spans that touch are filled once, so that any raster operation is right.
 */
 static
 void
-APIENTRY
-POLYGONFILL_FillScanLineAlternate(
+FASTCALL
+POLYGONFILL_FillScanLine(
     PDC dc,
-    int ScanLine,
-    FILL_EDGE* ActiveHead,
     SURFACE *psurf,
     BRUSHOBJ *BrushObj,
-    MIX RopMode )
-{
-    FILL_EDGE *pLeft, *pRight;
-
-    if (!ActiveHead)
-        return;
-
-    pLeft = ActiveHead;
-    pRight = pLeft->pNext;
-    ASSERT(pRight);
-
-    while (NULL != pRight)
-    {
-        int x1 = pLeft->XIntercept[0];
-        int x2 = pRight->XIntercept[1];
-        if (x2 > x1)
-        {
-            RECTL BoundRect;
-            BoundRect.top = ScanLine;
-            BoundRect.bottom = ScanLine + 1;
-            BoundRect.left = x1;
-            BoundRect.right = x2;
-
-            //DPRINT("Fill Line (%d, %d) to (%d, %d)\n",x1, ScanLine, x2, ScanLine);
-            IntEngLineTo(&psurf->SurfObj,
-                         (CLIPOBJ *)&dc->co,
-                         BrushObj,
-                         x1,
-                         ScanLine,
-                         x2,
-                         ScanLine,
-                         &BoundRect,  // Bounding rectangle
-                         RopMode);    // MIX
-        }
-        pLeft = pRight->pNext;
-        pRight = pLeft ? pLeft->pNext : NULL;
-    }
-}
-
-static
-void
-APIENTRY
-POLYGONFILL_FillScanLineWinding(
-    PDC dc,
+    POINTL *BrushOrigin,
     int ScanLine,
-    FILL_EDGE* ActiveHead,
-    SURFACE *psurf,
-    BRUSHOBJ *BrushObj,
-    MIX RopMode )
+    FILL_EDGE *ActiveHead,
+    BOOL bWinding,
+    ROP4 Rop4)
 {
-    FILL_EDGE *pLeft, *pRight;
-    int x1, x2, winding = 0;
-    RECTL BoundRect;
+    FILL_EDGE *pEdge;
+    RECTL SpanRect;
+    int x1 = 0, x2, winding = 0;
 
-    if (!ActiveHead)
-        return;
+    ASSERT(ActiveHead != NULL);
 
-    BoundRect.top = ScanLine;
-    BoundRect.bottom = ScanLine + 1;
+    SpanRect.top = ScanLine;
+    SpanRect.bottom = ScanLine + 1;
+    SpanRect.left = SpanRect.right = 0;
 
-    pLeft = ActiveHead;
-    winding = pLeft->YDirection;
-    pRight = pLeft->pNext;
-    ASSERT(pRight);
-
-    // Setup first line...
-    x1 = pLeft->XIntercept[0];
-    x2 = pRight->XIntercept[1];
-
-    pLeft = pRight;
-    pRight = pLeft->pNext;
-    winding += pLeft->YDirection;
-
-    while ( NULL != pRight )
+    for (pEdge = ActiveHead; pEdge != NULL; pEdge = pEdge->pNext)
     {
-        int newx1 = pLeft->XIntercept[0];
-        int newx2 = pRight->XIntercept[1];
-        if ( winding )
+        ASSERT(pEdge->YDirection == 1 || pEdge->YDirection == -1);
+        if (winding == 0)
+            x1 = pEdge->XIntercept[0];
+
+        if (bWinding)
+            winding += pEdge->YDirection;
+        else
+            winding ^= 1;
+
+        x2 = pEdge->XIntercept[1];
+        if (winding != 0 || x2 <= x1)
+            continue;
+
+        if (SpanRect.left < SpanRect.right && x1 <= SpanRect.right)
         {
-            // Check and see if this new line touches the previous...
-            if ((newx1 >= x1 && newx1 <= x2) ||
-                (newx2 >= x1 && newx2 <= x2) ||
-                (x1 >= newx1 && x1 <= newx2) ||
-                (x2 >= newx1 && x2 <= newx2))
-            {
-                // Yup, just tack it on to our existing line
-                x1 = min(x1,newx1);
-                x2 = max(x2,newx2);
-            }
-            else
-            {
-                // Nope - render the old line..
-                BoundRect.left = x1;
-                BoundRect.right = x2;
-
-                //DPRINT("Fill Line (%d, %d) to (%d, %d)\n",x1, ScanLine, x2, ScanLine);
-                IntEngLineTo(&psurf->SurfObj,
-                             (CLIPOBJ *)&dc->co,
-                             BrushObj,
-                             x1,
-                             ScanLine,
-                             x2,
-                             ScanLine,
-                             &BoundRect,  // Bounding rectangle
-                             RopMode);    // MIX
-
-                x1 = newx1;
-                x2 = newx2;
-            }
+            SpanRect.left = min(SpanRect.left, x1);
+            SpanRect.right = max(SpanRect.right, x2);
+            continue;
         }
 
-        pLeft = pRight;
-        pRight = pLeft->pNext;
-        winding += pLeft->YDirection;
+        if (SpanRect.left < SpanRect.right)
+        {
+            IntEngBitBlt(&psurf->SurfObj, NULL, NULL, (CLIPOBJ *)&dc->co, NULL, &SpanRect,
+                         NULL, NULL, BrushObj, BrushOrigin, Rop4);
+        }
+        SpanRect.left = x1;
+        SpanRect.right = x2;
     }
 
-    // There will always be a line left-over, render it now...
-    BoundRect.left = x1;
-    BoundRect.right = x2;
+    ASSERT(winding == 0);
 
-    //DPRINT("Fill Line (%d, %d) to (%d, %d)\n",x1, ScanLine, x2, ScanLine);
-    IntEngLineTo(&psurf->SurfObj,
-                 (CLIPOBJ *)&dc->co,
-                 BrushObj,
-                 x1,
-                 ScanLine,
-                 x2,
-                 ScanLine,
-                 &BoundRect,  // Bounding rectangle
-                 RopMode);    // MIX
+    if (SpanRect.left < SpanRect.right)
+    {
+        IntEngBitBlt(&psurf->SurfObj, NULL, NULL, (CLIPOBJ *)&dc->co, NULL, &SpanRect,
+                     NULL, NULL, BrushObj, BrushOrigin, Rop4);
+    }
 }
 
 // When the fill mode is ALTERNATE, GDI fills the area between odd-numbered and
@@ -533,59 +456,6 @@ POLYGONFILL_FillScanLineWinding(
 // This value is defined as the number of times a pen used to draw the polygon would go around the region.
 // The direction of each edge of the polygon is important.
 
-BOOL
-APIENTRY
-FillPolygon(
-    PDC dc,
-    SURFACE *psurf,
-    BRUSHOBJ *BrushObj,
-    MIX RopMode,
-    CONST PPOINT Points,
-    int Count,
-    RECTL BoundRect )
-{
-    FILL_EDGE_LIST *list = 0;
-    FILL_EDGE *ActiveHead = 0;
-    int ScanLine;
-    PDC_ATTR pdcattr = dc->pdcattr;
-    void
-    (APIENTRY *FillScanLine)(
-        PDC dc,
-        int ScanLine,
-        FILL_EDGE* ActiveHead,
-        SURFACE *psurf,
-        BRUSHOBJ *BrushObj,
-        MIX RopMode);
-
-    //DPRINT("FillPolygon\n");
-
-    /* Create Edge List. */
-    list = POLYGONFILL_MakeEdgeList(Points, Count);
-    /* DEBUG_PRINT_EDGELIST(list); */
-    if (NULL == list)
-        return FALSE;
-
-    if (WINDING == pdcattr->jFillMode)
-        FillScanLine = POLYGONFILL_FillScanLineWinding;
-    else /* Default */
-        FillScanLine = POLYGONFILL_FillScanLineAlternate;
-
-    /* For each Scanline from BoundRect.bottom to BoundRect.top,
-     * determine line segments to draw
-     */
-    for (ScanLine = BoundRect.top; ScanLine < BoundRect.bottom; ++ScanLine)
-    {
-        POLYGONFILL_BuildActiveList(ScanLine, list, &ActiveHead);
-        //DEBUG_PRINT_ACTIVE_EDGELIST(ActiveHead);
-        FillScanLine(dc, ScanLine, ActiveHead, psurf, BrushObj, RopMode);
-    }
-
-    /* Free Edge List. If any are left. */
-    POLYGONFILL_DestroyEdgeList(list);
-
-    return TRUE;
-}
-
 BOOL FASTCALL
 IntFillPolygon(
     PDC dc,
@@ -594,14 +464,34 @@ IntFillPolygon(
     CONST PPOINT Points,
     int Count,
     RECTL DestRect,
-    POINTL *BrushOrigin)
+    POINTL *BrushOrigin,
+    BYTE jFillMode,
+    BYTE jROP2)
 {
     FILL_EDGE_LIST *list = 0;
     FILL_EDGE *ActiveHead = 0;
-    FILL_EDGE *pLeft, *pRight;
     int ScanLine;
+    ENGPATH Path;
+    ENGP_DRIVER_DRAW Result;
+    MIX Mix = ROP2_TO_MIX(FIXUP_ROP2(jROP2));
+    FLONG flFill = jFillMode == WINDING ? FP_WINDINGMODE : FP_ALTERNATEMODE;
 
     //DPRINT("IntFillPolygon\n");
+
+    if (EngpDriverFillsPaths(&psurf->SurfObj, flFill, FALSE) &&
+        ENGPATH_bInit(&Path, Points, NULL, Count, NULL, TRUE, FALSE))
+    {
+        Result = EngpDriverFillPath(&psurf->SurfObj,
+                                    &Path,
+                                    (CLIPOBJ *)&dc->co,
+                                    BrushObj,
+                                    BrushOrigin,
+                                    Mix,
+                                    flFill);
+        ENGPATH_vCleanup(&Path);
+        if (Result != EngpDriverDrawNotHandled)
+            return Result == EngpDriverDrawDone;
+    }
 
     /* Create Edge List. */
     list = POLYGONFILL_MakeEdgeList(Points, Count);
@@ -621,39 +511,8 @@ IntFillPolygon(
             return FALSE;
         }
 
-        pLeft = ActiveHead;
-        pRight = pLeft->pNext;
-        ASSERT(pRight);
-
-        while (NULL != pRight)
-        {
-            int x1 = pLeft->XIntercept[0];
-            int x2 = pRight->XIntercept[1];
-
-            if (x2 > x1)
-            {
-                RECTL LineRect;
-                LineRect.top = ScanLine;
-                LineRect.bottom = ScanLine + 1;
-                LineRect.left = x1;
-                LineRect.right = x2;
-
-                IntEngBitBlt(&psurf->SurfObj,
-                             NULL,
-                             NULL,
-                             (CLIPOBJ *)&dc->co,
-                             NULL,
-                             &LineRect,
-                             NULL,
-                             NULL,
-                             BrushObj,
-                             BrushOrigin,
-                             ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY));
-            }
-
-            pLeft = pRight->pNext;
-            pRight = pLeft ? pLeft->pNext : NULL;
-        }
+        POLYGONFILL_FillScanLine(dc, psurf, BrushObj, BrushOrigin, ScanLine, ActiveHead,
+                                 flFill == FP_WINDINGMODE, MIX_TO_ROP4(Mix));
     }
 
     /* Free Edge List. If any are left. */

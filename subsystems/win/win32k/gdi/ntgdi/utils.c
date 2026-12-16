@@ -282,5 +282,5 @@ IntEngFillPolygon(
             Rect.bottom = y;
     }
 
-    IntFillPolygon(dc, dc->dclevel.pSurface, BrushObj, pPoints, cPoints, Rect, &g_PointZero);
+    IntFillPolygon(dc, dc->dclevel.pSurface, BrushObj, pPoints, cPoints, Rect, &g_PointZero, ALTERNATE, R2_COPYPEN);
 }

@@ -2305,14 +2305,23 @@ IntGdiFillRgn(
         pbo = &pdc->eboFill.BrushObject;
     }
 
-    /* Call the internal function */
-    bRet = IntEngPaint(&pdc->dclevel.pSurface->SurfObj,
-                       (CLIPOBJ *)&xcoClip,
-                       pbo,
-                       &pdc->ptlFillOrigin,
-                       mix);
+    if (((pbrFill != NULL) ? pbrFill : pdc->eboFill.pbrush)->flAttrs & BR_IS_NULL)
+    {
+        bRet = TRUE;
+    }
+    else
+    {
+        /* Call the internal function */
+        bRet = IntEngPaint(&pdc->dclevel.pSurface->SurfObj,
+                           (CLIPOBJ *)&xcoClip,
+                           pbo,
+                           &pdc->ptlFillOrigin,
+                           mix);
+    }
 
     DC_vFinishBlit(pdc, NULL);
+    if (pbrFill != NULL)
+        EBRUSHOBJ_vCleanup(&eboFill);
     REGION_Delete(prgnClip);
     IntEngFreeClipResources(&xcoClip);
 

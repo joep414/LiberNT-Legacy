@@ -142,7 +142,8 @@ IntEngPolyline(SURFOBJ *DestSurf,
                CONST LPPOINT  pt,
                LONG dCount,
                MIX mix,
-               ULONG iBackColor);
+               ULONG iBackColor,
+               BOOLEAN bAllIntegers);
 
 VOID FASTCALL
 IntEngUpdateClipRegion(XCLIPOBJ* Clip,
@@ -156,13 +157,13 @@ IntEngInitClipObj(XCLIPOBJ *Clip);
 VOID FASTCALL
 IntEngFreeClipResources(XCLIPOBJ *Clip);
 
-
 BOOL FASTCALL
 IntEngIntersectClipRect(
     _Out_ XCLIPOBJ *pxcoDst,
     _In_ const XCLIPOBJ *pxcoSrc,
     _In_ const RECTL *prcl,
     _Out_ ULONG *pcRects);
+
 
 BOOL FASTCALL
 IntEngTransparentBlt(SURFOBJ *Dest,
