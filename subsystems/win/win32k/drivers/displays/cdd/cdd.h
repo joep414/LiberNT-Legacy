@@ -97,6 +97,8 @@ typedef struct _RCDD_PDEV
    /* Dirty-rect notification state (see present.c) */
    ULONG PendingRectCount;
    RECTL PendingRects[DXGK_PRESENT_DIRTY_MAX_RECTS];
+   BOOL MoveActive;            /* A copy that will be presented as a move runs */
+   RECTL MoveTarget;           /* The unclipped on-screen target of that copy */
    ULONG DrawSeq;              /* Bumped by every draw DDI entry              */
    ULONG PendingSeq;           /* DrawSeq current when a rect last accumulated */
    ULONG SentSeq;              /* PendingSeq of the last notification sent    */

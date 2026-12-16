@@ -101,6 +101,14 @@ MouseSafetyOnDrawStart(
             ppdev->pfnMovePointer(&ppdev->pSurface->SurfObj, -1, -1, NULL);
         else if (ppdev->flFlags & PDEV_SOFTWARE_POINTER)
             EngMovePointer(&ppdev->pSurface->SurfObj, -1, -1, NULL);
+
+        if (pgp->psoSafetyBatch != NULL)
+        {
+            RECTL rcl = pgp->Exclude;
+
+            /* The flush waits for MouseSafetyOnDrawEnd, but a screen-to-screen copy must know these pixels changed. */
+            GDIDEVFUNCS(pgp->psoSafetyBatch).SynchronizeSurface(pgp->psoSafetyBatch, &rcl, DSS_RESERVED);
+        }
     }
 
     return TRUE;
