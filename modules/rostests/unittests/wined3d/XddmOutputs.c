@@ -23,6 +23,11 @@ START_TEST(XddmOutputs)
     ok_int(wined3d_adapter_needs_no3d_fallback(TRUE, 0), FALSE);
     ok_int(wined3d_adapter_needs_no3d_fallback(TRUE, 1), FALSE);
 
+    ok_int(wined3d_no3d_renders(TRUE, TRUE), TRUE);
+    ok_int(wined3d_no3d_renders(TRUE, FALSE), TRUE);
+    ok_int(wined3d_no3d_renders(FALSE, TRUE), FALSE);
+    ok_int(wined3d_no3d_renders(FALSE, FALSE), TRUE);
+
     ok_int(wined3d_no3d_uses_primary_luid(TRUE, TRUE), TRUE);
     ok_int(wined3d_no3d_uses_primary_luid(TRUE, FALSE), FALSE);
     ok_int(wined3d_no3d_uses_primary_luid(FALSE, TRUE), FALSE);

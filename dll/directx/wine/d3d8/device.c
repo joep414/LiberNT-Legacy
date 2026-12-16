@@ -3706,6 +3706,9 @@ HRESULT device_init(struct d3d8_device *device, struct d3d8 *parent, struct wine
     if (output_idx >= parent->wined3d_output_count)
         return D3DERR_INVALIDCALL;
 
+    if (!d3d8_device_type_available(parent, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     device->IDirect3DDevice8_iface.lpVtbl = &d3d8_device_vtbl;
     device->device_parent.ops = &d3d8_wined3d_device_parent_ops;
     device->adapter_ordinal = adapter;

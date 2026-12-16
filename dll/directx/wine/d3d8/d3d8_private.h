@@ -58,8 +58,10 @@ struct d3d8
     struct wined3d *wined3d;
     struct wined3d_output **wined3d_outputs;
     unsigned int wined3d_output_count;
+    BOOL no_hal;
 };
 
+BOOL d3d8_device_type_available(const struct d3d8 *d3d8, D3DDEVTYPE device_type);
 BOOL d3d8_init(struct d3d8 *d3d8);
 
 /*****************************************************************************

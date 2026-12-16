@@ -3106,9 +3106,13 @@ static void adapter_no3d_get_wined3d_caps(const struct wined3d_adapter *adapter,
     caps->ddraw_caps.dds_caps |= WINEDDSCAPS_BACKBUFFER
             | WINEDDSCAPS_COMPLEX
             | WINEDDSCAPS_FRONTBUFFER
-            | WINEDDSCAPS_3DDEVICE
             | WINEDDSCAPS_OWNDC;
-    caps->ddraw_caps.caps |= WINEDDCAPS_3D;
+    /* TODO: the Direct3D of an XDDM display driver is not used */
+    if (wined3d_no3d_renders(adapter->kmt_adapter != 0, caps->DeviceType == WINED3D_DEVICE_TYPE_HAL))
+    {
+        caps->ddraw_caps.dds_caps |= WINEDDSCAPS_3DDEVICE;
+        caps->ddraw_caps.caps |= WINEDDCAPS_3D;
+    }
 
     caps->DevCaps &= ~(WINED3DDEVCAPS_EXECUTEVIDEOMEMORY
             | WINED3DDEVCAPS_TLVERTEXVIDEOMEMORY

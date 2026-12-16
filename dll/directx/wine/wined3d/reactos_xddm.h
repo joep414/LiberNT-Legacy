@@ -22,6 +22,11 @@ static inline BOOL wined3d_adapter_needs_no3d_fallback(BOOL no3d, SIZE_T output_
     return !no3d && !output_count;
 }
 
+static inline BOOL wined3d_no3d_renders(BOOL adapter_has_kmt, BOOL hal)
+{
+    return adapter_has_kmt || !hal;
+}
+
 static inline BOOL wined3d_no3d_uses_primary_luid(BOOL have_primary_luid, BOOL primary_has_wddm_owner)
 {
     return have_primary_luid && primary_has_wddm_owner;
