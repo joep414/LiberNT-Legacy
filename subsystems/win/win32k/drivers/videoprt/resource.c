@@ -508,12 +508,16 @@ IntVideoPortMapMemory(
    /* user space */
    if ((InIoSpace & VIDEO_MEMORY_SPACE_USER_MODE) != 0)
    {
+      ULONG Protect = PAGE_READWRITE;
       NTSTATUS NtStatus;
+
+      if ((InIoSpace & VIDEO_MEMORY_SPACE_P6CACHE) != 0)
+         Protect |= PAGE_WRITECOMBINE;
       MappedAddress = NULL;
       NtStatus = IntVideoPortMapPhysicalMemory(ProcessHandle,
                                                TranslatedAddress,
                                                NumberOfUchars,
-                                               PAGE_READWRITE/* | PAGE_WRITECOMBINE*/,
+                                               Protect,
                                                &MappedAddress);
       if (!NT_SUCCESS(NtStatus))
       {
