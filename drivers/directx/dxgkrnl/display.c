@@ -4999,6 +4999,36 @@ DxgkpClipMove(
     return TRUE;
 }
 
+static VOID
+DxgkpAddPresentDirtyRect(
+    _Inout_updates_(DXGK_DIRTY_RECT_SLOTS) RECT *DirtyRects,
+    _Inout_ ULONG *DirtyCount,
+    _In_ const RECT *Rect)
+{
+    RECT *Last;
+    ULONG i;
+
+    ASSERT(*DirtyCount <= DXGK_DIRTY_RECT_SLOTS);
+    if (Rect->left >= Rect->right || Rect->top >= Rect->bottom)
+        return;
+    for (i = 0; i < *DirtyCount; i++)
+    {
+        if (DirtyRects[i].left <= Rect->left && DirtyRects[i].top <= Rect->top &&
+            DirtyRects[i].right >= Rect->right && DirtyRects[i].bottom >= Rect->bottom)
+            return;
+    }
+    if (*DirtyCount < DXGK_DIRTY_RECT_SLOTS)
+    {
+        DirtyRects[(*DirtyCount)++] = *Rect;
+        return;
+    }
+    Last = &DirtyRects[*DirtyCount - 1];
+    Last->left = min(Last->left, Rect->left);
+    Last->top = min(Last->top, Rect->top);
+    Last->right = max(Last->right, Rect->right);
+    Last->bottom = max(Last->bottom, Rect->bottom);
+}
+
 static NTSTATUS
 DxgkpPresentSourceRects(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5018,6 +5048,7 @@ DxgkpPresentSourceRects(
     RECT DirtyRects[DXGK_DIRTY_RECT_SLOTS];
     D3DKMT_MOVE_RECT MoveRects[DWM_PRESENT_MAX_MOVES];
     ULONG DirtyCount = 0, MoveRectCount = 0;
+    BOOLEAN MovesExact = TRUE;
     ULONG i;
     ULONGLONG Start100ns;
     ULONGLONG ElapsedUs;
@@ -5126,7 +5157,7 @@ DxgkpPresentSourceRects(
         DirtyRects[DirtyCount++] = Clipped;
     }
 
-    if (DirtyCount == 0)
+    if (DirtyCount == 0 && MoveCount == 0)
     {
         /* No explicit damage means the caller requested the whole source. */
         DirtyRects[0].left   = 0;
@@ -5145,11 +5176,33 @@ DxgkpPresentSourceRects(
     }
 
     ASSERT(MoveCount <= DWM_PRESENT_MAX_MOVES);
-    for (i = 0; Moves != NULL && Adapter->MiniportContext->UseDodLayout && i < min(MoveCount, DWM_PRESENT_MAX_MOVES); i++)
+    ASSERT(MoveCount == 0 || Moves != NULL);
+    for (i = 0; Moves != NULL && i < MoveCount; i++)
     {
-        if (DxgkpClipMove(&Moves[i], (LONG)SharedSurface.CommittedWidth, (LONG)SharedSurface.CommittedHeight,
-                          &MoveRects[MoveRectCount]))
+        RECT Target;
+        BOOLEAN Passed;
+
+        Target.left = max(Moves[i].DestRect.left, 0);
+        Target.top = max(Moves[i].DestRect.top, 0);
+        Target.right = min(Moves[i].DestRect.right, (LONG)SharedSurface.CommittedWidth);
+        Target.bottom = min(Moves[i].DestRect.bottom, (LONG)SharedSurface.CommittedHeight);
+        Passed = Adapter->MiniportContext->UseDodLayout && MoveRectCount < DWM_PRESENT_MAX_MOVES &&
+                 DxgkpClipMove(&Moves[i], (LONG)SharedSurface.CommittedWidth, (LONG)SharedSurface.CommittedHeight,
+                               &MoveRects[MoveRectCount]);
+        if (!Passed ||
+            MoveRects[MoveRectCount].DestRect.left != Target.left || MoveRects[MoveRectCount].DestRect.top != Target.top ||
+            MoveRects[MoveRectCount].DestRect.right != Target.right || MoveRects[MoveRectCount].DestRect.bottom != Target.bottom)
+            MovesExact = FALSE;
+        if (Passed)
             MoveRectCount++;
+        /* A later move may copy out of a target that did not get its pixels, so every target from there on is damage. */
+        if (!MovesExact)
+            DxgkpAddPresentDirtyRect(DirtyRects, &DirtyCount, &Target);
+    }
+    if (DirtyCount == 0 && MoveRectCount == 0)
+    {
+        Status = STATUS_SUCCESS;
+        goto Cleanup;
     }
 
     RtlZeroMemory(&PresentArgs, sizeof(PresentArgs));
@@ -5161,7 +5214,7 @@ DxgkpPresentSourceRects(
     PresentArgs.NumMoves      = MoveRectCount;
     PresentArgs.pMoves        = MoveRectCount != 0 ? MoveRects : NULL;
     PresentArgs.NumDirtyRects = DirtyCount;
-    PresentArgs.pDirtyRect    = DirtyRects;
+    PresentArgs.pDirtyRect    = DirtyCount != 0 ? DirtyRects : NULL;
     PresentArgs.pfnPresentDisplayOnlyProgress = NULL;
 
     Start100ns = DxgkpDisplayTraceNow100ns();
@@ -5177,8 +5230,13 @@ DxgkpPresentSourceRects(
     }
     else if (Status == STATUS_NOT_SUPPORTED)
     {
+        for (i = 0; i < MoveRectCount; i++)
+            DxgkpAddPresentDirtyRect(DirtyRects, &DirtyCount, &MoveRects[i].DestRect);
+        ASSERT(DirtyCount != 0);
         PresentArgs.NumMoves = 0;
         PresentArgs.pMoves = NULL;
+        PresentArgs.NumDirtyRects = DirtyCount;
+        PresentArgs.pDirtyRect = DirtyRects;
         Status = DxgkpPresentDisplayOnlyToSharedPrimary(
                      Adapter,
                      &SharedSurface,
@@ -5220,18 +5278,19 @@ DxgkpPresentSourceRects(
             ElapsedUs >= DXGK_PRESENT_TRACE_SLOW_US)
         {
             DXGKRNL_TRACE("DxgkpPresentShadowFb[%s]: seq=%ld path=%s "
-                          "status=0x%08lX dur=%I64u us rects=%lu first=(%ld,%ld)-(%ld,%ld) "
+                          "status=0x%08lX dur=%I64u us moves=%lu rects=%lu first=(%ld,%ld)-(%ld,%ld) "
                           "size=%ux%u pitch=%ld\n",
                           TraceReason,
                           TraceSeq,
                           PresentPath,
                           Status,
                           ElapsedUs,
+                          PresentArgs.NumMoves,
                           DirtyCount,
-                          DirtyRects[0].left,
-                          DirtyRects[0].top,
-                          DirtyRects[0].right,
-                          DirtyRects[0].bottom,
+                          DirtyCount != 0 ? DirtyRects[0].left : 0,
+                          DirtyCount != 0 ? DirtyRects[0].top : 0,
+                          DirtyCount != 0 ? DirtyRects[0].right : 0,
+                          DirtyCount != 0 ? DirtyRects[0].bottom : 0,
                           SharedSurface.CommittedWidth,
                           SharedSurface.CommittedHeight,
                           PresentArgs.Pitch);
@@ -7328,7 +7387,9 @@ DxgkpSourceDisplayCheckDirtyRects(
         return STATUS_NOT_SUPPORTED;
     if (Input->StructSize != HeaderSize + Input->RectCount * sizeof(Input->Rects[0]) ||
         InputLength != Input->StructSize ||
-        (Input->Flags & ~DXGK_PRESENT_DIRTY_FLUSH) != 0)
+        (Input->Flags & ~DXGK_PRESENT_DIRTY_FLUSH) != 0 ||
+        Input->MoveCount > DWM_PRESENT_MAX_MOVES ||
+        (Input->MoveCount != 0 && !(Input->Flags & DXGK_PRESENT_DIRTY_FLUSH)))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -7538,7 +7599,7 @@ DxgkpSourceDisplayControl(
                 if ((Input->Flags & DXGK_PRESENT_DIRTY_FLUSH) == 0)
                     return STATUS_SUCCESS;
                 return DxgkpPresentSourceRects(Adapter, Display->VidPnSourceId, (PVOID)Input->Source, Input->SourcePitch, Input->SourceSize,
-                                               Input->Rects, Input->RectCount, NULL, 0, 0, "source");
+                                               Input->Rects, Input->RectCount, Input->Moves, Input->MoveCount, 0, "source");
             }
             /* FIXME: GDI drawing on a further source reaches its screen only through the compositor */
             return STATUS_SUCCESS;

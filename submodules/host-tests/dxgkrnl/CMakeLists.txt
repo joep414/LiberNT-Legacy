@@ -62,6 +62,7 @@ host_c_test(NAME dxgkrnl.render_partner SOURCE t_render_partner.c COMPONENT dxgk
 host_c_test(NAME dxgkrnl.context_allocation_backing SOURCE t_context_allocation_backing.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.block_list_memory SOURCE t_block_list_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.render_only_boot_screen SOURCE t_render_only_boot_screen.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.present_moves SOURCE t_present_moves.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.stop_screen_without_firmware SOURCE t_stop_screen_without_firmware.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.stop_screen_targets SOURCE t_stop_screen_targets.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)

@@ -336,6 +336,15 @@ RcddPresentEx(
       Dirty.left = Dirty.top = Dirty.right = Dirty.bottom = 0;
    }
 
+   if (ppdev->MoveActive)
+   {
+      /* The engine flushes the target inside the copy; RcddEndMove reports it as a move instead. */
+      if (Dirty.left < Dirty.right && Dirty.top < Dirty.bottom &&
+          !RcddRectContains(&ppdev->MoveTarget, &Dirty))
+         RcddAccumulateDirtyRect(ppdev, &Dirty);
+      return;
+   }
+
    if (Dirty.left < Dirty.right && Dirty.top < Dirty.bottom)
       RcddAccumulateDirtyRect(ppdev, &Dirty);
 
@@ -437,6 +446,133 @@ RcddPresentTarget(
    }
 
    RcddPresent(ppdev, &rcl);
+}
+
+static BOOL
+RcddBeginMove(
+   SURFOBJ *psoTrg,
+   SURFOBJ *psoSrc,
+   CLIPOBJ *pco,
+   XLATEOBJ *pxlo,
+   const RECTL *prclTrg,
+   const POINTL *pptlSrc,
+   ULONG seq,
+   DWM_MOVE_RECT *Move)
+{
+   PRCDD_PDEV ppdev;
+   RECTL Target;
+   RECTL Clipped;
+   LONGLONG Dx;
+   LONGLONG Dy;
+
+   if (seq == 0 || psoSrc == NULL || prclTrg == NULL || pptlSrc == NULL)
+      return FALSE;
+
+   ppdev = (PRCDD_PDEV)psoTrg->dhpdev;
+   ASSERT(ppdev != NULL);
+   ASSERT(psoTrg->pvScan0 == ppdev->ScreenPtr);
+   if (psoSrc->dhpdev != psoTrg->dhpdev || psoSrc->pvScan0 != ppdev->ScreenPtr)
+      return FALSE;
+   if (pxlo != NULL && !(pxlo->flXlate & XO_TRIVIAL))
+      return FALSE;
+   if (pco != NULL && pco->iDComplexity != DC_TRIVIAL && pco->iDComplexity != DC_RECT)
+      return FALSE;
+   /* TODO: pass moves through the graphics kernel's display driver interface; they are presented as dirty rectangles there */
+   if (ppdev->DxgkAdapter != NULL || ppdev->MoveActive)
+      return FALSE;
+
+   Target.left = max(prclTrg->left, 0);
+   Target.top = max(prclTrg->top, 0);
+   Target.right = min(prclTrg->right, (LONG)ppdev->ScreenWidth);
+   Target.bottom = min(prclTrg->bottom, (LONG)ppdev->ScreenHeight);
+   Clipped = Target;
+   if (pco != NULL && pco->iDComplexity == DC_RECT)
+   {
+      Clipped.left = max(Clipped.left, pco->rclBounds.left);
+      Clipped.top = max(Clipped.top, pco->rclBounds.top);
+      Clipped.right = min(Clipped.right, pco->rclBounds.right);
+      Clipped.bottom = min(Clipped.bottom, pco->rclBounds.bottom);
+   }
+   if (Clipped.left >= Clipped.right || Clipped.top >= Clipped.bottom)
+      return FALSE;
+
+   Dx = (LONGLONG)pptlSrc->x - prclTrg->left;
+   Dy = (LONGLONG)pptlSrc->y - prclTrg->top;
+   if (Clipped.left + Dx < 0 || Clipped.right + Dx > (LONGLONG)ppdev->ScreenWidth ||
+       Clipped.top + Dy < 0 || Clipped.bottom + Dy > (LONGLONG)ppdev->ScreenHeight)
+      return FALSE;
+
+   Move->SourcePoint.x = (LONG)(Clipped.left + Dx);
+   Move->SourcePoint.y = (LONG)(Clipped.top + Dy);
+   Move->DestRect = Clipped;
+   ASSERT(RcddRectContains(&Target, &Clipped));
+   ppdev->MoveTarget = Target;
+   ppdev->MoveActive = TRUE;
+   return TRUE;
+}
+
+static VOID
+RcddPublishMove(
+   PRCDD_PDEV ppdev,
+   const DWM_MOVE_RECT *Move)
+{
+   LONG Dx = Move->SourcePoint.x - Move->DestRect.left;
+   LONG Dy = Move->SourcePoint.y - Move->DestRect.top;
+   ULONG Count = ppdev->PendingRectCount;
+   RECTL Stale;
+   ULONG Index;
+
+   ASSERT(!ppdev->MoveActive);
+   ASSERT(ppdev->DxgkAdapter == NULL);
+
+   /* The miniport moves what it last showed, so damage it has not seen in the source is stale in the target as well. */
+   for (Index = 0; Index < Count; Index++)
+   {
+      Stale.left = max(ppdev->PendingRects[Index].left - Dx, Move->DestRect.left);
+      Stale.top = max(ppdev->PendingRects[Index].top - Dy, Move->DestRect.top);
+      Stale.right = min(ppdev->PendingRects[Index].right - Dx, Move->DestRect.right);
+      Stale.bottom = min(ppdev->PendingRects[Index].bottom - Dy, Move->DestRect.bottom);
+      if (Stale.left < Stale.right && Stale.top < Stale.bottom)
+         RcddAccumulateDirtyRect(ppdev, &Stale);
+   }
+
+   InterlockedIncrement((volatile LONG *)&ppdev->PresentQueuedCount);
+   if (RcddNotifyDirtyRects(ppdev,
+                            ppdev->ScreenPtr,
+                            ppdev->ScreenDelta,
+                            ppdev->ScreenDelta * ppdev->ScreenHeight,
+                            ppdev->PendingRects,
+                            ppdev->PendingRectCount,
+                            Move,
+                            1,
+                            DXGK_PRESENT_DIRTY_FLUSH))
+   {
+      InterlockedIncrement((volatile LONG *)&ppdev->PresentCompletedCount);
+      InterlockedIncrement((volatile LONG *)&ppdev->PresentSynchronousCount);
+      ppdev->PendingRectCount = 0;
+      return;
+   }
+
+   InterlockedIncrement((volatile LONG *)&ppdev->PresentFailedCount);
+   RcddAccumulateDirtyRect(ppdev, &Move->DestRect);
+   RcddPublishPending(ppdev, DXGK_PRESENT_DIRTY_FLUSH);
+}
+
+static VOID
+RcddEndMove(
+   SURFOBJ *psoTrg,
+   const DWM_MOVE_RECT *Move,
+   BOOL Copied)
+{
+   PRCDD_PDEV ppdev = (PRCDD_PDEV)psoTrg->dhpdev;
+
+   ASSERT(ppdev != NULL);
+   ASSERT(ppdev->MoveActive);
+   ppdev->MoveActive = FALSE;
+   if (Copied)
+      RcddPublishMove(ppdev, Move);
+   else
+      RcddPresent(ppdev, &ppdev->MoveTarget);
 }
 
 static BOOL
@@ -675,14 +811,20 @@ RcddBitBlt(
    IN ROP4 rop4)
 {
    BOOL Result;
+   BOOL Moved;
+   DWM_MOVE_RECT Move;
    PRCDD_PDEV CapturePdev;
    ULONG seq = RcddBeginDraw(psoTrg);
 
    if (!RcddAcquireScreenRead(psoTrg, &psoSrc, prclTrg, pptlSrc, &CapturePdev))
       return FALSE;
+   Moved = rop4 == 0xCCCC && psoMask == NULL &&
+           RcddBeginMove(psoTrg, psoSrc, pco, pxlo, prclTrg, pptlSrc, seq, &Move);
    Result = EngBitBlt(psoTrg, psoSrc, psoMask, pco, pxlo, prclTrg, pptlSrc, pptlMask, pbo, pptlBrush, rop4);
    RcddReleaseScreenRead(CapturePdev);
-   if (Result)
+   if (Moved)
+      RcddEndMove(psoTrg, &Move, Result);
+   else if (Result)
       RcddPresentTarget(psoTrg, seq, prclTrg, pco);
 
    return Result;
@@ -703,14 +845,19 @@ RcddCopyBits(
    IN POINTL *pptlSrc)
 {
    BOOL Result;
+   BOOL Moved;
+   DWM_MOVE_RECT Move;
    PRCDD_PDEV CapturePdev;
    ULONG seq = RcddBeginDraw(psoDest);
 
    if (!RcddAcquireScreenRead(psoDest, &psoSrc, prclDest, pptlSrc, &CapturePdev))
       return FALSE;
+   Moved = RcddBeginMove(psoDest, psoSrc, pco, pxlo, prclDest, pptlSrc, seq, &Move);
    Result = EngCopyBits(psoDest, psoSrc, pco, pxlo, prclDest, pptlSrc);
    RcddReleaseScreenRead(CapturePdev);
-   if (Result)
+   if (Moved)
+      RcddEndMove(psoDest, &Move, Result);
+   else if (Result)
       RcddPresentTarget(psoDest, seq, prclDest, pco);
 
    return Result;
@@ -738,6 +885,10 @@ RcddSynchronizeSurface(
    ppdev = (PRCDD_PDEV)pso->dhpdev;
    if (pso->pvScan0 != ppdev->ScreenPtr)
       return;
+
+   /* Win32k changed these pixels without a drawing call and publishes them later. */
+   if (fl == DSS_RESERVED && prcl != NULL)
+      RcddPresentEx(ppdev, prcl, 0);
 
    if (!(fl & (DSS_TIMER_EVENT | DSS_FLUSH_EVENT)))
       return;
