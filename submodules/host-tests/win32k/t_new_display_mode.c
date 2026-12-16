@@ -56,6 +56,7 @@ static VOID Run(const char *Case, ULONG SavedWidth, ULONG SavedHeight, ULONG Dri
     Device.pdevmodeInfo = &Listed;
     Device.pDevModeList = Entries;
     Device.cDevModes = SIZE_COUNT * 2;
+    Device.WddmDevice = TRUE;
     RtlZeroMemory(&Saved, sizeof(Saved));
     Saved.dmBitsPerPel = 32;
     Saved.dmDisplayFrequency = 60;

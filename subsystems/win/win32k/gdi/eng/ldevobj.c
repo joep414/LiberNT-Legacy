@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <libernt/loader_framebuffer.h>
 #define NDEBUG
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(EngLDev);
@@ -14,6 +15,12 @@ DBG_DEFAULT_CHANNEL(EngLDev);
 #ifndef RVA_TO_ADDR
 #define RVA_TO_ADDR(Base,Rva) ((PVOID)(((ULONG_PTR)(Base)) + (Rva)))
 #endif
+
+NTKERNELAPI
+BOOLEAN
+NTAPI
+InbvGetGopFrameBufferInfo(
+    _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo);
 
 /** Globals *******************************************************************/
 
@@ -936,6 +943,44 @@ LDEVOBJ_bCaptureScaledMode(
     return TRUE;
 }
 
+static
+VOID
+LDEVOBJ_vUseFirmwareMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Inout_ PDEVMODEW pdmSearch)
+{
+    LOADER_PARAMETER_FRAMEBUFFER FrameBuffer;
+    PDEVMODEW pdmCurrent;
+    ULONG i, ulBitsPerPel = 0;
+
+    ASSERT(pdmSearch->dmPelsWidth == 0);
+    ASSERT(pdmSearch->dmPelsHeight == 0);
+
+    if (!InbvGetGopFrameBufferInfo(&FrameBuffer) ||
+        FrameBuffer.HorizontalResolution == 0 ||
+        FrameBuffer.VerticalResolution == 0)
+    {
+        return;
+    }
+
+    pdmSearch->dmPelsWidth = FrameBuffer.HorizontalResolution;
+    pdmSearch->dmPelsHeight = FrameBuffer.VerticalResolution;
+    if (pdmSearch->dmBitsPerPel != 0)
+        return;
+
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
+        if (pdmCurrent->dmPelsWidth == pdmSearch->dmPelsWidth &&
+            pdmCurrent->dmPelsHeight == pdmSearch->dmPelsHeight &&
+            pdmCurrent->dmBitsPerPel > ulBitsPerPel)
+        {
+            ulBitsPerPel = pdmCurrent->dmBitsPerPel;
+        }
+    }
+    pdmSearch->dmBitsPerPel = ulBitsPerPel != 0 ? ulBitsPerPel : 32;
+}
+
 BOOL
 LDEVOBJ_bProbeAndCaptureDevmode(
     _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -1021,6 +1066,12 @@ LDEVOBJ_bProbeAndCaptureDevmode(
 
     if (!bResult)
         return FALSE;
+
+    if (bSearchClosestMode && !pGraphicsDevice->WddmDevice &&
+        dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0)
+    {
+        LDEVOBJ_vUseFirmwareMode(pGraphicsDevice, &dmSearch);
+    }
 
     /* A display without a size of its own keeps the one its driver laid out for the monitor */
     if (dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0 &&
