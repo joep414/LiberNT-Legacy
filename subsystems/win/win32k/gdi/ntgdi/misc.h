@@ -20,6 +20,10 @@ extern BOOL APIENTRY IntEngEnter(PINTENG_ENTER_LEAVE EnterLeave,
 
 extern BOOL APIENTRY IntEngLeave(PINTENG_ENTER_LEAVE EnterLeave);
 
+VOID APIENTRY IntEngSynchronizeSurface(
+    _In_ SURFOBJ *pso,
+    _In_opt_ RECTL *prcl);
+
 extern HGDIOBJ StockObjects[];
 extern USHORT gusLanguageID;
 

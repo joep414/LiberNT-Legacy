@@ -789,6 +789,7 @@ EngEraseSurface(
 {
     ASSERT(pso);
     ASSERT(prcl);
+    IntEngSynchronizeSurface(pso, prcl);
     return FillSolid(pso, prcl, iColor);
 }
 

@@ -14,6 +14,8 @@ host_c_test(NAME win32k.debug_channels SOURCE t_debug_channels.c COMPONENT win32
     LIBS -fsanitize=pointer-overflow)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
+host_c_test(NAME win32k.copybits_overlap SOURCE t_copybits_overlap.c COMPONENT win32k)
+host_c_test(NAME win32k.eng_synchronize SOURCE t_eng_synchronize.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
 host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT win32k)

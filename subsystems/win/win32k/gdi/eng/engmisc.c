@@ -11,6 +11,33 @@
 #define NDEBUG
 #include <debug.h>
 
+VOID
+APIENTRY
+IntEngSynchronizeSurface(
+    _In_ SURFOBJ *pso,
+    _In_opt_ RECTL *prcl)
+{
+    SURFACE *psurf;
+    PDEVOBJ *ppdev;
+
+    ASSERT(pso != NULL);
+
+    psurf = CONTAINING_RECORD(pso, SURFACE, SurfObj);
+    if (!(psurf->flags & HOOK_SYNCHRONIZE))
+        return;
+
+    ppdev = GDIDEV(pso);
+    ASSERT(ppdev != NULL);
+    /* The cursor batch synchronized its complete dirty area before entering. */
+    if (ppdev == NULL || ppdev->Pointer.psoCursorBatch == pso)
+        return;
+
+    if (ppdev->DriverFunctions.SynchronizeSurface != NULL)
+        ppdev->DriverFunctions.SynchronizeSurface(pso, prcl, 0);
+    else if (pso->iType == STYPE_BITMAP && ppdev->DriverFunctions.Synchronize != NULL)
+        ppdev->DriverFunctions.Synchronize(pso->dhpdev, prcl);
+}
+
 BOOL APIENTRY
 IntEngEnter(PINTENG_ENTER_LEAVE EnterLeave,
             SURFOBJ *psoDest,
@@ -136,23 +163,7 @@ IntEngEnter(PINTENG_ENTER_LEAVE EnterLeave,
     }
 
   if (NULL != *ppsoOutput)
-  {
-    SURFACE* psurfOutput = CONTAINING_RECORD(*ppsoOutput, SURFACE, SurfObj);
-    PDEVOBJ* ppdev = GDIDEV(*ppsoOutput);
-    /* The cursor batch synchronized its complete dirty area before entering. */
-    if (0 != (psurfOutput->flags & HOOK_SYNCHRONIZE) && (ppdev == NULL || ppdev->Pointer.psoCursorBatch != *ppsoOutput))
-    {
-      if (NULL != GDIDEVFUNCS(*ppsoOutput).SynchronizeSurface)
-        {
-          GDIDEVFUNCS(*ppsoOutput).SynchronizeSurface(*ppsoOutput, DestRect, 0);
-        }
-      else if (STYPE_BITMAP == (*ppsoOutput)->iType
-               && NULL != GDIDEVFUNCS(*ppsoOutput).Synchronize)
-        {
-          GDIDEVFUNCS(*ppsoOutput).Synchronize((*ppsoOutput)->dhpdev, DestRect);
-        }
-    }
-  }
+    IntEngSynchronizeSurface(*ppsoOutput, DestRect);
   else return FALSE;
 
   EnterLeave->DestObj = psoDest;
