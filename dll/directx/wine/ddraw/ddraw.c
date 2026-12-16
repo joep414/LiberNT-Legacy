@@ -451,6 +451,7 @@ static void ddraw_destroy(struct ddraw *This)
     wined3d_decref(This->wined3d);
     if (This->hal)
         ddraw_hal_decref(This->hal);
+    ddraw_realize_palette(This, NULL);
 
     LIST_FOR_EACH_ENTRY(device, &This->d3ddevice_list, struct d3d_device, ddraw_entry)
     {
@@ -1039,6 +1040,8 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
     /* Store the cooperative_level */
     ddraw->cooperative_level = cooplevel;
     ddraw->dest_window = window;
+    if (ddraw->primary && ddraw->primary->palette)
+        ddraw_realize_palette(ddraw, ddraw->primary->palette);
 
     TRACE("SetCooperativeLevel returning DD_OK\n");
     hr = DD_OK;
@@ -1169,6 +1172,7 @@ static HRESULT WINAPI ddraw7_SetDisplayMode(IDirectDraw7 *iface, DWORD width, DW
         {
             DDSURFACEDESC2 *surface_desc = &ddraw->primary->surface_desc;
 
+            ddraw_get_display_mode(ddraw, &mode);
             if (FAILED(hr = wined3d_swapchain_resize_buffers(ddraw->wined3d_swapchain, 0,
                     surface_desc->dwWidth, surface_desc->dwHeight, mode.format_id,
                     WINED3D_MULTISAMPLE_NONE, 0, 0)))
@@ -1719,6 +1723,23 @@ static HRESULT WINAPI ddraw1_Compact(IDirectDraw *iface)
     return ddraw7_Compact(&ddraw->IDirectDraw7_iface);
 }
 
+HRESULT ddraw_get_display_mode(struct ddraw *ddraw, struct wined3d_display_mode *mode)
+{
+    enum wined3d_format_id format;
+    const DDPIXELFORMAT *scanned;
+    HRESULT hr;
+
+    if (FAILED(hr = wined3d_output_get_display_mode(ddraw->wined3d_output, mode, NULL)))
+        return hr;
+    if (!ddraw->hal || !ddraw_hal_refresh(ddraw->hal))
+        return hr;
+    scanned = &ddraw->hal->format;
+    if (scanned->dwFlags == DDPF_RGB && (scanned->dwRGBBitCount == 16 || scanned->dwRGBBitCount == 24)
+            && (format = wined3dformat_from_ddrawformat(scanned)) != WINED3DFMT_UNKNOWN)
+        mode->format_id = format;
+    return hr;
+}
+
 /*****************************************************************************
  * IDirectDraw7::GetDisplayMode
  *
@@ -1747,7 +1768,7 @@ static HRESULT WINAPI ddraw7_GetDisplayMode(IDirectDraw7 *iface, DDSURFACEDESC2 
 
     wined3d_mutex_lock();
 
-    if (FAILED(hr = wined3d_output_get_display_mode(ddraw->wined3d_output, &mode, NULL)))
+    if (FAILED(hr = ddraw_get_display_mode(ddraw, &mode)))
     {
         ERR("Failed to get display mode, hr %#lx.\n", hr);
         wined3d_mutex_unlock();

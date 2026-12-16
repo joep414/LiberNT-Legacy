@@ -29,8 +29,15 @@
         | DDSCAPS_LOCALVIDMEM | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_PRIMARYSURFACE | DDSCAPS_VIDEOMEMORY)
 #define HAL_FLIP_FLAGS (DDFLIP_NOVSYNC | DDFLIP_INTERVAL2 | DDFLIP_INTERVAL3 | DDFLIP_INTERVAL4 | DDFLIP_WAIT)
 
-static BOOL hal_same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
+static BOOL hal_is_indexed(const DDPIXELFORMAT *format)
 {
+    return (format->dwFlags & DDPF_PALETTEINDEXED8) && format->dwRGBBitCount == 8;
+}
+
+BOOL ddraw_hal_same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
+{
+    if (hal_is_indexed(a) && hal_is_indexed(b))
+        return TRUE;
     return a->dwFlags == b->dwFlags && a->dwRGBBitCount == b->dwRGBBitCount && a->dwRBitMask == b->dwRBitMask
             && a->dwGBitMask == b->dwGBitMask && a->dwBBitMask == b->dwBBitMask;
 }
@@ -145,9 +152,10 @@ BOOL ddraw_hal_supports(const struct ddraw_hal *hal, const DDPIXELFORMAT *format
     if (!hal->usable || caps2 || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER
             | DDSCAPS_OVERLAY | DDSCAPS_3DDEVICE | DDSCAPS_MIPMAP | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_OWNDC)))
         return FALSE;
-    /* TODO: palette-indexed surfaces take the GDI route */
-    if (format->dwFlags != DDPF_RGB || (format->dwRGBBitCount != 16 && format->dwRGBBitCount != 24
-            && format->dwRGBBitCount != 32) || !hal_same_format(format, &hal->format))
+    if (!hal_is_indexed(format) && (format->dwFlags != DDPF_RGB || (format->dwRGBBitCount != 16
+            && format->dwRGBBitCount != 24 && format->dwRGBBitCount != 32)))
+        return FALSE;
+    if (!ddraw_hal_same_format(format, &hal->format))
         return FALSE;
     return !(caps & DDSCAPS_PRIMARYSURFACE) || (width == hal->width && height == hal->height);
 }
@@ -365,7 +373,7 @@ HRESULT ddraw_hal_restore_surfaces(struct ddraw_hal_surface **surfaces, unsigned
         return DDERR_WRONGMODE;
     for (i = 0; i < count; ++i)
     {
-        if (!hal_same_format(&surfaces[i]->format, &hal->format))
+        if (!ddraw_hal_same_format(&surfaces[i]->format, &hal->format))
             return DDERR_WRONGMODE;
         if ((surfaces[i]->caps & DDSCAPS_PRIMARYSURFACE)
                 && (surfaces[i]->width != hal->width || surfaces[i]->height != hal->height))
@@ -498,6 +506,9 @@ static void hal_fill_memory(BYTE *memory, LONG pitch, LONG width, LONG height, u
     {
         switch (pixel_size)
         {
+            case 1:
+                memset(memory, (BYTE)colour, width);
+                break;
             case 2:
                 for (x = 0; x < width; ++x)
                     ((WORD *)memory)[x] = (WORD)colour;
@@ -570,7 +581,7 @@ HRESULT ddraw_hal_surface_copy(struct ddraw_hal_surface *dst, const RECT *dst_re
 
     if (dst->locked || src->locked)
         return DDERR_SURFACEBUSY;
-    if (src->hal != hal || !(hal->caps & DDCAPS_BLT) || !hal_same_format(&dst->format, &src->format))
+    if (src->hal != hal || !(hal->caps & DDCAPS_BLT) || !ddraw_hal_same_format(&dst->format, &src->format))
         return DDERR_UNSUPPORTED;
     if (colour_key && (!(hal->caps & DDCAPS_COLORKEY) || !(hal->colour_key_caps & DDCKEYCAPS_SRCBLT)))
         return DDERR_UNSUPPORTED;
@@ -633,6 +644,8 @@ HRESULT ddraw_hal_surface_get_dc(struct ddraw_hal_surface *surface, HDC *dc)
         desc.Format = D3DDDIFMT_X8R8G8B8;
     else if (surface->format.dwRGBBitCount == 24)
         desc.Format = D3DDDIFMT_R8G8B8;
+    else if (hal_is_indexed(&surface->format))
+        desc.Format = D3DDDIFMT_P8;
     else
         desc.Format = surface->format.dwGBitMask == 0x7e0 ? D3DDDIFMT_R5G6B5 : D3DDDIFMT_X1R5G5B5;
     if ((hr = ddraw_hal_surface_lock(surface, NULL, 0, &desc.pMemory)) != DD_OK)
@@ -695,6 +708,8 @@ HRESULT ddraw_hal_surface_read(struct ddraw_hal_surface *surface, const RECT *re
 
 static DWORD hal_read_pixel(const BYTE *pixel, unsigned int pixel_size)
 {
+    if (pixel_size == 1)
+        return *pixel;
     if (pixel_size == 2)
         return *(const WORD *)pixel;
     if (pixel_size == 3)
@@ -714,7 +729,10 @@ HRESULT ddraw_hal_surface_write(struct ddraw_hal_surface *surface, const RECT *r
     HRESULT hr;
 
     assert(!colour_key || !mirrored);
-    mask = surface->format.dwRBitMask | surface->format.dwGBitMask | surface->format.dwBBitMask;
+    if (hal_is_indexed(&surface->format))
+        mask = 0xff;
+    else
+        mask = surface->format.dwRBitMask | surface->format.dwGBitMask | surface->format.dwBBitMask;
     if (colour_key)
         key = *colour_key & mask;
     if ((hr = hal_lock(surface, rect, DDLOCK_WRITEONLY, &memory)) != DD_OK)
