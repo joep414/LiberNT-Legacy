@@ -32,7 +32,9 @@ EngCopyBits(
     SURFACE *psurfDest;
     SURFACE *psurfSource;
     RECTL rclDest = *DestRect;
+    RECTL rclSrc;
     POINTL ptlSrc = *SourcePoint;
+    ULONG Direction;
     LONG      lTmp;
     BOOL      bTopToBottom;
 
@@ -119,6 +121,13 @@ EngCopyBits(
         goto cleanup;
     }
 
+    rclSrc.left = SourcePoint->x;
+    rclSrc.top = SourcePoint->y;
+    rclSrc.right = SourcePoint->x + (DestRect->right - DestRect->left);
+    rclSrc.bottom = SourcePoint->y + (DestRect->bottom - DestRect->top);
+    IntEngSynchronizeSurface(psoDest, DestRect);
+    IntEngSynchronizeSurface(psoSource, &rclSrc);
+
     // Determine clipping type
     if (!Clip)
     {
@@ -174,7 +183,13 @@ EngCopyBits(
 
         case DC_COMPLEX:
             DPRINT("DC_COMPLEX.\n");
-            CLIPOBJ_cEnumStart(Clip, FALSE, CT_RECTANGLES, CD_ANY, 0);
+            if (psoDest != psoSource)
+                Direction = CD_ANY;
+            else if (DestRect->top < SourcePoint->y)
+                Direction = DestRect->left < SourcePoint->x ? CD_RIGHTDOWN : CD_LEFTDOWN;
+            else
+                Direction = DestRect->left < SourcePoint->x ? CD_RIGHTUP : CD_LEFTUP;
+            CLIPOBJ_cEnumStart(Clip, FALSE, CT_RECTANGLES, Direction, 0);
 
             do
             {

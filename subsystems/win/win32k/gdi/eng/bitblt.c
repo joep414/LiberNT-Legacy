@@ -565,6 +565,12 @@ EngBitBlt(
         }
     }
 
+    IntEngSynchronizeSurface(OutputObj, &OutputRect);
+    if (UsesSource)
+        IntEngSynchronizeSurface(InputObj, &InputRect);
+    if (UsesMask)
+        IntEngSynchronizeSurface(psoMask, NULL);
+
     if (UsesMask)
     {
         BltRectFunc = BltMask;
