@@ -61,7 +61,8 @@ static inline struct ddraw_surface *impl_from_IDirectDrawGammaControl(IDirectDra
 static BOOL ddraw_surface_is_lost(const struct ddraw_surface *surface)
 {
     return ddraw_surface_can_be_lost(surface)
-            && (surface->ddraw->device_state != DDRAW_DEVICE_STATE_OK || surface->is_lost);
+            && (surface->ddraw->device_state != DDRAW_DEVICE_STATE_OK || surface->is_lost
+            || (surface->hal && ddraw_hal_surface_lost(surface->hal)));
 }
 
 static BOOL ddraw_gdi_is_front(struct ddraw *ddraw)
@@ -95,6 +96,9 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
 
     TRACE("surface %p, rect %s, read %#x, swap_interval %u.\n",
             surface, wine_dbgstr_rect(rect), read, swap_interval);
+
+    if (surface->hal)
+        return DD_OK;
 
     if (ddraw->flags & DDRAW_SWAPPED && !read)
     {
@@ -1130,6 +1134,19 @@ static HRESULT surface_lock(struct ddraw_surface *surface,
         wined3d_box_set(&box, rect->left, rect->top, rect->right, rect->bottom, 0, 1);
     }
 
+    if (surface->hal)
+    {
+        void *data;
+
+        if (SUCCEEDED(hr = ddraw_hal_surface_lock(surface->hal, rect, flags, &data)))
+        {
+            DD_STRUCT_COPY_BYSIZE_(surface_desc, &surface->surface_desc, surface_desc_size, surface->surface_desc.dwSize);
+            surface_desc->lpSurface = data;
+        }
+        wined3d_mutex_unlock();
+        return hr;
+    }
+
     if (surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
         hr = ddraw_surface_update_frontbuffer(surface, rect, TRUE, 0);
     if (SUCCEEDED(hr))
@@ -1314,6 +1331,12 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Unlock(IDirectDrawSurface
     TRACE("iface %p, data %p.\n", iface, data);
 
     wined3d_mutex_lock();
+    if (surface->hal)
+    {
+        hr = surface->dc ? DDERR_NOTLOCKED : ddraw_hal_surface_unlock(surface->hal);
+        wined3d_mutex_unlock();
+        return hr;
+    }
     hr = wined3d_resource_unmap(wined3d_texture_get_resource
             (ddraw_surface_get_default_texture(surface, 0)), surface->sub_resource_idx);
     if (SUCCEEDED(hr) && surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
@@ -1379,7 +1402,7 @@ static unsigned int ddraw_swap_interval_from_flags(DWORD flags)
 
 static void ddraw_texture_rename_to(struct ddraw_texture *dst_texture, struct wined3d_texture *wined3d_texture,
         struct wined3d_texture *draw_texture, struct wined3d_rendertarget_view *rtv, void *texture_memory,
-        struct wined3d_rendertarget_view *current_rtv)
+        struct ddraw_hal_surface *hal, struct wined3d_rendertarget_view *current_rtv)
 {
     struct ddraw_surface *dst_surface = dst_texture->root;
 
@@ -1414,6 +1437,125 @@ static void ddraw_texture_rename_to(struct ddraw_texture *dst_texture, struct wi
     dst_surface->draw_texture = draw_texture;
 
     dst_texture->texture_memory = texture_memory;
+
+    dst_surface->hal = hal;
+    if (hal)
+        dst_surface->surface_desc.lPitch = hal->pitch;
+}
+
+static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,
+        struct ddraw_surface *src_surface, const RECT *src_rect, DWORD flags, DWORD fill_colour,
+        const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter);
+static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Flip(IDirectDrawSurface *iface,
+        IDirectDrawSurface *src, DWORD flags);
+
+static HRESULT ddraw_surface_hal_flip(struct ddraw_surface *front, struct ddraw_surface *target,
+        DWORD flags, BOOL *rotate)
+{
+    DDSCAPS caps = {DDSCAPS_FLIP};
+    struct ddraw_surface *member;
+    IDirectDrawSurface *current;
+    BOOL found = !target;
+    BOOL complete = TRUE;
+    HRESULT hr;
+    RECT rect;
+
+    *rotate = FALSE;
+    for (current = &front->IDirectDrawSurface_iface;;)
+    {
+        if (FAILED(ddraw_surface1_GetAttachedSurface(current, &caps, &current)))
+            return DDERR_NOTFLIPPABLE;
+        ddraw_surface1_Release(current);
+        member = impl_from_IDirectDrawSurface(current);
+        if (member == front)
+            break;
+        if (!target)
+            target = member;
+        found |= member == target;
+        complete &= !!member->hal;
+    }
+    if (!found || !target)
+        return DDERR_NOTFLIPPABLE;
+
+    if (complete)
+    {
+        hr = ddraw_hal_surface_flip(front->hal, target->hal, flags, !(flags & DDFLIP_DONOTWAIT));
+        *rotate = SUCCEEDED(hr);
+        if (hr != DDERR_UNSUPPORTED)
+            return hr;
+    }
+    SetRect(&rect, 0, 0, front->surface_desc.dwWidth, front->surface_desc.dwHeight);
+    return ddraw_surface_blt(front, &rect, target, &rect, DDBLT_WAIT, 0, NULL, WINED3D_TEXF_POINT);
+}
+
+void ddraw_surface_hal_sync_front(struct ddraw_surface *primary)
+{
+    struct ddraw_surface *member;
+    struct ddraw_hal_surface *hal;
+
+    if (!primary->hal || primary->hal->handle == primary->hal->hal->visible)
+        return;
+    for (member = primary->complex_array[0]; member && member != primary; member = member->complex_array[0])
+    {
+        if (!member->hal || member->hal->handle != primary->hal->hal->visible)
+            continue;
+        hal = member->hal;
+        member->hal = primary->hal;
+        primary->hal = hal;
+        member->surface_desc.lPitch = member->hal->pitch;
+        primary->surface_desc.lPitch = primary->hal->pitch;
+        SetRectEmpty(&member->hal->cached);
+        SetRectEmpty(&primary->hal->cached);
+        if (hal->handle == hal->hal->gdi)
+            primary->ddraw->gdi_surface = primary->wined3d_texture;
+        return;
+    }
+}
+
+static HRESULT ddraw_surface_hal_restore(struct ddraw_surface *surface)
+{
+    struct ddraw_hal_surface **lost;
+    struct ddraw_surface *member;
+    unsigned int count = 0;
+    HRESULT hr = DD_OK;
+
+    if (!surface->hal)
+        return DD_OK;
+    if (!ddraw_hal_refresh(surface->hal->hal))
+        return DDERR_WRONGMODE;
+    if (surface->ddraw->primary)
+        ddraw_surface_hal_sync_front(surface->ddraw->primary);
+
+    for (member = surface; member; member = member->complex_array[0])
+    {
+        ++count;
+        if (member->complex_array[0] == surface)
+            break;
+    }
+    if (!(lost = malloc(count * sizeof(*lost))))
+        return E_OUTOFMEMORY;
+    count = 0;
+    for (member = surface; member; member = member->complex_array[0])
+    {
+        if (member->hal && ddraw_hal_surface_lost(member->hal))
+            lost[count++] = member->hal;
+        if (member->complex_array[0] == surface)
+            break;
+    }
+    if (count && SUCCEEDED(hr = ddraw_hal_restore_surfaces(lost, count)))
+    {
+        for (member = surface; member; member = member->complex_array[0])
+        {
+            if (member->hal)
+                member->surface_desc.lPitch = member->hal->pitch;
+            if (member->complex_array[0] == surface)
+                break;
+        }
+        if (surface->ddraw->primary)
+            ddraw_surface_hal_sync_front(surface->ddraw->primary);
+    }
+    free(lost);
+    return hr;
 }
 
 /* FRAPS hooks IDirectDrawSurface::Flip and expects the version 1 method to be called when the
@@ -1428,6 +1570,7 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Flip(IDirectDrawSurface *
     struct wined3d_texture *texture, *draw_texture;
     DDSCAPS caps = {DDSCAPS_FLIP};
     IDirectDrawSurface *current;
+    struct ddraw_hal_surface *hal;
     void *texture_memory;
     HRESULT hr;
 
@@ -1450,7 +1593,20 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Flip(IDirectDrawSurface *
         return DDERR_NOEXCLUSIVEMODE;
     }
 
+    if (dst_impl->hal && (dst_impl->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE))
+    {
+        BOOL rotate;
+
+        hr = ddraw_surface_hal_flip(dst_impl, src_impl, flags, &rotate);
+        if (FAILED(hr) || !rotate)
+        {
+            wined3d_mutex_unlock();
+            return hr;
+        }
+    }
+
     tmp_rtv = ddraw_surface_get_rendertarget_view(dst_impl);
+    hal = dst_impl->hal;
     texture = dst_impl->wined3d_texture;
     dst_ddraw_texture = wined3d_texture_get_parent(dst_impl->wined3d_texture);
     texture_memory = dst_ddraw_texture->texture_memory;
@@ -1479,7 +1635,8 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Flip(IDirectDrawSurface *
         src_ddraw_texture = wined3d_texture_get_parent(src_impl->wined3d_texture);
 
         ddraw_texture_rename_to(dst_ddraw_texture, src_impl->wined3d_texture, src_impl->draw_texture,
-                ddraw_surface_get_rendertarget_view(src_impl), src_ddraw_texture->texture_memory, current_rtv);
+                ddraw_surface_get_rendertarget_view(src_impl), src_ddraw_texture->texture_memory,
+                src_impl->hal, current_rtv);
 
         dst_ddraw_texture = src_ddraw_texture;
     }
@@ -1504,14 +1661,15 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface1_Flip(IDirectDrawSurface *
             src_ddraw_texture = wined3d_texture_get_parent(src_impl->wined3d_texture);
 
             ddraw_texture_rename_to(dst_ddraw_texture, src_impl->wined3d_texture, src_impl->draw_texture,
-                    ddraw_surface_get_rendertarget_view(src_impl), src_ddraw_texture->texture_memory, current_rtv);
+                    ddraw_surface_get_rendertarget_view(src_impl), src_ddraw_texture->texture_memory,
+                    src_impl->hal, current_rtv);
 
             dst_ddraw_texture = src_ddraw_texture;
             dst_impl = src_impl;
         }
     }
 
-    ddraw_texture_rename_to(dst_ddraw_texture, texture, draw_texture, tmp_rtv, texture_memory, current_rtv);
+    ddraw_texture_rename_to(dst_ddraw_texture, texture, draw_texture, tmp_rtv, texture_memory, hal, current_rtv);
 
     if (flags & ~(DDFLIP_NOVSYNC | DDFLIP_INTERVAL2 | DDFLIP_INTERVAL3 | DDFLIP_INTERVAL4))
     {
@@ -1580,6 +1738,131 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface2_Flip(IDirectDrawSurface2 
             src_impl ? &src_impl->IDirectDrawSurface_iface : NULL, flags);
 }
 
+static HRESULT ddraw_surface_hal_map_system(struct ddraw_surface *surface, const RECT *rect,
+        DWORD flags, struct wined3d_map_desc *map_desc)
+{
+    struct wined3d_box box;
+
+    wined3d_box_set(&box, rect->left, rect->top, rect->right, rect->bottom, 0, 1);
+    return wined3d_resource_map(wined3d_texture_get_resource(ddraw_surface_get_default_texture(surface,
+            flags & WINED3D_MAP_WRITE ? DDRAW_SURFACE_RW : DDRAW_SURFACE_READ)), surface->sub_resource_idx,
+            map_desc, &box, flags);
+}
+
+static void ddraw_surface_hal_unmap_system(struct ddraw_surface *surface)
+{
+    wined3d_resource_unmap(wined3d_texture_get_resource(ddraw_surface_get_default_texture(surface, 0)),
+            surface->sub_resource_idx);
+}
+
+static HRESULT ddraw_surface_hal_download(struct ddraw_surface *surface, const RECT *rect)
+{
+    struct wined3d_map_desc map_desc;
+    HRESULT hr;
+
+    if (!surface->hal || ddraw_hal_surface_is_cached(surface->hal, rect))
+        return DD_OK;
+    if (FAILED(hr = ddraw_surface_hal_map_system(surface, rect, WINED3D_MAP_WRITE, &map_desc)))
+        return hr;
+    hr = ddraw_hal_surface_read(surface->hal, rect, map_desc.data, map_desc.row_pitch);
+    ddraw_surface_hal_unmap_system(surface);
+    return hr;
+}
+
+static HRESULT ddraw_surface_hal_upload(struct ddraw_surface *dst_surface, const RECT *dst_rect,
+        struct ddraw_surface *src_surface, const RECT *src_rect, const DWORD *colour_key)
+{
+    struct wined3d_map_desc map_desc;
+    HRESULT hr;
+
+    if (FAILED(hr = ddraw_surface_hal_map_system(src_surface, src_rect, WINED3D_MAP_READ, &map_desc)))
+        return hr;
+    hr = ddraw_hal_surface_write(dst_surface->hal, dst_rect, map_desc.data, map_desc.row_pitch,
+            colour_key, dst_surface == src_surface);
+    ddraw_surface_hal_unmap_system(src_surface);
+    return hr;
+}
+
+static BOOL ddraw_surface_hal_rect_valid(const struct ddraw_surface *surface, const RECT *rect)
+{
+    return rect->left >= 0 && rect->top >= 0 && rect->left < rect->right && rect->top < rect->bottom
+            && rect->right <= surface->surface_desc.dwWidth && rect->bottom <= surface->surface_desc.dwHeight;
+}
+
+static BOOL ddraw_surface_hal_unavailable(const struct ddraw_surface *surface)
+{
+    return surface->hal && (surface->ddraw->device_state != DDRAW_DEVICE_STATE_OK || surface->is_lost);
+}
+
+static HRESULT ddraw_surface_hal_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,
+        struct ddraw_surface *src_surface, const RECT *src_rect, DWORD flags, DWORD fill_colour,
+        const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter)
+{
+    static const DWORD key_flags = DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE;
+    const DDPIXELFORMAT *dst_format = &dst_surface->surface_desc.ddpfPixelFormat, *src_format;
+    BOOL wait = !(flags & DDBLT_DONOTWAIT);
+    const DWORD *colour_key = NULL;
+    RECT whole;
+    HRESULT hr;
+
+    if (ddraw_surface_hal_unavailable(dst_surface) || (src_surface && ddraw_surface_hal_unavailable(src_surface)))
+        return DDERR_SURFACELOST;
+    if (!ddraw_surface_hal_rect_valid(dst_surface, dst_rect))
+        return DDERR_INVALIDRECT;
+    if (flags & DDBLT_COLORFILL)
+        return ddraw_hal_surface_fill(dst_surface->hal, dst_rect, fill_colour, wait);
+    if (!src_surface)
+        return DDERR_INVALIDPARAMS;
+    if (!ddraw_surface_hal_rect_valid(src_surface, src_rect))
+        return DDERR_INVALIDRECT;
+    if ((flags & ~DDBLT_ASYNC) & ~WINED3D_BLT_MASK)
+    {
+        FIXME("Unhandled flags %#lx.\n", flags);
+        return E_NOTIMPL;
+    }
+
+    if ((dst_surface->hal && dst_surface->hal->locked) || (src_surface->hal && src_surface->hal->locked))
+        return DDERR_SURFACEBUSY;
+
+    src_format = &src_surface->surface_desc.ddpfPixelFormat;
+    if (flags & DDBLT_KEYSRCOVERRIDE)
+        colour_key = (const DWORD *)&fx->src_color_key.color_space_low_value;
+    else if (flags & DDBLT_KEYSRC)
+        colour_key = &src_surface->surface_desc.ddckCKSrcBlt.dwColorSpaceLowValue;
+
+    if (dst_surface->hal && !(flags & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) && (!(flags & DDBLT_DDFX) || !fx || !fx->fx))
+    {
+        if (src_surface->hal)
+        {
+            hr = ddraw_hal_surface_copy(dst_surface->hal, dst_rect, src_surface->hal, src_rect, colour_key, wait);
+            if (hr != DDERR_UNSUPPORTED)
+                return hr;
+        }
+        else if (dst_rect->right - dst_rect->left == src_rect->right - src_rect->left
+                && dst_rect->bottom - dst_rect->top == src_rect->bottom - src_rect->top
+                && dst_format->dwFlags == src_format->dwFlags && dst_format->dwRGBBitCount == src_format->dwRGBBitCount
+                && dst_format->dwRBitMask == src_format->dwRBitMask && dst_format->dwGBitMask == src_format->dwGBitMask
+                && dst_format->dwBBitMask == src_format->dwBBitMask)
+        {
+            return ddraw_surface_hal_upload(dst_surface, dst_rect, src_surface, src_rect, colour_key);
+        }
+    }
+
+    whole = *src_rect;
+    if (!(src_surface->surface_desc.ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)))
+        SetRect(&whole, 0, 0, src_surface->surface_desc.dwWidth, src_surface->surface_desc.dwHeight);
+    if (FAILED(hr = ddraw_surface_hal_download(src_surface, &whole)))
+        return hr;
+    if ((flags & key_flags) && FAILED(hr = ddraw_surface_hal_download(dst_surface, dst_rect)))
+        return hr;
+    if (FAILED(hr = wined3d_device_context_blt(dst_surface->ddraw->immediate_context,
+            ddraw_surface_get_any_texture(dst_surface, DDRAW_SURFACE_RW), dst_surface->sub_resource_idx, dst_rect,
+            ddraw_surface_get_any_texture(src_surface, DDRAW_SURFACE_READ), src_surface->sub_resource_idx, src_rect,
+            (flags & ~DDBLT_ASYNC) | WINED3D_BLT_SYNCHRONOUS, fx, filter)))
+        return hr;
+    return dst_surface->hal ? ddraw_surface_hal_upload(dst_surface, dst_rect, dst_surface, dst_rect, NULL) : DD_OK;
+}
+
 static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,
         struct ddraw_surface *src_surface, const RECT *src_rect, DWORD flags, DWORD fill_colour,
         const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter)
@@ -1587,6 +1870,9 @@ static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *
     struct ddraw *ddraw = dst_surface->ddraw;
     struct wined3d_color colour;
     DWORD wined3d_flags;
+
+    if (dst_surface->hal || (src_surface && src_surface->hal && !(flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL))))
+        return ddraw_surface_hal_blt(dst_surface, dst_rect, src_surface, src_rect, flags, fill_colour, fx, filter);
 
     if (flags & DDBLT_COLORFILL)
     {
@@ -2546,7 +2832,9 @@ static HRESULT WINAPI ddraw_surface7_GetDC(IDirectDrawSurface7 *iface, HDC *dc)
         hr = DDERR_DCALREADYCREATED;
     else if (surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
         hr = ddraw_surface_update_frontbuffer(surface, NULL, TRUE, 0);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && surface->hal)
+        hr = ddraw_hal_surface_get_dc(surface->hal, dc);
+    else if (SUCCEEDED(hr))
         hr = wined3d_texture_get_dc(ddraw_surface_get_default_texture(surface, DDRAW_SURFACE_RW), surface->sub_resource_idx, dc);
 
     if (SUCCEEDED(hr))
@@ -2642,6 +2930,18 @@ static HRESULT WINAPI ddraw_surface7_ReleaseDC(IDirectDrawSurface7 *iface, HDC h
     if (!surface->dc)
     {
         hr = DDERR_NODC;
+    }
+    else if (surface->hal)
+    {
+        if (surface->dc != hdc)
+        {
+            hr = DDERR_INVALIDPARAMS;
+        }
+        else
+        {
+            surface->dc = NULL;
+            hr = ddraw_hal_surface_release_dc(surface->hal);
+        }
     }
     else if (SUCCEEDED(hr = wined3d_texture_release_dc(ddraw_surface_get_default_texture(surface, 0),
             surface->sub_resource_idx, hdc)))
@@ -3406,13 +3706,15 @@ static HRESULT WINAPI ddraw_surface1_EnumOverlayZOrders(IDirectDrawSurface *ifac
  *****************************************************************************/
 static HRESULT WINAPI ddraw_surface7_GetBltStatus(IDirectDrawSurface7 *iface, DWORD Flags)
 {
+    struct ddraw_surface *surface = impl_from_IDirectDrawSurface7(iface);
+
     TRACE("iface %p, flags %#lx.\n", iface, Flags);
 
     switch (Flags)
     {
         case WINEDDGBS_CANBLT:
         case WINEDDGBS_ISBLTDONE:
-            return DD_OK;
+            return surface->hal ? ddraw_hal_surface_status(surface->hal, FALSE, Flags) : DD_OK;
 
         default:
             return DDERR_INVALIDPARAMS;
@@ -3575,6 +3877,8 @@ static HRESULT WINAPI ddraw_surface1_GetColorKey(IDirectDrawSurface *iface, DWOR
  *****************************************************************************/
 static HRESULT WINAPI ddraw_surface7_GetFlipStatus(IDirectDrawSurface7 *iface, DWORD Flags)
 {
+    struct ddraw_surface *surface = impl_from_IDirectDrawSurface7(iface);
+
     TRACE("iface %p, flags %#lx.\n", iface, Flags);
 
     /* XXX: DDERR_INVALIDSURFACETYPE */
@@ -3583,7 +3887,7 @@ static HRESULT WINAPI ddraw_surface7_GetFlipStatus(IDirectDrawSurface7 *iface, D
     {
         case WINEDDGFS_CANFLIP:
         case WINEDDGFS_ISFLIPDONE:
-            return DD_OK;
+            return surface->hal ? ddraw_hal_surface_status(surface->hal, TRUE, Flags) : DD_OK;
 
         default:
             return DDERR_INVALIDPARAMS;
@@ -4008,6 +4312,7 @@ static HRESULT WINAPI ddraw_surface7_Restore(IDirectDrawSurface7 *iface)
     struct ddraw_surface *surface = impl_from_IDirectDrawSurface7(iface);
     struct ddraw_surface *attachment;
     unsigned int i;
+    HRESULT hr;
 
     TRACE("iface %p.\n", iface);
 
@@ -4016,7 +4321,6 @@ static HRESULT WINAPI ddraw_surface7_Restore(IDirectDrawSurface7 *iface)
         struct wined3d_swapchain *swapchain = surface->ddraw->wined3d_swapchain;
         struct wined3d_sub_resource_desc wined3d_desc;
         struct wined3d_display_mode mode;
-        HRESULT hr;
 
         if (FAILED(hr = wined3d_swapchain_get_display_mode(swapchain, &mode, NULL)))
         {
@@ -4050,6 +4354,12 @@ static HRESULT WINAPI ddraw_surface7_Restore(IDirectDrawSurface7 *iface)
     ddraw_update_lost_surfaces(surface->ddraw);
     if (surface->ddraw->device_state == DDRAW_DEVICE_STATE_LOST)
         return DDERR_WRONGMODE;
+
+    wined3d_mutex_lock();
+    hr = ddraw_surface_hal_restore(surface);
+    wined3d_mutex_unlock();
+    if (FAILED(hr))
+        return hr;
 
     surface->is_lost = FALSE;
 
@@ -4648,7 +4958,10 @@ static HRESULT WINAPI DECLSPEC_HOTPATCH ddraw_surface7_BltFast(IDirectDrawSurfac
 
     if (src_impl->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
         hr = ddraw_surface_update_frontbuffer(src_impl, src_rect, TRUE, 0);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && (dst_impl->hal || src_impl->hal))
+        hr = ddraw_surface_blt(dst_impl, &dst_rect, src_impl, src_rect,
+                flags & ~WINED3D_BLT_SYNCHRONOUS, 0, NULL, WINED3D_TEXF_POINT);
+    else if (SUCCEEDED(hr))
         hr = wined3d_device_context_blt(dst_impl->ddraw->immediate_context,
                 ddraw_surface_get_any_texture(dst_impl, DDRAW_SURFACE_RW), dst_impl->sub_resource_idx, &dst_rect,
                 ddraw_surface_get_any_texture(src_impl,DDRAW_SURFACE_READ), src_impl->sub_resource_idx, src_rect,
@@ -6264,6 +6577,9 @@ static void STDMETHODCALLTYPE ddraw_surface_wined3d_object_destroyed(void *paren
     if (surface->draw_texture)
         wined3d_texture_decref(surface->wined3d_texture);
 
+    if (surface->hal)
+        ddraw_hal_surface_destroy(surface->hal);
+
     free(surface);
 }
 
@@ -6476,6 +6792,7 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
 {
     struct wined3d_device *wined3d_device = ddraw->wined3d_device;
     const DDSURFACEDESC2 *desc = &texture->surface_desc;
+    DDSURFACEDESC2 system_desc = texture->surface_desc;
     struct wined3d_texture *draw_texture = NULL;
     struct wined3d_resource_desc wined3d_desc;
     struct wined3d_texture *wined3d_texture;
@@ -6485,7 +6802,12 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
     unsigned int i, j;
     HRESULT hr;
 
-    wined3d_resource_desc_from_ddraw(ddraw, &wined3d_desc, desc, texture->version);
+    if ((ddraw->flags & DDRAW_NO3D) && (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+    {
+        system_desc.ddsCaps.dwCaps &= ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+        system_desc.ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
+    }
+    wined3d_resource_desc_from_ddraw(ddraw, &wined3d_desc, &system_desc, texture->version);
 
     if (wined3d_desc.format == WINED3DFMT_UNKNOWN)
     {
@@ -6758,9 +7080,54 @@ fail:
     return hr;
 }
 
+static void ddraw_surface_attach_hal(struct ddraw_surface *surface, struct ddraw_hal_surface **hal)
+{
+    surface->hal = *hal;
+    surface->surface_desc.lPitch = surface->hal->pitch;
+    *hal = NULL;
+}
+
+static void ddraw_hal_surfaces_release(struct ddraw_hal_surface **surfaces, unsigned int count)
+{
+    unsigned int i;
+
+    for (i = 0; surfaces && i < count; ++i)
+    {
+        if (surfaces[i])
+            ddraw_hal_surface_destroy(surfaces[i]);
+    }
+    free(surfaces);
+}
+
+static HRESULT ddraw_surface_create_hal(struct ddraw *ddraw, const DDSURFACEDESC2 *desc,
+        struct ddraw_hal_surface ***surfaces, unsigned int *count)
+{
+    DWORD caps = desc->ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY;
+    DWORD backbuffer_count = desc->dwFlags & DDSD_BACKBUFFERCOUNT ? desc->dwBackBufferCount : 0;
+    HRESULT hr;
+
+    *surfaces = NULL;
+    *count = 0;
+    if (!ddraw->hal || (desc->dwFlags & DDSD_LPSURFACE) || backbuffer_count > 63
+            || !ddraw_hal_refresh(ddraw->hal) || !ddraw_hal_supports(ddraw->hal, &desc->ddpfPixelFormat,
+            caps, desc->ddsCaps.dwCaps2, desc->dwWidth, desc->dwHeight))
+        return DDERR_NODIRECTDRAWHW;
+    *count = backbuffer_count + 1;
+    if (!(*surfaces = calloc(*count, sizeof(**surfaces))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = ddraw_hal_create_surfaces(ddraw->hal, caps, desc->dwWidth, desc->dwHeight, *count, *surfaces)))
+    {
+        free(*surfaces);
+        *surfaces = NULL;
+    }
+    return hr;
+}
+
 HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_desc,
         struct ddraw_surface **surface, IUnknown *outer_unknown, unsigned int version)
 {
+    struct ddraw_hal_surface **hal_surfaces = NULL;
+    unsigned int hal_count = 0;
     DDPIXELFORMAT wined3d_display_mode_format;
     struct ddraw_surface *root, **attach;
     struct wined3d_display_mode mode;
@@ -7179,29 +7546,42 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
         return DDERR_NOCOLORKEYHW;
     }
 
-    if ((ddraw->flags & DDRAW_NO3D) && (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+    if ((ddraw->flags & DDRAW_NO3D) && (sysmem_fallback || (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY)))
     {
-        WARN("Video memory surfaces not supported without 3D support.\n");
-        free(texture);
-        return DDERR_NODIRECTDRAWHW;
+        hr = ddraw_surface_create_hal(ddraw, desc, &hal_surfaces, &hal_count);
+        if (SUCCEEDED(hr))
+        {
+            desc->ddsCaps.dwCaps &= ~DDSCAPS_SYSTEMMEMORY;
+            desc->ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+            sysmem_fallback = FALSE;
+        }
+        else if (!sysmem_fallback)
+        {
+            WARN("Failed to create a video memory surface without 3D support, hr %#lx.\n", hr);
+            free(texture);
+            return hr == DDERR_UNSUPPORTED ? DDERR_NODIRECTDRAWHW : hr;
+        }
     }
 
     if (desc->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP)
         layers = 6;
 
-    reserve_memory = !(desc->dwFlags & DDSD_LPSURFACE)
+    reserve_memory = !hal_surfaces && !(desc->dwFlags & DDSD_LPSURFACE)
             && desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY
             && wined3d_display_mode_format.dwRGBBitCount <= 16;
 
     if (FAILED(hr = ddraw_texture_init(texture, ddraw, layers, levels, sysmem_fallback, reserve_memory)))
     {
         WARN("Failed to create wined3d texture, hr %#lx.\n", hr);
+        ddraw_hal_surfaces_release(hal_surfaces, hal_count);
         free(texture);
         return hr_ddraw_from_wined3d(hr);
     }
 
     root = texture->root;
     root->is_implicit = 0;
+    if (hal_surfaces)
+        ddraw_surface_attach_hal(root, &hal_surfaces[0]);
 
     if (desc->dwFlags & DDSD_BACKBUFFERCOUNT)
     {
@@ -7239,6 +7619,8 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
             }
 
             last = texture->root;
+            if (hal_surfaces)
+                ddraw_surface_attach_hal(last, &hal_surfaces[i + 1]);
 
             *attach = last;
             attach = &last->complex_array[0];
@@ -7253,9 +7635,11 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
     }
     *surface = root;
 
+    ddraw_hal_surfaces_release(hal_surfaces, hal_count);
     return DD_OK;
 
 fail:
+    ddraw_hal_surfaces_release(hal_surfaces, hal_count);
     if (version == 7)
         IDirectDrawSurface7_Release(&root->IDirectDrawSurface7_iface);
     else if (version == 4)

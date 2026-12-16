@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ddraw.c
     device.c
     executebuffer.c
+    hal.c
     light.c
     main.c
     material.c
@@ -19,6 +20,10 @@ list(APPEND SOURCE
     viewport.c
     precomp.h
     ${CMAKE_CURRENT_BINARY_DIR}/ddraw_stubs.c)
+
+set_source_files_properties(hal.c PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON
+    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include")
 
 if(MSVC)
     # FIXME: http://www.cmake.org/Bug/view.php?id=12998
@@ -40,7 +45,7 @@ endif()
 
 set_module_type(ddraw win32dll)
 target_link_libraries(ddraw wine uuid dxguid wine_dll_register wine_dll_canunload ${PSEH_LIB})
-add_importlibs(ddraw advapi32 gdi32 user32 d3dwine msvcrt kernel32 ntdll)
+add_importlibs(ddraw advapi32 gdi32 user32 win32u d3dwine msvcrt kernel32 ntdll)
 add_dependencies(ddraw wineheaders)
 add_pch(ddraw precomp.h SOURCE)
 add_cd_file(TARGET ddraw DESTINATION reactos/system32 FOR all)

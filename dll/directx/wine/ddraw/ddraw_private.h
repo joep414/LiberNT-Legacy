@@ -38,6 +38,8 @@
 #include "wine/list.h"
 #include "wine/wined3d.h"
 
+#include "hal.h"
+
 extern const struct wined3d_parent_ops ddraw_null_wined3d_parent_ops;
 extern DWORD force_refresh_rate;
 
@@ -103,6 +105,7 @@ struct ddraw
     struct wined3d_output *wined3d_output;
     struct wined3d_device *wined3d_device;
     struct wined3d_device_context *immediate_context;
+    struct ddraw_hal *hal;
     DWORD flags;
     LONG device_state;
 
@@ -222,6 +225,7 @@ struct ddraw_surface
 
     DWORD                   Handle;
     HDC dc;
+    struct ddraw_hal_surface *hal;
 };
 
 struct ddraw_texture
@@ -240,6 +244,7 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
 struct wined3d_rendertarget_view *ddraw_surface_get_rendertarget_view(struct ddraw_surface *surface);
 HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
         const RECT *rect, BOOL read, unsigned int swap_interval);
+void ddraw_surface_hal_sync_front(struct ddraw_surface *primary);
 
 static inline struct ddraw_surface *impl_from_IDirect3DTexture(IDirect3DTexture *iface)
 {

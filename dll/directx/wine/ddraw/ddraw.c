@@ -449,6 +449,8 @@ static void ddraw_destroy(struct ddraw *This)
         ddraw_destroy_swapchain(This);
     wined3d_device_decref(This->wined3d_device);
     wined3d_decref(This->wined3d);
+    if (This->hal)
+        ddraw_hal_decref(This->hal);
 
     LIST_FOR_EACH_ENTRY(device, &This->d3ddevice_list, struct d3d_device, ddraw_entry)
     {
@@ -1022,6 +1024,17 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
         exclusive_ddraw = ddraw;
     else if (exclusive_ddraw == ddraw)
         exclusive_ddraw = NULL;
+
+    if (ddraw->hal)
+    {
+        if (!(cooplevel & DDSCL_EXCLUSIVE))
+        {
+            ddraw_hal_show_gdi(ddraw->hal);
+            if (ddraw->primary)
+                ddraw_surface_hal_sync_front(ddraw->primary);
+        }
+        ddraw_hal_set_exclusive(ddraw->hal, !!(cooplevel & DDSCL_EXCLUSIVE));
+    }
 
     /* Store the cooperative_level */
     ddraw->cooperative_level = cooplevel;
@@ -1605,12 +1618,23 @@ static HRESULT WINAPI ddraw7_GetCaps(IDirectDraw7 *iface, DDCAPS *DriverCaps, DD
 
     if(DriverCaps)
     {
+        DDCAPS hel_caps = caps;
+
+        if (ddraw->hal && ddraw_hal_refresh(ddraw->hal))
+        {
+            caps.dwCaps |= ddraw->hal->caps;
+            caps.dwCKeyCaps |= ddraw->hal->colour_key_caps;
+            caps.dwFXCaps |= ddraw->hal->fx_caps;
+            caps.ddsCaps.dwCaps |= ddraw->hal->surface_caps;
+            caps.ddsOldCaps.dwCaps = caps.ddsCaps.dwCaps;
+        }
         DD_STRUCT_COPY_BYSIZE(DriverCaps, &caps);
         if (TRACE_ON(ddraw))
         {
             TRACE("Driver Caps :\n");
             DDRAW_dump_DDCAPS(&caps);
         }
+        caps = hel_caps;
     }
     if(HELCaps)
     {
@@ -1932,6 +1956,9 @@ static HRESULT WINAPI ddraw7_GetVerticalBlankStatus(IDirectDraw7 *iface, BOOL *s
     if(!status)
         return DDERR_INVALIDPARAMS;
 
+    if (ddraw->hal && ddraw_hal_wait_vertical_blank(ddraw->hal, DDWAITVB_I_TESTVB, status))
+        return DD_OK;
+
     wined3d_mutex_lock();
     hr = wined3d_output_get_raster_status(ddraw->wined3d_output, &raster_status);
     wined3d_mutex_unlock();
@@ -2006,6 +2033,22 @@ static HRESULT WINAPI ddraw7_GetAvailableVidMem(IDirectDraw7 *iface, DDSCAPS2 *c
         TRACE("Asked for memory with description: ");
         DDRAW_dump_DDSCAPS2(caps);
     }
+
+    if (ddraw->hal)
+    {
+        DWORD hal_total, hal_free;
+
+        if (ddraw_hal_refresh(ddraw->hal)
+                && ddraw_hal_available_memory(ddraw->hal, caps ? caps->dwCaps : 0, &hal_total, &hal_free))
+        {
+            if (total)
+                *total = hal_total;
+            if (free)
+                *free = hal_free;
+            return DD_OK;
+        }
+    }
+
     wined3d_mutex_lock();
 
     /* Todo: System memory vs local video memory vs non-local video memory
@@ -2228,9 +2271,15 @@ static HRESULT WINAPI ddraw1_FlipToGDISurface(IDirectDraw *iface)
  *****************************************************************************/
 static HRESULT WINAPI ddraw7_WaitForVerticalBlank(IDirectDraw7 *iface, DWORD Flags, HANDLE event)
 {
+    struct ddraw *ddraw = impl_from_IDirectDraw7(iface);
     static BOOL hide;
+    BOOL in_vblank;
 
     TRACE("iface %p, flags %#lx, event %p.\n", iface, Flags, event);
+
+    if (ddraw->hal && (Flags == DDWAITVB_BLOCKBEGIN || Flags == DDWAITVB_BLOCKEND)
+            && ddraw_hal_wait_vertical_blank(ddraw->hal, Flags, &in_vblank))
+        return DD_OK;
 
     /* This function is called often, so print the fixme only once */
     if(!hide)
@@ -2283,6 +2332,9 @@ static HRESULT WINAPI ddraw7_GetScanLine(IDirectDraw7 *iface, DWORD *Scanline)
     HRESULT hr;
 
     TRACE("iface %p, line %p.\n", iface, Scanline);
+
+    if (ddraw->hal && ddraw_hal_scan_line(ddraw->hal, Scanline, &hr))
+        return hr;
 
     wined3d_mutex_lock();
     hr = wined3d_output_get_raster_status(ddraw->wined3d_output, &raster_status);
@@ -5130,9 +5182,16 @@ static void CDECL device_parent_activate(struct wined3d_device_parent *device_pa
     {
         ddraw->device_state = DDRAW_DEVICE_STATE_LOST;
         exclusive_window = NULL;
+        if (ddraw->hal)
+        {
+            ddraw_hal_show_gdi(ddraw->hal);
+            ddraw_hal_set_exclusive(ddraw->hal, FALSE);
+        }
     }
     else
     {
+        if (ddraw->hal && (ddraw->cooperative_level & DDSCL_EXCLUSIVE))
+            ddraw_hal_set_exclusive(ddraw->hal, TRUE);
         InterlockedCompareExchange(&ddraw->device_state, DDRAW_DEVICE_STATE_NOT_RESTORED, DDRAW_DEVICE_STATE_LOST);
     }
 }
@@ -5184,6 +5243,22 @@ static const struct wined3d_device_parent_ops ddraw_wined3d_device_parent_ops =
     device_parent_activate,
     device_parent_texture_sub_resource_created,
 };
+
+static void ddraw_init_hal(struct ddraw *ddraw)
+{
+    struct wined3d_output_desc desc;
+    HDC dc;
+
+    /* TODO: displays away from the desktop origin take the GDI route */
+    if (FAILED(wined3d_output_get_desc(ddraw->wined3d_output, &desc))
+            || desc.desktop_rect.left || desc.desktop_rect.top)
+        return;
+    if (!(dc = CreateDCW(desc.device_name, NULL, NULL, NULL)))
+        return;
+    ddraw->hal = ddraw_hal_create(dc);
+    DeleteDC(dc);
+    TRACE("ddraw %p, hal %p.\n", ddraw, ddraw->hal);
+}
 
 HRESULT ddraw_init(struct ddraw *ddraw, DWORD flags, enum wined3d_device_type device_type)
 {
@@ -5260,5 +5335,7 @@ HRESULT ddraw_init(struct ddraw *ddraw, DWORD flags, enum wined3d_device_type de
 
     list_init(&ddraw->surface_list);
     list_init(&ddraw->d3ddevice_list);
+    if ((ddraw->flags & DDRAW_NO3D) && device_type == WINED3D_DEVICE_TYPE_HAL)
+        ddraw_init_hal(ddraw);
     return DD_OK;
 }
