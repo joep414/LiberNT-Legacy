@@ -19,6 +19,7 @@ list(APPEND SOURCE
     NonClientCaption.c
     NonClientFrameEdge.c
     NonClientHitTest.c
+    NonClientVisible.c
     PanningFeedback.c
     PreferredAppMode.c
     SettingsBorderPaint.c
