@@ -870,6 +870,13 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 }
 
 static BOOL
+ThemeDwmDrawsFrame(HWND hWnd, const WINDOWINFO *wi)
+{
+    return !(wi->dwStyle & WS_CHILD) && IsCompositionActive() &&
+           (ThemeDwmHasCaptionButtons(hWnd, wi) || GetPropW(hWnd, DWM_PROP_THEMED_FRAME) != NULL);
+}
+
+static BOOL
 ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
 {
     return !(wi->dwStyle & WS_MINIMIZE) &&
@@ -1140,7 +1147,8 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
     if (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi))
     {
         ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown);
-        return;
+        if (pcontext->hDC == NULL || IsCompositionActive())
+            return;
     }
 
     OffsetRect(&rcCurrent, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
@@ -1462,9 +1470,7 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
 
     if ((pcontext->wi.dwStyle & WS_CAPTION)==WS_CAPTION)
     {
-        if (!(pcontext->wi.dwStyle & WS_CHILD) &&
-            (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
-             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL))
+        if (ThemeDwmDrawsFrame(pcontext->hWnd, &pcontext->wi))
         {
             /* DWM GPU is the sole renderer of top-level window frames and captions.
              * Only advance prcCurrent so menu bar and scrollbars paint accurately. */
