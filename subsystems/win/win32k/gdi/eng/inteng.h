@@ -158,6 +158,13 @@ IntEngFreeClipResources(XCLIPOBJ *Clip);
 
 
 BOOL FASTCALL
+IntEngIntersectClipRect(
+    _Out_ XCLIPOBJ *pxcoDst,
+    _In_ const XCLIPOBJ *pxcoSrc,
+    _In_ const RECTL *prcl,
+    _Out_ ULONG *pcRects);
+
+BOOL FASTCALL
 IntEngTransparentBlt(SURFOBJ *Dest,
                      SURFOBJ *Source,
                      CLIPOBJ *Clip,

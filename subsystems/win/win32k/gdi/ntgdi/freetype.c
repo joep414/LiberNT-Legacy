@@ -26,6 +26,7 @@
 #include <freetype/internal/ftcalc.h> // INT_TO_FIXED
 
 #include <gdi/eng/floatobj.h>
+#include <gdi/eng/textobj.h>
 #include "font.h"
 #include "utils.h"
 
@@ -9452,6 +9453,9 @@ IntExtTextOutW(
     BOOL bVertLayout;
     FT_Vector vecEsc, vecOrient, vecGlyphOffset = { 0, 0 }, vecGlyphStep = { 0, 0 };
     FT_Pos VertStep64 = 0, VertSum64 = 0;
+    ENGP_TEXT_GLYPHS TextGlyphs = EngpTextGlyphsGdi;
+    PPDEVOBJ ppdevText;
+    ESTROBJ estro;
 
     /* Check if String is valid */
     if (Count > 0xFFFF || (Count > 0 && String == NULL))
@@ -9623,6 +9627,16 @@ IntExtTextOutW(
     bStandardSmoothing = (Cache.Hashed.Aspect.RenderMode == FT_RENDER_MODE_NORMAL &&
                           IntGetFontRenderMode(plf) == FT_RENDER_MODE_NORMAL);
 
+    ppdevText = (PPDEVOBJ)psoDest->hdev;
+    if (Count > 0)
+    {
+        TextGlyphs = EngpSelectTextGlyphs((psurf->flags & HOOK_TEXTOUT) && ppdevText != NULL &&
+                                              ppdevText->DriverFunctions.TextOut != NULL,
+                                          Cache.Hashed.Aspect.RenderMode == FT_RENDER_MODE_MONO,
+                                          bStandardSmoothing,
+                                          ppdevText ? ppdevText->devinfo.flGraphicsCaps : 0);
+    }
+
     /* Is there no transformation? */
     bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
                     (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
@@ -9743,6 +9757,23 @@ IntExtTextOutW(
     if (pdcattr->ulDirty_ & DIRTY_TEXT)
         DC_vUpdateTextBrush(dc);
 
+    if (TextGlyphs != EngpTextGlyphsGdi)
+    {
+        SIZE sizLogResPpi;
+
+        sizLogResPpi.cx = ppdevText->gdiinfo.ulLogPixelsX;
+        sizLogResPpi.cy = ppdevText->gdiinfo.ulLogPixelsY;
+        if (!ESTROBJ_bInit(&estro,
+                           Count,
+                           (FT_IS_SCALABLE(face) ? FO_TYPE_TRUETYPE : FO_TYPE_RASTER) |
+                               (TextGlyphs == EngpTextGlyphsGray16 ? FO_GRAY16 : 0),
+                           dwCodePage,
+                           sizLogResPpi))
+        {
+            TextGlyphs = EngpTextGlyphsGdi;
+        }
+    }
+
     /*
      * The main rendering loop.
      */
@@ -9846,8 +9877,49 @@ IntExtTextOutW(
             }
         }
 
+        if (TextGlyphs != EngpTextGlyphsGdi)
+        {
+            if ((maskSize.cx != 0) && (maskSize.cy != 0) &&
+                (DestRect.right > DestRect.left) && (DestRect.bottom > DestRect.top))
+            {
+                POINTL ptlOrigin, ptlPosition;
+                POINTQF ptqAdvance;
+
+                ASSERT(!bSubpixel);
+                ASSERT(realglyph->bitmap.pitch > 0);
+
+                ASSERT(MaskRect.left + (DestRect.right - DestRect.left) <= maskSize.cx);
+                ASSERT(MaskRect.top + (DestRect.bottom - DestRect.top) <= maskSize.cy);
+
+                ptlOrigin.x = realglyph->left + MaskRect.left;
+                ptlOrigin.y = -realglyph->top + MaskRect.top;
+                ptlPosition.x = (LONG)((X64 + vecGlyphOffset.x + 32) >> 6);
+                ptlPosition.y = (LONG)((Y64 - vecGlyphOffset.y + 32) >> 6);
+                ptqAdvance.x.QuadPart = (LONGLONG)realglyph->root.advance.x * (1LL << 20);
+                ptqAdvance.y.QuadPart = -(LONGLONG)realglyph->root.advance.y * (1LL << 20);
+
+                if (!ESTROBJ_bAddGlyph(&estro,
+                                       realglyph->bitmap.buffer + MaskRect.top * realglyph->bitmap.pitch + MaskRect.left,
+                                       realglyph->bitmap.pitch,
+                                       DestRect.right - DestRect.left,
+                                       DestRect.bottom - DestRect.top,
+                                       ptlOrigin,
+                                       ptlPosition,
+                                       ptqAdvance))
+                {
+                    bResult = FALSE;
+                    break;
+                }
+
+                if (lprc && (fuOptions & ETO_CLIPPED) && DestRect.right >= lprc->right)
+                {
+                    DestRect.right = lprc->right;
+                    DoBreak = TRUE;
+                }
+            }
+        }
         /* Check if the bitmap has any pixels */
-        if ((maskSize.cx != 0) && (maskSize.cy != 0))
+        else if ((maskSize.cx != 0) && (maskSize.cy != 0))
         {
             /*
              * We should create the bitmap out of the loop at the biggest possible
@@ -9960,6 +10032,39 @@ IntExtTextOutW(
         }
 
         DPRINT("New X64, New Y64: %I64d, %I64d\n", X64, Y64);
+    }
+
+    if (TextGlyphs != EngpTextGlyphsGdi)
+    {
+        if (bResult && estro.StrObj.cGlyphs != 0)
+        {
+            XCLIPOBJ xcoText;
+            ULONG cClipRects = 1;
+            CLIPOBJ *pcoText = (CLIPOBJ *)&dc->co;
+
+            ESTROBJ_vFinalize(&estro);
+            if (lprc && (fuOptions & ETO_CLIPPED))
+            {
+                if (!IntEngIntersectClipRect(&xcoText, &dc->co, lprc, &cClipRects))
+                    bResult = FALSE;
+                pcoText = (CLIPOBJ *)&xcoText;
+            }
+
+            if (bResult && cClipRects != 0 &&
+                !IntEngTextOut(psoDest,
+                               &estro,
+                               pcoText,
+                               &dc->eboText.BrushObject,
+                               &dc->eboBackground.BrushObject,
+                               &g_PointZero))
+            {
+                bResult = FALSE;
+            }
+
+            if (pcoText == (CLIPOBJ *)&xcoText)
+                IntEngFreeClipResources(&xcoText);
+        }
+        ESTROBJ_vCleanup(&estro);
     }
     /* Don't update position if String == NULL. Fixes CORE-19721. */
     if ((pdcattr->flTextAlign & TA_UPDATECP) && String)

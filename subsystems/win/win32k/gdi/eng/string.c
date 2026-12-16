@@ -1,9 +1,23 @@
-
 #include <win32k.h>
+#include "textobj.h"
 
 #define NDEBUG
 #include <debug.h>
 
+static
+PESTROBJ
+EngpEstrobjFromStrObj(
+    _In_ STROBJ *pstro)
+{
+    PESTROBJ pestro;
+
+    ASSERT(pstro != NULL);
+    pestro = CONTAINING_RECORD(pstro, ESTROBJ, StrObj);
+    ASSERT(pestro->FontObj.pvProducer == pestro);
+    ASSERT(pestro->bFinalized);
+    ASSERT(pstro->pgp == pestro->pgp);
+    return pestro;
+}
 
 BOOL
 APIENTRY
@@ -12,8 +26,18 @@ STROBJ_bEnum(
     OUT ULONG *pc,
     OUT PGLYPHPOS *ppgpos)
 {
-    // www.osr.com/ddk/graphics/gdifncs_65uv.htm
-    UNIMPLEMENTED;
+    PESTROBJ pestro = EngpEstrobjFromStrObj(pstro);
+
+    if (pestro->bEnumerated)
+    {
+        *pc = 0;
+        *ppgpos = NULL;
+        return FALSE;
+    }
+
+    pestro->bEnumerated = TRUE;
+    *pc = pstro->cGlyphs;
+    *ppgpos = pstro->pgp;
     return FALSE;
 }
 
@@ -22,9 +46,7 @@ APIENTRY
 STROBJ_dwGetCodePage(
     IN STROBJ *pstro)
 {
-    // www.osr.com/ddk/graphics/gdifncs_9jmv.htm
-    PSTRGDI pStrGdi = (PSTRGDI) pstro;
-    return pStrGdi->dwCodePage;
+    return EngpEstrobjFromStrObj(pstro)->dwCodePage;
 }
 
 VOID
@@ -32,13 +54,9 @@ APIENTRY
 STROBJ_vEnumStart(
     IN STROBJ *pstro)
 {
-    // www.osr.com/ddk/graphics/gdifncs_32uf.htm
-    UNIMPLEMENTED;
+    EngpEstrobjFromStrObj(pstro)->bEnumerated = FALSE;
 }
 
-/*
- * @unimplemented
- */
 BOOL
 APIENTRY
 STROBJ_bEnumPositionsOnly(
@@ -46,13 +64,9 @@ STROBJ_bEnumPositionsOnly(
     OUT ULONG *Count,
     OUT PGLYPHPOS *Pos)
 {
-    UNIMPLEMENTED;
-    return (BOOL) DDI_ERROR;
+    return STROBJ_bEnum(StringObj, Count, Pos);
 }
 
-/*
- * @unimplemented
- */
 BOOL
 APIENTRY
 STROBJ_bGetAdvanceWidths(
@@ -61,8 +75,19 @@ STROBJ_bGetAdvanceWidths(
     IN ULONG Count,
     OUT POINTQF *Widths)
 {
-    UNIMPLEMENTED;
-    return FALSE;
+    PESTROBJ pestro = EngpEstrobjFromStrObj(StringObj);
+    ULONG i;
+
+    if (Widths == NULL || First > StringObj->cGlyphs || Count > StringObj->cGlyphs - First)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    for (i = 0; i < Count; i++)
+        Widths[i] = pestro->pgd[First + i].ptqD;
+
+    return TRUE;
 }
 
 /*
@@ -73,8 +98,8 @@ APIENTRY
 STROBJ_fxBreakExtra(
     IN STROBJ *StringObj)
 {
-    PSTRGDI pStrGdi = (PSTRGDI) StringObj;
-    if (pStrGdi->StrObj.flAccel & SO_BREAK_EXTRA) return pStrGdi->fxBreakExtra;
+    PESTROBJ pestro = EngpEstrobjFromStrObj(StringObj);
+    if (StringObj->flAccel & SO_BREAK_EXTRA) return pestro->fxBreakExtra;
     return (FIX) 0;
 }
 
@@ -86,8 +111,8 @@ APIENTRY
 STROBJ_fxCharacterExtra(
     IN STROBJ *StringObj)
 {
-    PSTRGDI pStrGdi = (PSTRGDI) StringObj;
-    if (pStrGdi->StrObj.flAccel & SO_CHARACTER_EXTRA) return pStrGdi->fxExtra;
+    PESTROBJ pestro = EngpEstrobjFromStrObj(StringObj);
+    if (StringObj->flAccel & SO_CHARACTER_EXTRA) return pestro->fxCharacterExtra;
     return (FIX)0;
 }
 

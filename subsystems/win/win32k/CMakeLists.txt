@@ -91,6 +91,7 @@ list(APPEND SOURCE
     gdi/eng/semaphor.c
     gdi/eng/sort.c
     gdi/eng/string.c
+    gdi/eng/textout.c
     gdi/eng/stretchblt.c
     gdi/eng/surface.c
     gdi/eng/transblt.c
