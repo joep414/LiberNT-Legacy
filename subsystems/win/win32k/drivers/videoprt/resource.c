@@ -519,7 +519,7 @@ IntVideoPortMapMemory(
       {
          WARN_(VIDEOPRT, "IntVideoPortMapPhysicalMemory() failed! (0x%x)\n", NtStatus);
          if (Status)
-            *Status = NO_ERROR;
+            *Status = ERROR_NOT_ENOUGH_MEMORY;
          return NULL;
       }
       INFO_(VIDEOPRT, "Mapped user address = 0x%08x\n", MappedAddress);
@@ -542,10 +542,6 @@ IntVideoPortMapMemory(
 
    if (MappedAddress != NULL)
    {
-      if (Status)
-      {
-         *Status = NO_ERROR;
-      }
       if ((InIoSpace & VIDEO_MEMORY_SPACE_USER_MODE) == 0)
       {
          AddressMapping = ExAllocatePoolWithTag(
@@ -554,7 +550,12 @@ IntVideoPortMapMemory(
             TAG_VIDEO_PORT);
 
          if (AddressMapping == NULL)
-            return MappedAddress;
+         {
+            MmUnmapIoSpace(MappedAddress, NumberOfUchars);
+            if (Status)
+               *Status = ERROR_NOT_ENOUGH_MEMORY;
+            return NULL;
+         }
 
          RtlZeroMemory(AddressMapping, sizeof(VIDEO_PORT_ADDRESS_MAPPING));
          AddressMapping->NumberOfUchars = NumberOfUchars;
@@ -567,6 +568,8 @@ IntVideoPortMapMemory(
             &AddressMapping->List);
       }
 
+      if (Status)
+         *Status = NO_ERROR;
       return MappedAddress;
    }
 
@@ -580,10 +583,11 @@ IntVideoPortMapMemory(
    return NULL;
 }
 
-VOID NTAPI
+VP_STATUS NTAPI
 IntVideoPortUnmapMemory(
    IN PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
-   IN PVOID MappedAddress)
+   IN PVOID MappedAddress,
+   IN HANDLE ProcessHandle)
 {
    PVIDEO_PORT_ADDRESS_MAPPING AddressMapping;
    PLIST_ENTRY Entry;
@@ -608,22 +612,30 @@ IntVideoPortUnmapMemory(
             RemoveEntryList(Entry);
             ExFreePool(AddressMapping);
          }
-         return;
+         return NO_ERROR;
       }
 
       Entry = Entry->Flink;
    }
 
-   /* If there was no kernelmode mapping for the given address found we assume
-    * that the given address is a usermode mapping and try to unmap it.
-    *
-    * FIXME: Is it ok to use NtCurrentProcess?
-    */
-   Status = ZwUnmapViewOfSection(NtCurrentProcess(), MappedAddress);
+   if (MappedAddress == NULL)
+      return ERROR_INVALID_PARAMETER;
+
+   /* I/O ports are returned unmapped, and lie below any address a view can have */
+   if ((ULONG_PTR)MappedAddress <= MAXUSHORT)
+      return NO_ERROR;
+
+   if (ProcessHandle == NULL)
+      ProcessHandle = NtCurrentProcess();
+
+   Status = ZwUnmapViewOfSection(ProcessHandle, MappedAddress);
    if (!NT_SUCCESS(Status))
    {
-      WARN_(VIDEOPRT, "Warning: Mapping for address 0x%p not found!\n", MappedAddress);
+      WARN_(VIDEOPRT, "Warning: Mapping for address 0x%p not found! (0x%x)\n", MappedAddress, Status);
+      return ERROR_INVALID_PARAMETER;
    }
+
+   return NO_ERROR;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -661,7 +673,8 @@ VideoPortFreeDeviceBase(
    TRACE_(VIDEOPRT, "VideoPortFreeDeviceBase\n");
    IntVideoPortUnmapMemory(
       VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension),
-      MappedAddress);
+      MappedAddress,
+      NULL);
 }
 
 /*
@@ -699,7 +712,7 @@ VideoPortMapMemory(
    OUT PVOID *VirtualAddress)
 {
    PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension;
-   NTSTATUS Status;
+   VP_STATUS Status;
 
    TRACE_(VIDEOPRT, "VideoPortMapMemory\n");
    INFO_(VIDEOPRT, "- *VirtualAddress: 0x%x\n", *VirtualAddress);
@@ -726,13 +739,12 @@ VideoPortUnmapMemory(
    IN PVOID VirtualAddress,
    IN HANDLE ProcessHandle)
 {
-   TRACE_(VIDEOPRT, "VideoPortFreeDeviceBase\n");
+   TRACE_(VIDEOPRT, "VideoPortUnmapMemory\n");
 
-   IntVideoPortUnmapMemory(
+   return IntVideoPortUnmapMemory(
       VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension),
-      VirtualAddress);
-
-   return NO_ERROR;
+      VirtualAddress,
+      ProcessHandle);
 }
 
 /**
