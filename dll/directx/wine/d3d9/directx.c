@@ -266,6 +266,9 @@ static HRESULT WINAPI d3d9_CheckDeviceType(IDirect3D9Ex *iface, UINT adapter, D3
     if (!windowed && display_format != D3DFMT_X8R8G8B8 && display_format != D3DFMT_R5G6B5)
         return WINED3DERR_NOTAVAILABLE;
 
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     wined3d_mutex_lock();
     hr = wined3d_check_device_type(d3d9->wined3d, d3d9->wined3d_outputs[output_idx],
             wined3d_device_type_from_d3d(device_type), wined3dformat_from_d3dformat(display_format),
@@ -333,6 +336,9 @@ static HRESULT WINAPI d3d9_CheckDeviceFormat(IDirect3D9Ex *iface, UINT adapter, 
             return WINED3DERR_INVALIDCALL;
     }
 
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     wined3d_mutex_lock();
     wined3d_adapter = wined3d_output_get_adapter(d3d9->wined3d_outputs[output_idx]);
     if (format == D3DFMT_RESZ && resource_type == D3DRTYPE_SURFACE && usage == D3DUSAGE_RENDERTARGET)
@@ -381,6 +387,9 @@ static HRESULT WINAPI d3d9_CheckDeviceMultiSampleType(IDirect3D9Ex *iface, UINT 
     }
 #endif
 
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     wined3d_mutex_lock();
     wined3d_adapter = wined3d_output_get_adapter(d3d9->wined3d_outputs[output_idx]);
     hr = wined3d_check_device_multisample_type(wined3d_adapter,
@@ -408,6 +417,9 @@ static HRESULT WINAPI d3d9_CheckDepthStencilMatch(IDirect3D9Ex *iface, UINT adap
     if (output_idx >= d3d9->wined3d_output_count)
         return D3DERR_INVALIDCALL;
 
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     wined3d_mutex_lock();
     wined3d_adapter = wined3d_output_get_adapter(d3d9->wined3d_outputs[output_idx]);
     hr = wined3d_check_depth_stencil_match(wined3d_adapter,
@@ -431,6 +443,9 @@ static HRESULT WINAPI d3d9_CheckDeviceFormatConversion(IDirect3D9Ex *iface, UINT
     output_idx = adapter;
     if (output_idx >= d3d9->wined3d_output_count)
         return D3DERR_INVALIDCALL;
+
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
 
     if (src_format == dst_format)
         return S_OK;
@@ -462,6 +477,9 @@ static HRESULT WINAPI d3d9_GetDeviceCaps(IDirect3D9Ex *iface, UINT adapter, D3DD
         return D3DERR_INVALIDCALL;
 
     memset(caps, 0, sizeof(*caps));
+
+    if (!d3d9_device_type_available(d3d9, device_type))
+        return D3DERR_NOTAVAILABLE;
 
     wined3d_mutex_lock();
     wined3d_adapter = wined3d_output_get_adapter(d3d9->wined3d_outputs[output_idx]);
@@ -710,6 +728,11 @@ static const struct IDirect3D9ExVtbl d3d9_vtbl =
     d3d9_GetAdapterLUID,
 };
 
+BOOL d3d9_device_type_available(const struct d3d9 *d3d9, D3DDEVTYPE device_type)
+{
+    return device_type != D3DDEVTYPE_HAL || !d3d9->no_hal;
+}
+
 BOOL d3d9_init(struct d3d9 *d3d9, BOOL extended, BOOL d3d9on12)
 {
     DWORD flags = WINED3D_PRESENT_CONVERSION | WINED3D_HANDLE_RESTORE | WINED3D_PIXEL_CENTER_INTEGER
@@ -718,6 +741,7 @@ BOOL d3d9_init(struct d3d9 *d3d9, BOOL extended, BOOL d3d9on12)
             | WINED3D_NORMALIZED_DEPTH_BIAS | WINED3D_NO_DRAW_INDIRECT;
     unsigned int adapter_idx, output_idx, adapter_count, output_count = 0;
     struct wined3d_adapter *wined3d_adapter;
+    struct wined3d_caps caps;
 
     if (extended)
         flags |= WINED3D_RESTORE_MODE_ON_ACTIVATE;
@@ -761,6 +785,8 @@ BOOL d3d9_init(struct d3d9 *d3d9, BOOL extended, BOOL d3d9on12)
         }
     }
 
+    d3d9->no_hal = FAILED(wined3d_get_device_caps(wined3d_get_adapter(d3d9->wined3d, WINED3DADAPTER_DEFAULT),
+            WINED3D_DEVICE_TYPE_HAL, &caps)) || !(caps.ddraw_caps.caps & WINEDDCAPS_3D);
     wined3d_mutex_unlock();
     d3d9->extended = extended;
     d3d9->d3d9on12 = d3d9on12;

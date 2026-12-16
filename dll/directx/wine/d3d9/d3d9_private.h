@@ -68,6 +68,7 @@ struct d3d9
     struct wined3d *wined3d;
     struct wined3d_output **wined3d_outputs;
     unsigned int wined3d_output_count;
+    BOOL no_hal;
     BOOL extended;
     BOOL d3d9on12;
     IUnknown *d3d12_device;
@@ -75,6 +76,7 @@ struct d3d9
 
 void d3d9_caps_from_wined3dcaps(const struct d3d9 *d3d9, unsigned int adapter_ordinal,
         D3DCAPS9 *caps, const struct wined3d_caps *wined3d_caps);
+BOOL d3d9_device_type_available(const struct d3d9 *d3d9, D3DDEVTYPE device_type);
 BOOL d3d9_init(struct d3d9 *d3d9, BOOL extended, BOOL d3d9on12);
 
 struct fvf_declaration

@@ -5144,6 +5144,9 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
             || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow)))
         return D3DERR_INVALIDCALL;
 
+    if (!d3d9_device_type_available(parent, device_type))
+        return D3DERR_NOTAVAILABLE;
+
     if (mode)
         FIXME("Ignoring display mode.\n");
 
