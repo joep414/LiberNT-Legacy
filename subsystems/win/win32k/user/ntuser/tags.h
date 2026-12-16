@@ -75,6 +75,8 @@
 #define GDITAG_MDEV                      'vdmG'
 #define GDITAG_SURFACE_REDIRECTION       'drsG'
 #define GDITAG_PDEV                      'veDG'
+#define GDITAG_VIDMEM                    'mvDG'
+#define GDITAG_DDRAW                     'ddDG'
 #define GDITAG_HGLYPH_ARRAY              'mfdG'
 #define GDITAG_DRVSUP                    'srdG'
 #define GDITAG_CLIPOBJ                   'vrdG'

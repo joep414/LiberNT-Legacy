@@ -305,6 +305,17 @@ IntCreateCompatibleBitmap(
     if (Dc->dctype != DCTYPE_MEMORY)
     {
         PSURFACE psurf;
+        BOOLEAN bFailed;
+
+        Bmp = DEVBMP_hbmCreateCompatible(Dc->ppdev,
+                                         abs(Width),
+                                         abs(Height),
+                                         BitmapFormat((Planes ? Planes : 1) *
+                                                      (Bpp ? Bpp : Dc->ppdev->gdiinfo.cBitsPixel),
+                                                      BI_RGB),
+                                         &bFailed);
+        if (Bmp != NULL || bFailed)
+            return Bmp;
 
         Bmp = GreCreateBitmap(abs(Width),
                               abs(Height),
@@ -343,6 +354,17 @@ IntCreateCompatibleBitmap(
         if (Count == sizeof(BITMAP))
         {
             PSURFACE psurfBmp;
+            BOOLEAN bFailed;
+
+            Bmp = DEVBMP_hbmCreateCompatible(Dc->ppdev,
+                                             abs(Width),
+                                             abs(Height),
+                                             BitmapFormat((Planes ? Planes : 1) *
+                                                          (Bpp ? Bpp : dibs.dsBm.bmBitsPixel),
+                                                          BI_RGB),
+                                             &bFailed);
+            if (Bmp != NULL || bFailed)
+                return Bmp;
 
             Bmp = GreCreateBitmap(abs(Width),
                           abs(Height),
@@ -572,7 +594,8 @@ NtGdiGetBitmapBits(
     ULONG cjBuffer,
     OUT OPTIONAL PBYTE pUnsafeBits)
 {
-    PSURFACE psurf;
+    PSURFACE psurf, psurfBits;
+    PPDEVOBJ ppdevLocked;
     ULONG cjSize;
     LONG ret = 0;
 
@@ -605,11 +628,18 @@ NtGdiGetBitmapBits(
     /* Don't copy more bytes than the buffer has */
     cjBuffer = min(cjBuffer, cjSize);
 
+    psurfBits = DEVBMP_psurfAcquireBits(psurf, TRUE, &ppdevLocked);
+    if (psurfBits == NULL)
+    {
+        SURFACE_ShareUnlockSurface(psurf);
+        return 0;
+    }
+
     // FIXME: Use MmSecureVirtualMemory
     _SEH2_TRY
     {
         ProbeForWrite(pUnsafeBits, cjBuffer, 1);
-        ret = UnsafeGetBitmapBits(psurf, cjBuffer, pUnsafeBits);
+        ret = UnsafeGetBitmapBits(psurfBits, cjBuffer, pUnsafeBits);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -617,6 +647,7 @@ NtGdiGetBitmapBits(
     }
     _SEH2_END
 
+    DEVBMP_bReleaseBits(psurf, psurfBits, FALSE, ppdevLocked);
     SURFACE_ShareUnlockSurface(psurf);
 
     return ret;
@@ -630,7 +661,8 @@ NtGdiSetBitmapBits(
     IN PBYTE pUnsafeBits)
 {
     LONG ret = 0;
-    PSURFACE psurf;
+    PSURFACE psurf, psurfBits;
+    PPDEVOBJ ppdevLocked;
 
     if (pUnsafeBits == NULL || Bytes == 0)
     {
@@ -665,16 +697,26 @@ NtGdiSetBitmapBits(
                        (ULONG)psurf->SurfObj.sizlBitmap.cy);
     ret = Bytes;
 
+    psurfBits = DEVBMP_psurfAcquireBits(psurf, TRUE, &ppdevLocked);
+    if (psurfBits == NULL)
+    {
+        SURFACE_ShareUnlockSurface(psurf);
+        return 0;
+    }
+    psurfBits->flags |= API_BITMAP;
+
     _SEH2_TRY
     {
         ProbeForRead(pUnsafeBits, Bytes, 1);
-        UnsafeSetBitmapBits(psurf, Bytes, pUnsafeBits);
+        UnsafeSetBitmapBits(psurfBits, Bytes, pUnsafeBits);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
     }
     _SEH2_END
 
+    if (!DEVBMP_bReleaseBits(psurf, psurfBits, TRUE, ppdevLocked))
+        ret = 0;
     SURFACE_ShareUnlockSurface(psurf);
 
     return ret;
@@ -730,7 +772,9 @@ FASTCALL
 BITMAP_CopyBitmap(HBITMAP hBitmap)
 {
     HBITMAP hbmNew;
-    SURFACE *psurfSrc, *psurfNew;
+    SURFACE *psurfSrc, *psurfNew, *psurfBits;
+    PPDEVOBJ ppdevLocked;
+    FLONG flags;
 
     /* Fail, if no source bitmap is given */
     if (hBitmap == NULL) return 0;
@@ -742,15 +786,25 @@ BITMAP_CopyBitmap(HBITMAP hBitmap)
         return 0;
     }
 
+    psurfBits = DEVBMP_psurfAcquireBits(psurfSrc, TRUE, &ppdevLocked);
+    if (psurfBits == NULL)
+    {
+        SURFACE_ShareUnlockSurface(psurfSrc);
+        return 0;
+    }
+    flags = psurfSrc->flags;
+    if (psurfBits != psurfSrc)
+        flags &= ~(HOOK_FLAGS | DRIVER_CREATED_SURFACE);
+
     /* Allocate a new bitmap with the same dimensions as the source bmp */
-    hbmNew = GreCreateBitmapEx(psurfSrc->SurfObj.sizlBitmap.cx,
-                               psurfSrc->SurfObj.sizlBitmap.cy,
-                               abs(psurfSrc->SurfObj.lDelta),
-                               psurfSrc->SurfObj.iBitmapFormat,
-                               psurfSrc->SurfObj.fjBitmap & BMF_TOPDOWN,
-                               psurfSrc->SurfObj.cjBits,
+    hbmNew = GreCreateBitmapEx(psurfBits->SurfObj.sizlBitmap.cx,
+                               psurfBits->SurfObj.sizlBitmap.cy,
+                               abs(psurfBits->SurfObj.lDelta),
+                               psurfBits->SurfObj.iBitmapFormat,
+                               psurfBits->SurfObj.fjBitmap & BMF_TOPDOWN,
+                               psurfBits->SurfObj.cjBits,
                                NULL,
-                               psurfSrc->flags);
+                               flags);
 
     if (hbmNew)
     {
@@ -760,7 +814,7 @@ BITMAP_CopyBitmap(HBITMAP hBitmap)
         {
             /* Copy the bitmap bits to the new bitmap buffer */
             RtlCopyMemory(psurfNew->SurfObj.pvBits,
-                          psurfSrc->SurfObj.pvBits,
+                          psurfBits->SurfObj.pvBits,
                           psurfNew->SurfObj.cjBits);
 
 
@@ -779,6 +833,7 @@ BITMAP_CopyBitmap(HBITMAP hBitmap)
     }
 
     /* Unlock the source bitmap and return the handle of the new bitmap */
+    DEVBMP_bReleaseBits(psurfSrc, psurfBits, FALSE, ppdevLocked);
     SURFACE_ShareUnlockSurface(psurfSrc);
     return hbmNew;
 }

@@ -539,6 +539,39 @@ DC_vUpdateDC(PDC pdc)
     CLIPPING_UpdateGCRegion(pdc);
 }
 
+static
+HSEMAPHORE
+DC_hsemBlitLock(
+    _In_ PDC pdc);
+
+static
+VOID
+DC_vAcquireBlitLock(
+    _In_ PDC pdc)
+{
+    HSEMAPHORE hsem = DC_hsemBlitLock(pdc);
+
+    if (hsem == NULL)
+        return;
+    EngAcquireSemaphore(hsem);
+    if (pdc->dctype != DCTYPE_DIRECT && DC_hsemBlitLock(pdc) != hsem)
+        EngReleaseSemaphore(hsem);
+}
+
+static
+HSEMAPHORE
+DC_hsemBlitLock(
+    _In_ PDC pdc)
+{
+    PSURFACE psurf = pdc->dclevel.pSurface;
+
+    if (pdc->dctype == DCTYPE_DIRECT)
+        return pdc->ppdev->hsemDevLock;
+    if (psurf != NULL && DEVBMP_bIsDriverBitmap(psurf))
+        return ((PPDEVOBJ)psurf->SurfObj.hdev)->hsemDevLock;
+    return NULL;
+}
+
 /* Prepare a blit for up to 2 DCs */
 /* rc1 and rc2 are the rectangles where we want to draw or
  * from where we take pixels. */
@@ -570,8 +603,7 @@ DC_vPrepareDCsForBlit(
     /* Lock them in good order */
     if (pdcSrc)
     {
-        if((ULONG_PTR)pdcDest->ppdev->hsemDevLock >=
-           (ULONG_PTR)pdcSrc->ppdev->hsemDevLock)
+        if ((ULONG_PTR)DC_hsemBlitLock(pdcDest) >= (ULONG_PTR)DC_hsemBlitLock(pdcSrc))
         {
             pdcFirst = pdcDest;
             prcFirst = rcDest;
@@ -598,10 +630,9 @@ DC_vPrepareDCsForBlit(
         CLIPPING_UpdateGCRegion(pdcDest);
 
     /* Lock and update first DC */
+    DC_vAcquireBlitLock(pdcFirst);
     if (pdcFirst->dctype == DCTYPE_DIRECT)
     {
-        EngAcquireSemaphore(pdcFirst->ppdev->hsemDevLock);
-
         /* Update surface if needed — but never for a DC_REDIRECTION DC, whose
          * surface is deliberately a composition backing, not the PDEV primary. */
         if (pdcFirst->ppdev->pSurface != pdcFirst->dclevel.pSurface &&
@@ -642,10 +673,9 @@ DC_vPrepareDCsForBlit(
         return;
 
     /* Lock and update second DC */
+    DC_vAcquireBlitLock(pdcSecond);
     if (pdcSecond->dctype == DCTYPE_DIRECT)
     {
-        EngAcquireSemaphore(pdcSecond->ppdev->hsemDevLock);
-
         /* Update surface if needed — but never for a DC_REDIRECTION DC. */
         if (pdcSecond->ppdev->pSurface != pdcSecond->dclevel.pSurface &&
             !(pdcSecond->fs & DC_REDIRECTION))
@@ -675,6 +705,8 @@ static VOID
 FASTCALL
 DC_vFinishBlitInternal(PDC pdc1, PDC pdc2, BOOL WriteDest)
 {
+    HSEMAPHORE hsem;
+
     /* The first DC is the destination. Reading a redirected source (for
      * example GetPixel or a capture into a memory DC) does not change that
      * window and must not wake the compositor.
@@ -697,6 +729,10 @@ DC_vFinishBlitInternal(PDC pdc1, PDC pdc2, BOOL WriteDest)
             MouseSafetyOnDrawEnd(pdc1->ppdev, WriteDest);
         EngReleaseSemaphore(pdc1->ppdev->hsemDevLock);
     }
+    else if ((hsem = DC_hsemBlitLock(pdc1)) != NULL)
+    {
+        EngReleaseSemaphore(hsem);
+    }
 #if DBG
     pdc1->fs &= ~DC_PREPARED;
 #endif
@@ -708,6 +744,10 @@ DC_vFinishBlitInternal(PDC pdc1, PDC pdc2, BOOL WriteDest)
             if (!(pdc2->fs & DC_REDIRECTION))
                 MouseSafetyOnDrawEnd(pdc2->ppdev, FALSE);
             EngReleaseSemaphore(pdc2->ppdev->hsemDevLock);
+        }
+        else if ((hsem = DC_hsemBlitLock(pdc2)) != NULL)
+        {
+            EngReleaseSemaphore(hsem);
         }
 #if DBG
         pdc2->fs &= ~DC_PREPARED;

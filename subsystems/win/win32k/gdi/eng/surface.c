@@ -178,11 +178,15 @@ SURFACE_vCleanup(PVOID ObjectBody)
 {
     PSURFACE psurf = (PSURFACE)ObjectBody;
     SURFOBJ *pso = &psurf->SurfObj;
-    PVOID pvBits = psurf->SurfObj.pvBits;
+    PVOID pvBits;
 
     if (psurf->flags & REDIRECTION_SURFACE)
     {
         SURFACE_vDeleteRedirection(psurf);
+    }
+    else if (DEVBMP_bDelete(psurf))
+    {
+        ASSERT(pso->dhsurf == NULL);
     }
     else if ((psurf->flags & DRIVER_CREATED_SURFACE) &&
              (pso->dhsurf != NULL) && (pso->hdev != NULL))
@@ -196,6 +200,8 @@ SURFACE_vCleanup(PVOID ObjectBody)
 
         pso->dhsurf = NULL;
     }
+
+    pvBits = psurf->SurfObj.pvBits;
 
     /* Check if the surface has bits */
     if (pvBits)
