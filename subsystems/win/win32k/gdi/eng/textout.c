@@ -65,7 +65,7 @@ ESTROBJ_bInit(
 
     RtlZeroMemory(pestro, sizeof(*pestro));
 
-    if (cGlyphsMax > ((SIZE_T)-1) / sizeof(GLYPHDATA))
+    if ((SIZE_T)cGlyphsMax > ((SIZE_T)-1) / sizeof(GLYPHDATA))
         return FALSE;
 
     pestro->pgp = ExAllocatePoolWithTag(PagedPool, cGlyphsMax * sizeof(GLYPHPOS), GDITAG_TEXT);
