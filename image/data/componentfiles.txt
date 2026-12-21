@@ -66,6 +66,7 @@ windows/inf/defltwk.inf
 windows/inf/disk.inf
 windows/inf/display.inf
 windows/inf/fdc.inf
+windows/inf/flpydisk.inf
 windows/inf/hal.inf
 windows/inf/hdaudbus.inf
 windows/inf/hdaudio.inf

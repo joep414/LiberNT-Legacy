@@ -61,6 +61,7 @@ option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_COMPOSITION "Build native window surface tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
+option(HOST_TEST_FDC "Build native floppy controller driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
 option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
@@ -180,6 +181,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BEEP)
     add_subdirectory(beep)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FDC)
+    add_subdirectory(fdc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RAMDISK)
