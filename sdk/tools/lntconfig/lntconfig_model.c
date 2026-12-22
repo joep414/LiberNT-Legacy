@@ -85,6 +85,8 @@ static const char *canonical_value(const Option *o, const char *value)
         return "profile_raspberry";
     if (strcmp(o->key, "PROFILE_AMD64") == 0 && strcmp(value, "lattepandamu") == 0)
         return "generic";
+    if (strcmp(o->key, "PROFILE_I386") == 0 && strcmp(value, "quark") == 0)
+        return "generic";
     return value;
 }
 

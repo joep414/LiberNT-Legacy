@@ -3,12 +3,7 @@ config PROFILE_I386
     type choice
     var LNTCONFIG_PROFILE
     value generic "Generic i386"
-    value quark   "Intel Quark X1000 (i586)"
     default generic
     depends ARCH=i386
     help
       Generic builds the standard PC target.
-
-      Intel Quark X1000 builds the PC target for the Pentium (i586)
-      instruction set, without CMOV, MMX or SSE, scheduled for the
-      Lakemont core.

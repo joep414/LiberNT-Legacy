@@ -421,6 +421,8 @@ int lntconfig_self_test(void)
     expect(&test, profile_arm64->nvalues == 2, "ARM64 exposes generic and one combined Raspberry Pi profile");
     set_config_value("PROFILE_ARM64=rpi3");
     expect_string(&test, profile_arm64->value, "profile_raspberry", "command-line settings migrate the old Raspberry Pi 3 selection");
+    set_config_value("PROFILE_I386=quark");
+    expect_string(&test, profile_i386->value, "generic", "command-line settings migrate the removed Intel Quark X1000 selection");
     set_config_value("ARCH=arm64");
     expect_string(&test, arch->value, "arm64", "validated settings update cache values");
     set_config_value("ARCH=amd64");

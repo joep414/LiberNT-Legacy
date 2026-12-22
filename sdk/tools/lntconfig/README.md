@@ -166,7 +166,8 @@ builds the Tegra drivers and
 the Switch SD card, and `profile_macbook_m3`, displayed as **MacBook (Apple
 M3)**, builds the Apple silicon drivers. The CYW43xx Wi-Fi driver serves both
 the Raspberry Pi and Apple silicon profiles. AMD64 has only the `generic`
-profile; saved `lattepandamu` selections migrate to it.
+profile; saved `lattepandamu` selections migrate to it. Saved i386 `quark`
+selections migrate to the generic i386 profile, which builds for the Pentium.
 On AMD64 and with the Raspberry Pi profile, enabling HTTP boot from the
 `Boot options` menu adds HTTP boot to the boot manager's startup options and
 packages the external UEFI network stack. Generic builds keep the Raspberry Pi, Tegra and Apple
