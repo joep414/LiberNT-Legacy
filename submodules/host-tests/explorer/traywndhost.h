@@ -62,7 +62,18 @@ inline int HostIntrinsic_InterlockedDecrement(long volatile *Addend)
     return __atomic_sub_fetch(Addend, 1, __ATOMIC_SEQ_CST);
 }
 
-static int HostVscwprintf(const wchar_t *, va_list) { return -1; }
+static int HostVscwprintf(const wchar_t *Format, va_list Arguments)
+{
+    static wchar_t Buffer[0x1000];
+    va_list Copy;
+    int Length;
+
+    va_copy(Copy, Arguments);
+    Length = _vsnwprintf(Buffer, sizeof(Buffer) / sizeof(Buffer[0]), Format, Copy);
+    va_end(Copy);
+    return Length;
+}
+
 static int HostVscprintf(const char *, va_list) { return -1; }
 static int HostVswprintf(wchar_t *Buffer, const wchar_t *Format, va_list Arguments)
 {

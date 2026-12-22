@@ -53,6 +53,15 @@ class COperationsProgressDialog :
     CComPtr<ITaskbarList3> m_Taskbar;
     CComPtr<IUnknown> m_Site;
     DWORD m_InitFlags;
+    BOOL m_GraphDrawn;
+    UINT m_GraphPercent, m_GraphHistoryCount, m_GraphHistoryNext;
+    PDMODE m_GraphMode;
+    PDOPSTATUS m_GraphStatus;
+    BOOL m_ViewShown, m_EstimateShown;
+    CStringW m_TimeShown;
+    ULONGLONG m_TaskbarTime;
+    UINT m_TaskbarPercent;
+    TBPFLAG m_TaskbarState;
 
     struct ProgressView
     {
@@ -67,7 +76,10 @@ class COperationsProgressDialog :
         CStringW Title, Lines[3], CancelText, Source, Target, Item;
     };
 
+    ProgressView m_Shown;
+
     static DWORD WINAPI ThreadProc(void *parameter);
+    static BOOL SameContent(const ProgressView &first, const ProgressView &second);
     static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
     HRESULT Start(HWND owner, DWORD flags, BOOL modern);
     void Notify();
@@ -76,10 +88,12 @@ class COperationsProgressDialog :
     void LayoutLocations(const ProgressView &view, const CStringW &prefix, BOOL source, BOOL target);
     void Refresh(const ProgressView &view);
     void Refresh();
+    void RefreshTaskbar(TBPFLAG state, ULONGLONG points, ULONGLONG total);
     void ApplyTheme();
     UINT Glyph(UINT id) const;
     void PaintGraph(HDC dc, RECT rect, const ProgressView &view);
     void PaintButton(DRAWITEMSTRUCT *draw, const ProgressView &view);
+    void PaintItem(DRAWITEMSTRUCT *draw, const ProgressView &view);
     void Pause(BOOL paused);
     ULONGLONG Elapsed() const;
     ULONGLONG Remaining() const;
