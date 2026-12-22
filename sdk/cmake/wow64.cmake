@@ -207,6 +207,7 @@ get_filename_component(_wow64_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_
 set(_wow64_i386_cmake_args
     -DARCH:STRING=i386
     -DOARCH:STRING=i686
+    -DI386_SSE2:BOOL=TRUE
     -DENABLE_WOW64:BOOL=OFF
     -DWOW64_I386_RUNTIME:BOOL=ON
     -DNVS:BOOL=ON

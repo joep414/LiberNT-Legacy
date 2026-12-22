@@ -1,11 +1,11 @@
 
 if(ARCH STREQUAL "i386")
-    set(I386_SSE2 TRUE CACHE BOOL
+    set(I386_SSE2 FALSE CACHE BOOL
     "Build the components that cannot choose between SSE2 and x87 code at run time with SSE2.")
 endif()
 
 if(ARCH STREQUAL "i386")
-    set(OARCH "i686" CACHE STRING
+    set(OARCH "pentium" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
      pentium, i686, pentium4")
 elseif(ARCH STREQUAL "amd64")
