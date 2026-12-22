@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <winuser.h>
 #include <d3d11.h>
+#include "slotcall.h"
 
 #define SINK_WINDOWS 2
 
@@ -33,8 +34,6 @@ static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0
 static const GUID IID_VisualPartner = {0x2c4eef28, 0x1bc0, 0x4736, {0xb7, 0xdd, 0xb6, 0x26, 0x92, 0xf9, 0xbd, 0x67}};
 
 /* Slots of the composition interfaces, whose declarations are for C++ only */
-#define CALL(Object, Slot, ...) \
-    ((HRESULT (STDMETHODCALLTYPE *)(void *, ...))(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
 #define CALL_FLOAT(Object, Slot, Value) \
     ((HRESULT (STDMETHODCALLTYPE *)(void *, FLOAT))(*(void ***)(Object))[Slot])(Object, Value)
 #define CALL_DATA(Object, Slot, Data) \
@@ -358,8 +357,8 @@ static void CheckMouse(int Line, HWND Window, UINT Message, WPARAM wParam, int X
     ok_(__FILE__, Line)(Records[0].Window == Window && Records[0].Message == Message, "%s got %x\n", Name(Records[0].Window),
                         Records[0].Message);
     ok_(__FILE__, Line)(Records[0].wParam == wParam, "got wParam %Ix\n", Records[0].wParam);
-    ok_(__FILE__, Line)(Records[0].lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix, not %Ix\n", Records[0].lParam,
-                        MAKELPARAM(Pt.x, Pt.y));
+    ok_(__FILE__, Line)(Records[0].lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %lx, not %lx\n", (ULONG)Records[0].lParam,
+                        (ULONG)MAKELPARAM(Pt.x, Pt.y));
 }
 
 static void Test_MouseMessages(void)
@@ -410,7 +409,7 @@ static void CheckPointer(int Line, HWND Window, UINT Message, POINTER_FLAGS Flag
     ClientToScreen(Main, &Pt);
     ok_(__FILE__, Line)(Record->Window == Window && Record->Message == Message, "%s got %x\n", Name(Record->Window),
                         Record->Message);
-    ok_(__FILE__, Line)(Record->lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix\n", Record->lParam);
+    ok_(__FILE__, Line)(Record->lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %lx\n", (ULONG)Record->lParam);
     ok_(__FILE__, Line)(GET_POINTERID_WPARAM(Record->wParam) == 1, "got pointer %u\n", GET_POINTERID_WPARAM(Record->wParam));
     ok_(__FILE__, Line)((SHORT)HIWORD(Record->wParam) == (SHORT)(Data ? Data : LOWORD(Flags)), "got wParam %Ix\n", Record->wParam);
     ok_(__FILE__, Line)(Record->HasPointer, "no pointer information\n");

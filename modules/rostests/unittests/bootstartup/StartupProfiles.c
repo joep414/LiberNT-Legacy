@@ -5,7 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Joseph Poma <jpoma128@outlook.com>
  */
 
+#define WIN32_NO_STATUS
 #include <apitest.h>
+#include <ndk/ntndk.h>
 #include <ntstrsafe.h>
 #include <libernt/kdboot.h>
 #include <blstartup.h>

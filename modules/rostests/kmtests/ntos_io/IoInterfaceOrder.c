@@ -758,9 +758,13 @@ SetStateAsAnonymous(
     _In_ PUNICODE_STRING Link,
     _In_ BOOLEAN Enable)
 {
+    NTSTATUS (NTAPI *Impersonate)(HANDLE) = KmtGetSystemRoutineAddress(L"ZwImpersonateAnonymousToken");
     NTSTATUS Status;
 
-    Status = ZwImpersonateAnonymousToken(ZwCurrentThread());
+    if (skip(Impersonate != NULL, "ZwImpersonateAnonymousToken is not exported\n"))
+        return IoSetDeviceInterfaceState(Link, Enable);
+
+    Status = Impersonate(ZwCurrentThread());
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) return Status;
 
