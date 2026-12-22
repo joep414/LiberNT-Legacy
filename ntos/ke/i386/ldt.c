@@ -135,7 +135,7 @@ BOOLEAN PspIsDescriptorValid(PLDT_ENTRY ldt_entry)
   if(!ldt_entry->HighWord.Bits.Pres) return TRUE;
 
   Base=ldt_entry->BaseLow | (ldt_entry->HighWord.Bytes.BaseMid << 16) |
-             (ldt_entry->HighWord.Bytes.BaseHi << 24);
+             ((ULONG)ldt_entry->HighWord.Bytes.BaseHi << 24);
 
   SegLimit=ldt_entry->LimitLow |
                  (ldt_entry->HighWord.Bits.LimitHi << 16);
@@ -186,7 +186,7 @@ NtSetLdtEntries (ULONG Selector1,
   LdtDescriptor = (PUSHORT) &PsGetCurrentProcess()->Pcb.LdtDescriptor;
   LdtBase = LdtDescriptor[1] |
                   ((LdtDescriptor[2] & 0xff) << 16) |
-                  ((LdtDescriptor[3] & ~0xff) << 16);
+                  ((ULONG)(LdtDescriptor[3] & ~0xff) << 16);
   LdtLimit = LdtDescriptor[0] |
                    ((LdtDescriptor[3] & 0xf) << 16);
 
