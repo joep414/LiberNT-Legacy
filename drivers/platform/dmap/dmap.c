@@ -68,7 +68,7 @@ DmapUnmapLocked(
     KAPC_STATE ApcState;
     PDMAP_BAR Bar;
 
-    ASSERT(ExIsFastMutexOwner(&DmapLock));
+    ASSERT(DmapLock.Owner == KeGetCurrentThread());
     if (Mapping->UserVa == NULL)
         return;
 
