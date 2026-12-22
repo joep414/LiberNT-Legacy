@@ -64,3 +64,13 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/floatobj.h
+    FUNCTIONS FLOATOBJ_GetFix FLOATOBJ_IsLong)
+add_executable(win32k_floatobj_shift t_floatobj_shift.c ${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h)
+target_compile_options(win32k_floatobj_shift PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined)
+target_link_options(win32k_floatobj_shift PRIVATE -fsanitize=undefined)
+target_include_directories(win32k_floatobj_shift PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+foreach(_case is_long fix fix_tiny)
+    add_test(NAME win32k.floatobj_shift_${_case} COMMAND win32k_floatobj_shift ${_case})
+endforeach()
