@@ -22,4 +22,6 @@
 #define PCI_SUBCLASS_VID_VGA_CTLR   0x00
 #define PCI_SUBCLASS_VID_3D_CTLR    0x02
 
+#define ASSERT(Expression) ok((Expression), "%s\n", #Expression)
+
 #include <pcipolicy.h>
