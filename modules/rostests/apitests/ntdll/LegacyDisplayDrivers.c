@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that the VGA and VESA display drivers are not installed
+ * PURPOSE:     Test which VGA and VESA display drivers are installed
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -21,9 +21,15 @@ QueryFile(PCWSTR Name)
 
 START_TEST(LegacyDisplayDrivers)
 {
+#ifdef _M_IX86
+    const NTSTATUS VgaStatus = STATUS_SUCCESS;
+#else
+    const NTSTATUS VgaStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+#endif
+
     ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\videoprt.sys"), STATUS_SUCCESS);
-    ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\vga.sys"), STATUS_OBJECT_NAME_NOT_FOUND);
-    ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\vgapnp.sys"), STATUS_OBJECT_NAME_NOT_FOUND);
+    ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\vga.sys"), VgaStatus);
+    ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\vgapnp.sys"), VgaStatus);
     ok_hex(QueryFile(L"\\SystemRoot\\System32\\drivers\\bochsmp.sys"), STATUS_OBJECT_NAME_NOT_FOUND);
-    ok_hex(QueryFile(L"\\SystemRoot\\System32\\vgaddi.dll"), STATUS_OBJECT_NAME_NOT_FOUND);
+    ok_hex(QueryFile(L"\\SystemRoot\\System32\\vgaddi.dll"), VgaStatus);
 }
