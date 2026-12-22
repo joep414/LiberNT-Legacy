@@ -9884,28 +9884,31 @@ IntExtTextOutW(
             {
                 POINTL ptlOrigin, ptlPosition;
                 POINTQF ptqAdvance;
+                RECTL rclPart;
 
                 ASSERT(!bSubpixel);
                 ASSERT(realglyph->bitmap.pitch > 0);
 
-                ASSERT(MaskRect.left + (DestRect.right - DestRect.left) <= maskSize.cx);
-                ASSERT(MaskRect.top + (DestRect.bottom - DestRect.top) <= maskSize.cy);
-
-                ptlOrigin.x = realglyph->left + MaskRect.left;
-                ptlOrigin.y = -realglyph->top + MaskRect.top;
+                rclPart.left = MaskRect.left;
+                rclPart.top = MaskRect.top;
+                rclPart.right = MaskRect.left + (DestRect.right - DestRect.left);
+                rclPart.bottom = MaskRect.top + (DestRect.bottom - DestRect.top);
+                ptlOrigin.x = realglyph->left;
+                ptlOrigin.y = -realglyph->top;
                 ptlPosition.x = (LONG)((X64 + vecGlyphOffset.x + 32) >> 6);
                 ptlPosition.y = (LONG)((Y64 - vecGlyphOffset.y + 32) >> 6);
                 ptqAdvance.x.QuadPart = (LONGLONG)realglyph->root.advance.x * (1LL << 20);
                 ptqAdvance.y.QuadPart = -(LONGLONG)realglyph->root.advance.y * (1LL << 20);
 
-                if (!ESTROBJ_bAddGlyph(&estro,
-                                       realglyph->bitmap.buffer + MaskRect.top * realglyph->bitmap.pitch + MaskRect.left,
-                                       realglyph->bitmap.pitch,
-                                       DestRect.right - DestRect.left,
-                                       DestRect.bottom - DestRect.top,
-                                       ptlOrigin,
-                                       ptlPosition,
-                                       ptqAdvance))
+                if (!ESTROBJ_bAddGlyphPart(&estro,
+                                           realglyph->bitmap.buffer,
+                                           realglyph->bitmap.pitch,
+                                           maskSize.cx,
+                                           maskSize.cy,
+                                           &rclPart,
+                                           ptlOrigin,
+                                           ptlPosition,
+                                           ptqAdvance))
                 {
                     bResult = FALSE;
                     break;

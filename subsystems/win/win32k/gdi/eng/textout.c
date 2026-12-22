@@ -193,6 +193,41 @@ ESTROBJ_bAddGlyph(
     return TRUE;
 }
 
+BOOL
+NTAPI
+ESTROBJ_bAddGlyphPart(
+    _Inout_ PESTROBJ pestro,
+    _In_reads_bytes_(lPitch * cy) const BYTE *pjCoverage,
+    _In_ LONG lPitch,
+    _In_ ULONG cx,
+    _In_ ULONG cy,
+    _In_ const RECTL *prclPart,
+    _In_ POINTL ptlOrigin,
+    _In_ POINTL ptlPosition,
+    _In_ POINTQF ptqAdvance)
+{
+    ASSERT(pjCoverage != NULL);
+    ASSERT(prclPart != NULL);
+    ASSERT(prclPart->left >= 0);
+    ASSERT(prclPart->top >= 0);
+    ASSERT(prclPart->left < prclPart->right);
+    ASSERT(prclPart->top < prclPart->bottom);
+    ASSERT((ULONG)prclPart->right <= cx);
+    ASSERT((ULONG)prclPart->bottom <= cy);
+    ASSERT(lPitch >= (LONG)cx);
+
+    ptlOrigin.x += prclPart->left;
+    ptlOrigin.y += prclPart->top;
+    return ESTROBJ_bAddGlyph(pestro,
+                             pjCoverage + (SIZE_T)prclPart->top * lPitch + prclPart->left,
+                             lPitch,
+                             prclPart->right - prclPart->left,
+                             prclPart->bottom - prclPart->top,
+                             ptlOrigin,
+                             ptlPosition,
+                             ptqAdvance);
+}
+
 VOID
 NTAPI
 ESTROBJ_vFinalize(

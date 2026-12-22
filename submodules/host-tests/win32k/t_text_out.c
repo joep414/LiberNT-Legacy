@@ -287,6 +287,42 @@ static VOID TestMonochromeString(VOID)
     ESTROBJ_vCleanup(&estro);
 }
 
+static VOID TestGlyphPart(VOID)
+{
+    static const BYTE Coverage[4 * 4] =
+    {
+        0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF,
+        0x00, 0xFF, 0x00, 0xFF,
+        0xFF, 0x00, 0xFF, 0x00,
+    };
+    static const RECTL Part = { 1, 2, 4, 4 };
+    ESTROBJ estro;
+    GLYPHBITS *pgb;
+    GLYPHDATA *pgd;
+
+    HOST_CHECK_MSG(ESTROBJ_bInit(&estro, 1, FO_TYPE_TRUETYPE, 1252, Ppi), "ESTROBJ_bInit");
+    HOST_CHECK_MSG(ESTROBJ_bAddGlyphPart(&estro, Coverage, 4, 4, 4, &Part, Pt(-3, -8), Pt(40, 50), Adv(5LL << 36)),
+                   "a clipped glyph is added");
+    ESTROBJ_vFinalize(&estro);
+
+    HOST_CHECK_MSG(estro.StrObj.cGlyphs == 1, "one glyph");
+    pgb = estro.StrObj.pgp[0].pgdf->pgb;
+    pgd = &estro.pgd[0];
+    HOST_CHECK_MSG(pgb->ptlOrigin.x == -2 && pgb->ptlOrigin.y == -6, "the origin moves to the visible part");
+    HOST_CHECK_MSG(pgb->sizlBitmap.cx == 3 && pgb->sizlBitmap.cy == 2, "the bitmap is the visible part");
+    HOST_CHECK_MSG(pgb->aj[0] == 0xA0 && pgb->aj[1] == 0x40, "the bits come from the visible rows and columns");
+    HOST_CHECK_MSG(pgd->rclInk.left == -2 && pgd->rclInk.top == -6 && pgd->rclInk.right == 1 && pgd->rclInk.bottom == -4,
+                   "the ink box is the visible part");
+    HOST_CHECK_MSG(estro.StrObj.pgp[0].ptl.x == 40 && estro.StrObj.pgp[0].ptl.y == 50,
+                   "the character origin is not clipped");
+    HOST_CHECK_MSG(estro.StrObj.rclBkGround.left == 38 && estro.StrObj.rclBkGround.top == 44 &&
+                       estro.StrObj.rclBkGround.right == 41 && estro.StrObj.rclBkGround.bottom == 46,
+                   "the background box bounds the visible part");
+
+    ESTROBJ_vCleanup(&estro);
+}
+
 static VOID TestGray16(VOID)
 {
     static const BYTE Coverage[2 * 4] = { 0x00, 0xFF, 0x88, 0x00, 0x11, 0x77, 0xEE, 0x00 };
@@ -524,6 +560,7 @@ int main(void)
 {
     TestPolicy();
     TestMonochromeString();
+    TestGlyphPart();
     TestGray16();
     TestManyGlyphs();
     TestDriverCall();
