@@ -168,6 +168,19 @@ InitDisplayDriver(
     return pGraphicsDevice;
 }
 
+VOID
+UserLoadVgaDriver(VOID)
+{
+    UNICODE_STRING VgaDisplay = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\VgaSave");
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ZwLoadDriver(&VgaDisplay);
+    if (!NT_SUCCESS(Status) && Status != STATUS_IMAGE_ALREADY_LOADED)
+        ERR("Could not load the VGA driver: 0x%lx\n", Status);
+}
+
 NTSTATUS
 NTAPI
 InitVideo(VOID)
@@ -183,7 +196,10 @@ InitVideo(VOID)
         ZwClose(hkey);
     gbBaseVideo = NT_SUCCESS(Status);
     if (gbBaseVideo)
+    {
         ERR("VGA mode requested.\n");
+        UserLoadVgaDriver();
+    }
 
     if (WddmBridgeIsProviderBound() && !WddmHandOverIsActive())
     {

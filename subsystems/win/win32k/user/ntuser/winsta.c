@@ -457,6 +457,7 @@ co_IntInitializeDesktopGraphics(VOID)
     {
         ERR("Failed to initialize graphics, switching to base video\n");
         gbBaseVideo = TRUE;
+        UserLoadVgaDriver();
         EngpUpdateGraphicsDeviceList();
         lRet = PDEVOBJ_lChangeDisplaySettings(NULL, NULL, NULL, &gpmdev, TRUE);
         gbBaseVideo = FALSE;

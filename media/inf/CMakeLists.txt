@@ -42,6 +42,10 @@ list(APPEND INF_FILES
     wmiacpi.inf
     wpdmtp.inf)
 
+if(ARCH STREQUAL "i386")
+    list(APPEND INF_FILES display_vga.inf)
+endif()
+
 list(APPEND UTF8_INF_FILES
     defltwk.inf
     font.inf
