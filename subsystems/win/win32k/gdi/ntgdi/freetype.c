@@ -463,7 +463,7 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->Face = Face;
         Ptr->RefCount = 1;
         Ptr->Memory = Memory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         Ptr->CmapCached = FALSE;
         Ptr->CmapFirst = 0;
         Ptr->CmapLast = 0;
@@ -1873,7 +1873,7 @@ static BOOL select_charmap(FT_Face ft_face, FT_Encoding encoding)
                     break;
             }
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Wine bug: for each loop iteration, a FT_Set_Charmap() call is made.
 // ReactOS fix: Instead, loop until we retrieve all the cmap pointers
 // of interest, then do one single FT_Set_Charmap() call using the
@@ -3472,7 +3472,7 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USHORT
 IntCmapWord(_In_reads_bytes_(Size) const UCHAR *Cmap, _In_ ULONG Size, _In_ ULONG Offset)
 {
@@ -3785,7 +3785,7 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The char range comes from the cmap, while the break char
            is derived from the OS/2 table's first char field */
         IntGetCmapRange(FontGDI->SharedFace);
@@ -4437,7 +4437,7 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
 
     Ntm->ntmSizeEM = Otm->otmEMSquare;
     Ntm->ntmCellHeight = (FT_Short)pOS2->usWinAscent + (FT_Short)pOS2->usWinDescent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Ntm->ntmAvgWidth = pOS2->xAvgCharWidth;
 
     /* For scalable fonts the enumerated metrics describe a nominal
@@ -6514,7 +6514,7 @@ ftGdiGetGlyphOutline(
         if (potm) ExFreePoolWithTag(potm, GDITAG_TEXT);
         return GDI_ERROR;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Some glyphs exceed the boundaries set by the text metrics;
        Windows clips the glyph metrics to the ascent and descent */
     {
@@ -6755,7 +6755,7 @@ ftGdiGetGlyphOutline(
 
     if (iFormat == GGO_METRICS)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows returns sizeof(GLYPHMETRICS) plus a step for each
            black box dimension above the step size (empirical, see the
            gdi32:GetGlyphOutline apitest) */
@@ -10654,7 +10654,7 @@ GreGetCharWidthW(
         Width = IntFontScaleValue(&Scale, Width, TRUE, FALSE);
         if (!fl)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The float width is the integer width in 1/16 units
                (GetCharWidthFloat returns exactly GetCharWidth / 16) */
             SafeBuffF[i - FirstChar] = (FLOAT)Width / 16.0f;

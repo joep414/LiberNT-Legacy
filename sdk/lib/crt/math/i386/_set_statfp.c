@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include "sse2check.h"
 
+void __cdecl x87_or_status(unsigned int Bits);
+
 void _set_statfp(uintptr_t mask)
 {
     unsigned short Environment[14];
@@ -27,6 +29,7 @@ void _set_statfp(uintptr_t mask)
 #else
         __asm__ __volatile__("ldmxcsr %0" : : "m"(Csr));
 #endif
+        x87_or_status((unsigned int)mask & 0x3f);
         return;
     }
 

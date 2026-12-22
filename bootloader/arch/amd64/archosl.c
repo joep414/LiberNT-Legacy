@@ -353,6 +353,13 @@ OslArchPlaceRamdisk(VOID)
 {
 }
 
+PRSDP
+OslArchPlaceAcpiTables(
+    _In_opt_ PRSDP Rsdp)
+{
+    return Rsdp;
+}
+
 VOID
 OslArchSwitchStack(VOID)
 {

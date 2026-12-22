@@ -425,6 +425,16 @@ OslLoadCoreImage(
 }
 
 static
+BOOLEAN
+OslUsesFrameBufferVideo(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    ASSERT(LoaderBlock != NULL);
+
+    return (FrameBufferData != NULL) || (LoaderBlock->FirmwareInformation.FirmwareTypeEfi != 0);
+}
+
+static
 VOID
 OslMain(VOID)
 {
@@ -600,7 +610,7 @@ OslMain(VOID)
         OslLoadDebugTransport(LoaderBlock, &OsDevice, Directory, TRUE);
 
     if (!Hal ||
-        (FrameBufferData &&
+        (OslUsesFrameBufferVideo(LoaderBlock) &&
          !PeLoadModule(&LoaderBlock->LoadOrderListHead,
                        &OsDevice,
                        Directory,

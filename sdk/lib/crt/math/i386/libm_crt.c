@@ -30,14 +30,6 @@ double __cdecl __libm_sse2_core_pow(double x, double y);
 double __cdecl __libm_x87_core_pow(double x, double y);
 double __cdecl __libm_sse2_core_ldexp(double x, int exp);
 double __cdecl __libm_x87_core_ldexp(double x, int exp);
-double __cdecl __libm_sse2_core_j0(double x);
-double __cdecl __libm_x87_core_j0(double x);
-double __cdecl __libm_sse2_core_j1(double x);
-double __cdecl __libm_x87_core_j1(double x);
-double __cdecl __libm_sse2_core_y0(double x);
-double __cdecl __libm_x87_core_y0(double x);
-double __cdecl __libm_sse2_core_y1(double x);
-double __cdecl __libm_x87_core_y1(double x);
 double __cdecl __libm_sse2_core_jn(int n, double x);
 double __cdecl __libm_x87_core_jn(int n, double x);
 double __cdecl __libm_sse2_core_yn(int n, double x);
@@ -64,39 +56,11 @@ double __cdecl exp(double x)
     return __libm_x87_core_exp(x);
 }
 
-double __cdecl _j0(double x)
-{
-    if (__crt_have_sse2())
-        return __libm_sse2_core_j0(x);
-    return __libm_x87_core_j0(x);
-}
-
-double __cdecl _j1(double x)
-{
-    if (__crt_have_sse2())
-        return __libm_sse2_core_j1(x);
-    return __libm_x87_core_j1(x);
-}
-
 double __cdecl _jn(int n, double x)
 {
     if (__crt_have_sse2())
         return __libm_sse2_core_jn(n, x);
     return __libm_x87_core_jn(n, x);
-}
-
-double __cdecl _y0(double x)
-{
-    if (__crt_have_sse2())
-        return __libm_sse2_core_y0(x);
-    return __libm_x87_core_y0(x);
-}
-
-double __cdecl _y1(double x)
-{
-    if (__crt_have_sse2())
-        return __libm_sse2_core_y1(x);
-    return __libm_x87_core_y1(x);
 }
 
 double __cdecl _yn(int n, double x)

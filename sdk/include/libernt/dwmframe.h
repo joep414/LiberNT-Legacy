@@ -38,7 +38,7 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
-#define DWM_ROUTINE_SUPPORTED    0xfffe0025
+#define DWM_ROUTINE_SUPPORTED    0xfffe0026
 #define DWM_ROUTINE_CHROME       0xfffe0024
 
 typedef struct _DWM_CHROME_COPY
@@ -244,6 +244,8 @@ typedef struct _DXGK_REDIRECTION_SURFACE_CREATE
     ULONGLONG CpuAddress;
 } DXGK_REDIRECTION_SURFACE_CREATE, *PDXGK_REDIRECTION_SURFACE_CREATE;
 
+#define DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY 0x00000001u
+
 typedef struct _DXGK_REDIRECTION_SURFACE_DESTROY
 {
     ULONG StructSize;
@@ -375,6 +377,19 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
     LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
 
     return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
 }
 
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
@@ -708,6 +723,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
+#define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u
 
 #define DWM_DX_PUBLISH_PREMULTIPLIED 0x00000001u
 #define DWM_DX_PUBLISH_RETAINED      0x00000002u
@@ -716,6 +732,10 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_LAYER         0x00000008u
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
+/* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
+#define DWM_DX_PUBLISH_FLIP          0x00000020u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DX_PUBLISH_NT_HANDLE     0x00000040u
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
@@ -782,6 +802,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
 #define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {

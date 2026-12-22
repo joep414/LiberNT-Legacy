@@ -80,6 +80,11 @@ FwIsUsbVolume(
     _In_ PVOID Device);
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci);
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device);
 
@@ -237,6 +242,9 @@ FwDebugAnnounce(
 BOOLEAN
 FwArchDebugPutChar(
     _In_ UCHAR Character);
+
+BOOLEAN
+FwArchHasDirectSerial(VOID);
 
 BOOLEAN
 FwArchMemoryUsable(

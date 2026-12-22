@@ -68,6 +68,7 @@ list(APPEND SOURCE
     gdi/eng/ddobj.c
     gdi/eng/devbmp.c
     gdi/eng/device.c
+    gdi/eng/videocallout.c
     gdi/eng/driverobj.c
     gdi/eng/error.c
     gdi/eng/float.c
