@@ -339,6 +339,7 @@ static const PCWSTR OslLegacyBootServices[] =
     L"Vga",
     L"VgaSave",
     L"Sacdrv",
+    L"BusLogic",
 };
 
 static
