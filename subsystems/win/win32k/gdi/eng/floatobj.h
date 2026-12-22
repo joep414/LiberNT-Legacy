@@ -53,7 +53,7 @@ FLOATOBJ_GetFix(FLOATOBJ *pf)
 {
     EFLOAT_S *pef = (EFLOAT_S*)pf;
     LONG Shift = (28 - pef->lExp);
-    return (Shift >= 0 ? pef->lMant >> Shift : pef->lMant << -Shift);
+    return (Shift >= 0 ? pef->lMant >> (Shift < 32 ? Shift : 31) : (LONG)((ULONG)pef->lMant << -Shift));
 }
 
 FORCEINLINE
@@ -63,7 +63,7 @@ FLOATOBJ_IsLong(FLOATOBJ *pf)
     EFLOAT_S *pef = (EFLOAT_S*)pf;
     ULONG ulShift = pef->lExp;
     if (ulShift < 32)
-        return ((pef->lMant << ulShift) == 0);
+        return (((ULONG)pef->lMant << ulShift) == 0);
     else
         return (ulShift == 32);
 }
