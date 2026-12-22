@@ -532,7 +532,7 @@ EngpFillEdges(
     if (pList->cEdges == 0)
         return TRUE;
 
-    EngSort((PBYTE)pList->pEdges, sizeof(ENGP_EDGE), pList->cEdges, EngpCompareEdges);
+    EngSort((PBYTE)pList->pEdges, pList->cEdges, sizeof(ENGP_EDGE), EngpCompareEdges);
 
     pCrossings = ExAllocatePoolWithTag(PagedPool,
                                        pList->cEdges * (sizeof(ENGP_CROSSING) + sizeof(ULONG)),
