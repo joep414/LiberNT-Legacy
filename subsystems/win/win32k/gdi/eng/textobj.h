@@ -93,6 +93,19 @@ ESTROBJ_bAddGlyph(
     _In_ POINTL ptlPosition,
     _In_ POINTQF ptqAdvance);
 
+BOOL
+NTAPI
+ESTROBJ_bAddGlyphPart(
+    _Inout_ PESTROBJ pestro,
+    _In_reads_bytes_(lPitch * cy) const BYTE *pjCoverage,
+    _In_ LONG lPitch,
+    _In_ ULONG cx,
+    _In_ ULONG cy,
+    _In_ const RECTL *prclPart,
+    _In_ POINTL ptlOrigin,
+    _In_ POINTL ptlPosition,
+    _In_ POINTQF ptqAdvance);
+
 VOID
 NTAPI
 ESTROBJ_vFinalize(
