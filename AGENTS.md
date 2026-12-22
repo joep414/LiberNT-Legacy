@@ -10,6 +10,15 @@ LiberNT is a free NT operating system. It is a fork of ReactOS with extensive ch
 - Windows 11 is the compatibility reference.
 - A subdirectory can have its own `AGENTS.md`; its rules add to these for that subtree. The kernel has one for the memory manager.
 
+### This fork
+
+This repository is a legacy-hardware fork of the main LiberNT line. Where this section differs from the rest of this file, this section wins.
+
+- User level: follow the main LiberNT line. Windows 11 stays the compatibility reference for APIs, system DLLs and application behavior, and every rule about it below applies unchanged.
+- Hardware: target PC hardware from the Windows XP through Windows 7 era, with i386 as the main focus. The i386 baseline is the original Pentium (i586), without SSE2.
+- Supporting that hardware is not an NT5 compatibility path. Keep its drivers, HAL and boot support when the main line drops them; the rules on replacing legacy subsystems and on NT5-era designs are not a reason to remove them.
+- `i586` is the fork's trunk. `master` mirrors the main line and takes no fork work.
+
 ### How LiberNT differs from ReactOS
 
 Most of the tree is still shared with ReactOS, and the components synchronised with Wine are listed in `media/doc/WINESYNC.txt`. The main departures are:

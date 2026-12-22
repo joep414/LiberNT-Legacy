@@ -7,6 +7,9 @@
 > [!IMPORTANT]
 > LiberNT is in active development. The builds on the [LiberNT download](https://libernt.com/download) and [Releases](https://github.com/LiberNT/LiberNT/releases) page are pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
 
+> [!NOTE]
+> **This is a legacy-hardware fork of [LiberNT](https://github.com/LiberNT/LiberNT).** It follows the main LiberNT line for user-level compatibility, so applications see the same Windows 11 compatible system, but it targets PC hardware from the Windows XP through Windows 7 era. See [About This Fork](#about-this-fork).
+
 <div align="center">
 
 # [LiberNT](https://libernt.com)
@@ -62,6 +65,7 @@ Our goal is a system that stays maintainable in the long run: **stable, reliable
 
 ## Table of Contents
 
+- [About This Fork](#about-this-fork)
 - [What LiberNT Includes](#what-libernt-includes)
 - [Supported Platforms](#supported-platforms)
 - [Getting Started](#getting-started)
@@ -75,6 +79,20 @@ Our goal is a system that stays maintainable in the long run: **stable, reliable
 - [Use of AI](#use-of-ai)
 - [License](#license)
 - [About](#about)
+
+---
+
+## About This Fork
+
+The main LiberNT line aims at modern hardware and 64-bit platforms. This fork keeps older PCs in scope:
+
+| Area | Direction |
+| --- | --- |
+| **User level** | Follows the main LiberNT line: the same APIs, system DLLs and application compatibility, with Windows 11 as the reference. |
+| **Hardware** | Targets machines from the Windows XP through Windows 7 era, including their processors, buses, storage and display adapters. |
+| **Processors** | The main focus is i386. Its default build runs on the original Pentium (i586) and does not need SSE2. |
+
+Fork work happens on the `i586` branch; `master` mirrors the main LiberNT line. The rest of this README comes from the main line. The downloads it links to are main-line builds, not builds of this fork: to run the fork, build the `i586` branch from [this repository](https://github.com/joep414/LiberNT-Legacy) with `./configure.sh -a i386`.
 
 ---
 
