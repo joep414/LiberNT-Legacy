@@ -301,6 +301,35 @@ target_include_directories(ke_stack_expansion_wait PRIVATE ${CMAKE_CURRENT_BINAR
 add_test(NAME ke.stack_expansion_wait COMMAND ke_stack_expansion_wait)
 set_tests_properties(ke.stack_expansion_wait PROPERTIES TIMEOUT 60)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ndk/i386/mmtypes.h
+    BLOCKS "typedef struct _HARDWARE_PTE_X86" "} HARDWARE_PTE_X86, *PHARDWARE_PTE_X86;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_gdt.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ndk/i386/ketypes.h
+    BLOCKS "typedef struct _KGDTENTRY" "} KGDTENTRY, *PKGDTENTRY;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_kiinit.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/kiinit.c
+    FUNCTIONS KiGetMachineBootPointers)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_patpge.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/patpge.c
+    FUNCTIONS Ki386IdentityMapMakeValid Ki386ConvertPte)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_nmi.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/traphdlr.c
+    BLOCKS "    NmiTss = (PKTSS)" "    KeGetPcr()->TSS = NmiTss;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_double_fault.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/traphdlr.c
+    BLOCKS "    DfTss  = (PKTSS)" "    KeGetPcr()->TSS = DfTss;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
+    FUNCTIONS PspIsDescriptorValid)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt_base.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
+    BLOCKS "  LdtBase = LdtDescriptor[1]" "                   ((LdtDescriptor[3] & 0xf) << 16);")
+add_executable(ke_i386_boot_address_shift t_i386_boot_address_shift.c ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_gdt.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_kiinit.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_patpge.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_nmi.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_double_fault.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt_base.h)
+target_compile_options(ke_i386_boot_address_shift PRIVATE -std=gnu11 -g -O1 -Wall -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
+                       -fsanitize=undefined -fno-sanitize-recover=undefined)
+target_link_options(ke_i386_boot_address_shift PRIVATE -fsanitize=undefined)
+target_include_directories(ke_i386_boot_address_shift PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+foreach(_case descriptor page_table convert nmi double_fault ldt_entry ldt_base)
+    add_test(NAME ke.i386_boot_address_shift_${_case} COMMAND ke_i386_boot_address_shift ${_case})
+endforeach()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h

@@ -407,7 +407,7 @@ KiTrap02Handler(VOID)
     TssGdt = &((PKIPCR)KeGetPcr())->GDT[KGDT_NMI_TSS / sizeof(KGDTENTRY)];
     NmiTss = (PKTSS)(ULONG_PTR)(TssGdt->BaseLow |
                                 TssGdt->HighWord.Bytes.BaseMid << 16 |
-                                TssGdt->HighWord.Bytes.BaseHi << 24);
+                                (ULONG)TssGdt->HighWord.Bytes.BaseHi << 24);
 
     KeGetPcr()->TSS = NmiTss;
     __writeeflags(__readeflags() &~ EFLAGS_NESTED_TASK);
@@ -682,7 +682,7 @@ KiTrap08Handler(VOID)
     TssGdt = &((PKIPCR)KeGetPcr())->GDT[KGDT_DF_TSS / sizeof(KGDTENTRY)];
     DfTss  = (PKTSS)(ULONG_PTR)(TssGdt->BaseLow |
                                 TssGdt->HighWord.Bytes.BaseMid << 16 |
-                                TssGdt->HighWord.Bytes.BaseHi << 24);
+                                (ULONG)TssGdt->HighWord.Bytes.BaseHi << 24);
 
     KeGetPcr()->TSS = DfTss;
     __writeeflags(__readeflags() &~ EFLAGS_NESTED_TASK);

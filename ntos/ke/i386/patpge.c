@@ -121,7 +121,7 @@ Ki386IdentityMapMakeValid(
     else
     {
         if (PageTable)
-            *PageTable = (PHARDWARE_PTE)(Pde->PageFrameNumber << PAGE_SHIFT);
+            *PageTable = (PHARDWARE_PTE)((ULONG)Pde->PageFrameNumber << PAGE_SHIFT);
     }
 
     return TRUE;
@@ -162,7 +162,7 @@ Ki386ConvertPte(
     PVOID VirtualPtr;
     PHYSICAL_ADDRESS PhysicalPtr;
 
-    VirtualPtr = (PVOID)(Pte->PageFrameNumber << PAGE_SHIFT);
+    VirtualPtr = (PVOID)((ULONG)Pte->PageFrameNumber << PAGE_SHIFT);
     PhysicalPtr = MmGetPhysicalAddress(VirtualPtr);
 
     Pte->PageFrameNumber = (PFN_NUMBER)(PhysicalPtr.QuadPart >> PAGE_SHIFT);

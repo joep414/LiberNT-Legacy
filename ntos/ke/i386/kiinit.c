@@ -527,13 +527,13 @@ KiGetMachineBootPointers(IN PKGDTENTRY *Gdt,
 
     *Pcr = (PKIPCR)(ULONG_PTR)(PcrSelector.BaseLow |
                                PcrSelector.HighWord.Bytes.BaseMid << 16 |
-                               PcrSelector.HighWord.Bytes.BaseHi << 24);
+                               (ULONG)PcrSelector.HighWord.Bytes.BaseHi << 24);
 
     TssSelector = *(PKGDTENTRY)((ULONG_PTR)*Gdt + (Tr & ~RPL_MASK));
 
     *Tss = (PKTSS)(ULONG_PTR)(TssSelector.BaseLow |
                               TssSelector.HighWord.Bytes.BaseMid << 16 |
-                              TssSelector.HighWord.Bytes.BaseHi << 24);
+                              (ULONG)TssSelector.HighWord.Bytes.BaseHi << 24);
 }
 
 CODE_SEG("INIT")
