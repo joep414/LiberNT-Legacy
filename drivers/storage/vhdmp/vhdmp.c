@@ -199,6 +199,9 @@ VhdmpWorker(
     KIRQL OldIrql;
     PIRP Irp;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+
     for (;;)
     {
         KeWaitForSingleObject(&Disk->QueueEvent, Executive, KernelMode, FALSE, NULL);
