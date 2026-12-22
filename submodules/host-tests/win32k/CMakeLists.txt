@@ -48,6 +48,7 @@ file(STRINGS ${Wined3dHeader} Wined3dFlags REGEX "^#define WINED3D_(BLT|MAP)_[A-
 string(REPLACE ";" "\n" Wined3dFlags "${Wined3dFlags}")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/wined3d_flags.inc "${Wined3dFlags}\n")
 host_c_test(NAME win32k.directdraw_hal SOURCE t_directdraw_hal.c COMPONENT win32k INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME win32k.vga_display SOURCE t_vga_display.c COMPONENT framebuf)
 host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT win32k)
 host_c_test(NAME win32k.keyboard_layout_filter SOURCE t_keyboard_layout_filter.c COMPONENT win32k)
 host_c_test(NAME win32k.printscreen_snap SOURCE t_printscreen_snap.c COMPONENT win32k)
