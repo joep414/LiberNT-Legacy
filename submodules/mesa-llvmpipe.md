@@ -48,6 +48,20 @@ catalogue entries. The arm64 archive contains ARM64X drivers for native
 and emulated x64 applications. The legacy LLVMpipe archives lack the
 required `swcore-v1` layout.
 
+### Pentium-class i386 builds
+
+An i386 build with `I386_SSE2=OFF` uses BasicRender 26.2.2-i586-1, published by this
+fork, because the 26.2.2-1 archive needs SSE2. Its code runs on a Pentium
+without SSE or CMOV. The shader compiler uses the vector extensions the CPU
+reports, and the SSE2 rasterizer of llvmpipe is compiled separately and
+selected at run time. WoW64 keeps the upstream i386 archive.
+
+The archive is built from Mesa feed commit
+`cb04451e5fe677f2c1e39d6f366fab2fe9fd5a32` with
+`submodules/mesa-i586-dispatch.patch` applied. To rebuild it, apply the patch
+in `submodules/mesa` with `git apply`, then follow "From source" below in an
+i386 build directory with `I386_SSE2=OFF`.
+
 ### Testing another release
 
 Use Mesa's `softgpu_prefab` target with a single `MESA_PREFAB_RELEASE`

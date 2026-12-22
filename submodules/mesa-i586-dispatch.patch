@@ -1,0 +1,432 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e79357e..c2ab5be 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -33,6 +33,7 @@ option(MESA_D3D12 "Build the D3D12 Gallium driver into the WGL ICD" OFF)
+ option(MESA_DOZEN "Build the Mesa Dozen Vulkan-on-D3D12 ICD" OFF)
+ option(MESA_LIBERNT_SDK "Build against the LiberNT SDK headers, CRT and import libraries" OFF)
+ option(MESA_ASSERTIONS "Keep assertions enabled in optimized Mesa builds" ON)
++option(MESA_SSE2 "Build i386 Mesa with SSE2 floating point" ON)
+ set(MESA_WGL_DLL_NAME "mesa_gallium" CACHE STRING "WGL ICD DLL basename")
+ if(NOT MESA_WGL_DLL_NAME MATCHES "^[A-Za-z0-9_-]+$")
+     message(FATAL_ERROR "MESA_WGL_DLL_NAME must be a DLL basename without an extension.")
+diff --git a/cmake/CompileOptions.cmake b/cmake/CompileOptions.cmake
+index 9017fa3..50afca3 100644
+--- a/cmake/CompileOptions.cmake
++++ b/cmake/CompileOptions.cmake
+@@ -123,7 +123,7 @@ if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE
+         "-DHAVE___BUILTIN_IA32_CLFLUSHOPT"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "i386")
++if(MESA_PROFILE STREQUAL "i386" AND MESA_SSE2)
+     list(APPEND MESA_C_OPTIONS
+         "-msse2"
+         "-mfpmath=sse"
+@@ -267,7 +267,7 @@ if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE
+         "-DHAVE___BUILTIN_IA32_CLFLUSHOPT"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "i386")
++if(MESA_PROFILE STREQUAL "i386" AND MESA_SSE2)
+     list(APPEND MESA_CXX_OPTIONS
+         "-msse2"
+         "-mfpmath=sse"
+diff --git a/cmake/Targets.cmake b/cmake/Targets.cmake
+index cd95936..ec3477c 100644
+--- a/cmake/Targets.cmake
++++ b/cmake/Targets.cmake
+@@ -2284,6 +2284,9 @@ if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE
+             "${PROJECT_SOURCE_DIR}/src/util/cache_ops_x86.c"
+         )
+     endif()
++    if(MESA_PROFILE STREQUAL "i386" AND NOT MESA_SSE2)
++        target_compile_options(mesa_util_clflush PRIVATE "-msse2")
++    endif()
+     if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64")
+         target_include_directories(mesa_util_clflush PRIVATE
+             "${PROJECT_BINARY_DIR}/src/util"
+@@ -2464,4 +2467,20 @@ if(MESA_LLVMPIPE)
+             "$<$<COMPILE_LANGUAGE:C>:-Wgnu-pointer-arith>"
+         )
+     endif()
++    if(MESA_PROFILE STREQUAL "i386" AND NOT MESA_SSE2)
++        add_library(llvmpipe_sse2 OBJECT EXCLUDE_FROM_ALL)
++        mesa_target_defaults(llvmpipe_sse2)
++        foreach(_source lp_linear lp_linear_fastpath lp_linear_interp lp_linear_sampler
++                lp_rast_tri lp_setup_tri lp_state_fs_fastpath lp_state_fs_linear)
++            target_sources(llvmpipe_sse2 PRIVATE
++                "${PROJECT_SOURCE_DIR}/src/gallium/drivers/llvmpipe/${_source}.c")
++        endforeach()
++        get_target_property(_llvmpipe_includes llvmpipe INCLUDE_DIRECTORIES)
++        target_include_directories(llvmpipe_sse2 PRIVATE ${_llvmpipe_includes})
++        target_compile_options(llvmpipe_sse2 PRIVATE -fvisibility=hidden -pthread
++            -msse2 -mfpmath=sse -mstackrealign
++            "SHELL:-include \"${PROJECT_SOURCE_DIR}/src/gallium/drivers/llvmpipe/lp_sse2_variant.h\"")
++        target_compile_definitions(llvmpipe PRIVATE LP_SSE2_DISPATCH)
++        target_sources(llvmpipe PRIVATE $<TARGET_OBJECTS:llvmpipe_sse2>)
++    endif()
+ endif()
+diff --git a/cmake/softgpu-sdk.cmake b/cmake/softgpu-sdk.cmake
+index 3d558d3..d8b187b 100644
+--- a/cmake/softgpu-sdk.cmake
++++ b/cmake/softgpu-sdk.cmake
+@@ -5,13 +5,14 @@ if(NOT IS_ABSOLUTE "${LIBERNT_BUILD_DIR}" OR
+     message(FATAL_ERROR "Set LIBERNT_BUILD_DIR to the absolute path of a LiberNT build with softgpu_sdk built.")
+ endif()
+ load_cache("${LIBERNT_BUILD_DIR}" READ_WITH_PREFIX sdk_
+-    ARCH OARCH ARM64EC_RUNTIME CMAKE_HOME_DIRECTORY REACTOS_CLANG_LLVM_MINGW_ROOT REACTOS_LIBCXX_ROOT)
++    ARCH OARCH I386_SSE2 ARM64EC_RUNTIME CMAKE_HOME_DIRECTORY REACTOS_CLANG_LLVM_MINGW_ROOT REACTOS_LIBCXX_ROOT)
+ if(sdk_ARCH STREQUAL "amd64")
+     set(cpu x86_64)
+     set(arch_flags -mlong-double-64)
+ elseif(sdk_ARCH STREQUAL "i386")
+     set(cpu i386)
+-    set(arch_flags -mlong-double-64)
++    set(arch_flags "-march=${sdk_OARCH} -mlong-double-64")
++    set(MESA_SSE2 "${sdk_I386_SSE2}" CACHE BOOL "")
+ elseif(sdk_ARCH STREQUAL "arm64" AND sdk_ARM64EC_RUNTIME)
+     set(sdk_ARCH arm64ec)
+     set(cpu arm64ec)
+diff --git a/src/gallium/drivers/llvmpipe/lp_rast.c b/src/gallium/drivers/llvmpipe/lp_rast.c
+index f0d3e24..4f43621 100644
+--- a/src/gallium/drivers/llvmpipe/lp_rast.c
++++ b/src/gallium/drivers/llvmpipe/lp_rast.c
+@@ -44,6 +44,7 @@
+ #include "lp_query.h"
+ #include "lp_rast.h"
+ #include "lp_rast_priv.h"
++#include "lp_sse2.h"
+ #include "gallivm/lp_bld_format.h"
+ #include "gallivm/lp_bld_debug.h"
+ #include "lp_scene.h"
+@@ -980,10 +981,18 @@ tri_rasterize_bin(struct lp_rasterizer_task *task,
+                   int x, int y)
+ {
+    STATIC_ASSERT(ARRAY_SIZE(dispatch_tri) == LP_RAST_OP_MAX);
++#ifdef LP_SSE2_DISPATCH
++   const bool has_sse2 = util_get_cpu_caps()->has_sse2;
++#endif
+ 
+    for (const struct cmd_block *block = bin->head; block; block = block->next) {
+       for (unsigned k = 0; k < block->count; k++) {
+-         dispatch_tri[block->cmd[k]](task, block->arg[k]);
++         lp_rast_cmd_func func = dispatch_tri[block->cmd[k]];
++#ifdef LP_SSE2_DISPATCH
++         if (has_sse2 && lp_rast_tri_sse2[block->cmd[k]])
++            func = lp_rast_tri_sse2[block->cmd[k]];
++#endif
++         func(task, block->arg[k]);
+       }
+    }
+ }
+diff --git a/src/gallium/drivers/llvmpipe/lp_rast_tri.c b/src/gallium/drivers/llvmpipe/lp_rast_tri.c
+index 6ab962e..885ea05 100644
+--- a/src/gallium/drivers/llvmpipe/lp_rast_tri.c
++++ b/src/gallium/drivers/llvmpipe/lp_rast_tri.c
+@@ -35,6 +35,10 @@
+ #include "lp_perf.h"
+ #include "lp_rast_priv.h"
+ 
++#ifdef LP_SSE2_VARIANT
++extern const lp_rast_cmd_func lp_rast_tri_sse2[LP_RAST_OP_MAX];
++#endif
++
+ #if DETECT_ARCH_SSE
+ #include <emmintrin.h>
+ #include "util/u_sse.h"
+@@ -902,3 +906,41 @@ lp_rast_triangle_32_3_4(struct lp_rasterizer_task *task,
+ #include "lp_rast_tri_tmp.h"
+ 
+ #undef RASTER_64
++
++#ifdef LP_SSE2_VARIANT
++const lp_rast_cmd_func lp_rast_tri_sse2[LP_RAST_OP_MAX] = {
++   [LP_RAST_OP_TRIANGLE_1] = lp_rast_triangle_1,
++   [LP_RAST_OP_TRIANGLE_2] = lp_rast_triangle_2,
++   [LP_RAST_OP_TRIANGLE_3] = lp_rast_triangle_3,
++   [LP_RAST_OP_TRIANGLE_4] = lp_rast_triangle_4,
++   [LP_RAST_OP_TRIANGLE_5] = lp_rast_triangle_5,
++   [LP_RAST_OP_TRIANGLE_6] = lp_rast_triangle_6,
++   [LP_RAST_OP_TRIANGLE_7] = lp_rast_triangle_7,
++   [LP_RAST_OP_TRIANGLE_8] = lp_rast_triangle_8,
++   [LP_RAST_OP_TRIANGLE_3_4] = lp_rast_triangle_3_4,
++   [LP_RAST_OP_TRIANGLE_3_16] = lp_rast_triangle_3_16,
++   [LP_RAST_OP_TRIANGLE_4_16] = lp_rast_triangle_4_16,
++   [LP_RAST_OP_TRIANGLE_32_1] = lp_rast_triangle_32_1,
++   [LP_RAST_OP_TRIANGLE_32_2] = lp_rast_triangle_32_2,
++   [LP_RAST_OP_TRIANGLE_32_3] = lp_rast_triangle_32_3,
++   [LP_RAST_OP_TRIANGLE_32_4] = lp_rast_triangle_32_4,
++   [LP_RAST_OP_TRIANGLE_32_5] = lp_rast_triangle_32_5,
++   [LP_RAST_OP_TRIANGLE_32_6] = lp_rast_triangle_32_6,
++   [LP_RAST_OP_TRIANGLE_32_7] = lp_rast_triangle_32_7,
++   [LP_RAST_OP_TRIANGLE_32_8] = lp_rast_triangle_32_8,
++   [LP_RAST_OP_TRIANGLE_32_3_4] = lp_rast_triangle_32_3_4,
++   [LP_RAST_OP_TRIANGLE_32_3_16] = lp_rast_triangle_32_3_16,
++   [LP_RAST_OP_TRIANGLE_32_4_16] = lp_rast_triangle_32_4_16,
++   [LP_RAST_OP_MS_TRIANGLE_1] = lp_rast_triangle_ms_1,
++   [LP_RAST_OP_MS_TRIANGLE_2] = lp_rast_triangle_ms_2,
++   [LP_RAST_OP_MS_TRIANGLE_3] = lp_rast_triangle_ms_3,
++   [LP_RAST_OP_MS_TRIANGLE_4] = lp_rast_triangle_ms_4,
++   [LP_RAST_OP_MS_TRIANGLE_5] = lp_rast_triangle_ms_5,
++   [LP_RAST_OP_MS_TRIANGLE_6] = lp_rast_triangle_ms_6,
++   [LP_RAST_OP_MS_TRIANGLE_7] = lp_rast_triangle_ms_7,
++   [LP_RAST_OP_MS_TRIANGLE_8] = lp_rast_triangle_ms_8,
++   [LP_RAST_OP_MS_TRIANGLE_3_4] = lp_rast_triangle_ms_3_4,
++   [LP_RAST_OP_MS_TRIANGLE_3_16] = lp_rast_triangle_ms_3_16,
++   [LP_RAST_OP_MS_TRIANGLE_4_16] = lp_rast_triangle_ms_4_16,
++};
++#endif
+diff --git a/src/gallium/drivers/llvmpipe/lp_setup.c b/src/gallium/drivers/llvmpipe/lp_setup.c
+index d973305..2bae9ed 100644
+--- a/src/gallium/drivers/llvmpipe/lp_setup.c
++++ b/src/gallium/drivers/llvmpipe/lp_setup.c
+@@ -52,6 +52,7 @@
+ #include "lp_query.h"
+ #include "lp_rast.h"
+ #include "lp_setup_context.h"
++#include "lp_sse2.h"
+ #include "lp_screen.h"
+ #include "lp_state.h"
+ #include "lp_jit.h"
+@@ -163,7 +164,7 @@ first_triangle(struct lp_setup_context *setup,
+                const float (*v2)[4])
+ {
+    assert(setup->state == SETUP_ACTIVE);
+-   lp_setup_choose_triangle(setup);
++   LP_SSE2(lp_setup_choose_triangle)(setup);
+    setup->triangle(setup, v0, v1, v2);
+ }
+ 
+@@ -899,7 +900,7 @@ lp_setup_set_linear_mode(struct lp_setup_context *setup,
+     * is more than ten-year-old technology, so it's a reasonable
+     * baseline.
+     */
+-#if DETECT_ARCH_SSE
++#if DETECT_ARCH_SSE || defined(LP_SSE2_DISPATCH)
+    setup->permit_linear_rasterizer = (mode &&
+                                       util_get_cpu_caps()->has_sse2);
+ #else
+diff --git a/src/gallium/drivers/llvmpipe/lp_sse2.h b/src/gallium/drivers/llvmpipe/lp_sse2.h
+new file mode 100644
+index 0000000..4979bcc
+--- /dev/null
++++ b/src/gallium/drivers/llvmpipe/lp_sse2.h
+@@ -0,0 +1,42 @@
++/*
++ * PROJECT:     LiberNT Mesa software drivers
++ * LICENSE:     MIT
++ * PURPOSE:     Run-time selection of the SSE2 llvmpipe code in a build whose baseline lacks SSE2
++ * COPYRIGHT:   Copyright 2026 LiberNT
++ */
++
++#ifndef LP_SSE2_H
++#define LP_SSE2_H
++
++#include "util/u_cpu_detect.h"
++#include "lp_rast_priv.h"
++#include "lp_setup_context.h"
++#include "lp_state_fs.h"
++
++#ifdef LP_SSE2_DISPATCH
++
++extern const lp_rast_cmd_func lp_rast_tri_sse2[LP_RAST_OP_MAX];
++
++void
++lp_setup_choose_triangle_sse2(struct lp_setup_context *setup);
++
++void
++llvmpipe_fs_variant_fastpath_sse2(struct lp_fragment_shader_variant *variant);
++
++void
++llvmpipe_fs_variant_linear_fastpath_sse2(struct lp_fragment_shader_variant *variant);
++
++void
++lp_linear_check_variant_sse2(struct lp_fragment_shader_variant *variant,
++                             const struct lp_fragment_shader_variant_jit *jit);
++
++#define LP_SSE2(function) \
++   (util_get_cpu_caps()->has_sse2 ? function##_sse2 : function)
++
++#else
++
++#define LP_SSE2(function) function
++
++#endif
++
++#endif
+diff --git a/src/gallium/drivers/llvmpipe/lp_sse2_variant.h b/src/gallium/drivers/llvmpipe/lp_sse2_variant.h
+new file mode 100644
+index 0000000..24bcd40
+--- /dev/null
++++ b/src/gallium/drivers/llvmpipe/lp_sse2_variant.h
+@@ -0,0 +1,61 @@
++/*
++ * PROJECT:     LiberNT Mesa software drivers
++ * LICENSE:     MIT
++ * PURPOSE:     Symbol names of the llvmpipe files compiled a second time for SSE2
++ * COPYRIGHT:   Copyright 2026 LiberNT
++ */
++
++#ifndef LP_SSE2_VARIANT_H
++#define LP_SSE2_VARIANT_H
++
++#define LP_SSE2_VARIANT 1
++
++#define lp_rast_triangle_1 lp_rast_triangle_1_sse2
++#define lp_rast_triangle_2 lp_rast_triangle_2_sse2
++#define lp_rast_triangle_3 lp_rast_triangle_3_sse2
++#define lp_rast_triangle_4 lp_rast_triangle_4_sse2
++#define lp_rast_triangle_5 lp_rast_triangle_5_sse2
++#define lp_rast_triangle_6 lp_rast_triangle_6_sse2
++#define lp_rast_triangle_7 lp_rast_triangle_7_sse2
++#define lp_rast_triangle_8 lp_rast_triangle_8_sse2
++#define lp_rast_triangle_3_4 lp_rast_triangle_3_4_sse2
++#define lp_rast_triangle_3_16 lp_rast_triangle_3_16_sse2
++#define lp_rast_triangle_4_16 lp_rast_triangle_4_16_sse2
++#define lp_rast_triangle_32_1 lp_rast_triangle_32_1_sse2
++#define lp_rast_triangle_32_2 lp_rast_triangle_32_2_sse2
++#define lp_rast_triangle_32_3 lp_rast_triangle_32_3_sse2
++#define lp_rast_triangle_32_4 lp_rast_triangle_32_4_sse2
++#define lp_rast_triangle_32_5 lp_rast_triangle_32_5_sse2
++#define lp_rast_triangle_32_6 lp_rast_triangle_32_6_sse2
++#define lp_rast_triangle_32_7 lp_rast_triangle_32_7_sse2
++#define lp_rast_triangle_32_8 lp_rast_triangle_32_8_sse2
++#define lp_rast_triangle_32_3_4 lp_rast_triangle_32_3_4_sse2
++#define lp_rast_triangle_32_3_16 lp_rast_triangle_32_3_16_sse2
++#define lp_rast_triangle_32_4_16 lp_rast_triangle_32_4_16_sse2
++#define lp_rast_triangle_ms_1 lp_rast_triangle_ms_1_sse2
++#define lp_rast_triangle_ms_2 lp_rast_triangle_ms_2_sse2
++#define lp_rast_triangle_ms_3 lp_rast_triangle_ms_3_sse2
++#define lp_rast_triangle_ms_4 lp_rast_triangle_ms_4_sse2
++#define lp_rast_triangle_ms_5 lp_rast_triangle_ms_5_sse2
++#define lp_rast_triangle_ms_6 lp_rast_triangle_ms_6_sse2
++#define lp_rast_triangle_ms_7 lp_rast_triangle_ms_7_sse2
++#define lp_rast_triangle_ms_8 lp_rast_triangle_ms_8_sse2
++#define lp_rast_triangle_ms_3_4 lp_rast_triangle_ms_3_4_sse2
++#define lp_rast_triangle_ms_3_16 lp_rast_triangle_ms_3_16_sse2
++#define lp_rast_triangle_ms_4_16 lp_rast_triangle_ms_4_16_sse2
++#define lp_setup_alloc_triangle lp_setup_alloc_triangle_sse2
++#define lp_setup_print_vertex lp_setup_print_vertex_sse2
++#define lp_setup_print_triangle lp_setup_print_triangle_sse2
++#define lp_setup_bin_triangle lp_setup_bin_triangle_sse2
++#define lp_setup_choose_triangle lp_setup_choose_triangle_sse2
++#define lp_linear_check_variant lp_linear_check_variant_sse2
++#define lp_linear_check_fastpath lp_linear_check_fastpath_sse2
++#define lp_linear_check_sampler lp_linear_check_sampler_sse2
++#define lp_linear_init_noop_interp lp_linear_init_noop_interp_sse2
++#define lp_linear_init_interp lp_linear_init_interp_sse2
++#define lp_linear_init_sampler lp_linear_init_sampler_sse2
++#define lp_linear_init_noop_sampler lp_linear_init_noop_sampler_sse2
++#define llvmpipe_fs_variant_fastpath llvmpipe_fs_variant_fastpath_sse2
++#define llvmpipe_fs_variant_linear_fastpath llvmpipe_fs_variant_linear_fastpath_sse2
++
++#endif
+diff --git a/src/gallium/drivers/llvmpipe/lp_state_fs.c b/src/gallium/drivers/llvmpipe/lp_state_fs.c
+index 04f9ac9..1234ad5 100644
+--- a/src/gallium/drivers/llvmpipe/lp_state_fs.c
++++ b/src/gallium/drivers/llvmpipe/lp_state_fs.c
+@@ -107,6 +107,7 @@
+ #include "nir/nir_to_tgsi_info.h"
+ 
+ #include "lp_screen.h"
++#include "lp_sse2.h"
+ #include "compiler/nir/nir_serialize.h"
+ #include "util/mesa-blake3.h"
+ 
+@@ -4083,11 +4084,11 @@ generate_variant(struct llvmpipe_context *lp,
+       lp_debug_fs_variant(variant);
+    }
+ 
+-   llvmpipe_fs_variant_fastpath(variant);
++   LP_SSE2(llvmpipe_fs_variant_fastpath)(variant);
+ 
+    if (linear_pipeline && fullcolormask &&
+        !key->alpha.enabled && !key->blend.alpha_to_coverage) {
+-      llvmpipe_fs_variant_linear_fastpath(variant);
++      LP_SSE2(llvmpipe_fs_variant_linear_fastpath)(variant);
+    }
+ 
+    const bool need_edge = (variant->jit_function[RAST_EDGE_TEST] == NULL);
+@@ -4101,7 +4102,7 @@ generate_variant(struct llvmpipe_context *lp,
+       if (!variant->jit_function[RAST_WHOLE])
+          variant->jit_function[RAST_WHOLE] = variant->jit_function[RAST_EDGE_TEST];
+       if (linear_pipeline)
+-         lp_linear_check_variant(variant, &jit);
++         LP_SSE2(lp_linear_check_variant)(variant, &jit);
+       variant->no = shader->variants_created++;
+       return variant;
+    }
+@@ -4126,7 +4127,7 @@ generate_variant(struct llvmpipe_context *lp,
+             if (linear_pipeline) {
+                if (need_linear)
+                   variant->jit_linear_llvm = (lp_jit_linear_llvm_func)entries[2];
+-               lp_linear_check_variant(variant, &jit);
++               LP_SSE2(lp_linear_check_variant)(variant, &jit);
+             }
+             variant->no = shader->variants_created++;
+             return variant;
+@@ -4222,7 +4223,7 @@ generate_variant(struct llvmpipe_context *lp,
+        * This must be done after LLVM compilation, as it will call the JIT'ed
+        * code to determine active inputs.
+        */
+-      lp_linear_check_variant(variant, &jit);
++      LP_SSE2(lp_linear_check_variant)(variant, &jit);
+    }
+ 
+    if (have_ir_key && screen->shared_shader_cache &&
+diff --git a/src/util/u_math.c b/src/util/u_math.c
+index 722eac7..3cdc412 100644
+--- a/src/util/u_math.c
++++ b/src/util/u_math.c
+@@ -31,7 +31,10 @@
+ #include "util/u_math.h"
+ #include "util/u_cpu_detect.h"
+ 
+-#if DETECT_ARCH_SSE
++#if DETECT_ARCH_X86 && !DETECT_ARCH_SSE
++#define _MM_FLUSH_ZERO_MASK 0x8000
++#define _MM_DENORMALS_ZERO_MASK 0x0040
++#elif DETECT_ARCH_SSE
+ #include <xmmintrin.h>
+ /* This is defined in pmmintrin.h, but it can only be included when -msse3 is
+  * used, so just define it here to avoid further. */
+@@ -81,9 +84,13 @@ util_fpstate_get(void)
+ {
+    unsigned fpstate = 0;
+ 
+-#if DETECT_ARCH_SSE
++#if DETECT_ARCH_SSE || DETECT_ARCH_X86
+    if (util_get_cpu_caps()->has_sse) {
++#if DETECT_ARCH_SSE
+       fpstate = _mm_getcsr();
++#else
++      __asm__ volatile("stmxcsr %0" : "=m"(fpstate));
++#endif
+    }
+ #endif
+ #if DETECT_ARCH_ARM
+@@ -120,7 +127,7 @@ util_fpstate_get(void)
+ unsigned
+ util_fpstate_set_denorms_to_zero(unsigned current_fpstate)
+ {
+-#if DETECT_ARCH_SSE
++#if DETECT_ARCH_SSE || DETECT_ARCH_X86
+    if (util_get_cpu_caps()->has_sse) {
+       /* Enable flush to zero mode */
+       current_fpstate |= _MM_FLUSH_ZERO_MASK;
+@@ -148,9 +155,13 @@ util_fpstate_set_denorms_to_zero(unsigned current_fpstate)
+ void
+ util_fpstate_set(unsigned fpstate)
+ {
+-#if DETECT_ARCH_SSE
++#if DETECT_ARCH_SSE || DETECT_ARCH_X86
+    if (util_get_cpu_caps()->has_sse) {
++#if DETECT_ARCH_SSE
+       _mm_setcsr(fpstate);
++#else
++      __asm__ volatile("ldmxcsr %0" :: "m"(fpstate));
++#endif
+    }
+ #endif
+ #if DETECT_ARCH_ARM

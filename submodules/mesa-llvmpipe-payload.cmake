@@ -6,7 +6,13 @@
 
 include("${CMAKE_CURRENT_LIST_DIR}/payload-download.cmake")
 
-if(NOT _mesa_swcore_source AND NOT MESA_LLVMPIPE_PAYLOAD AND NOT BASICRENDER_RELEASE)
+set(BASICRENDER_REPOSITORY "LiberNT/LiberNT")
+if(ARCH STREQUAL "i386" AND NOT I386_SSE2 AND NOT _mesa_swcore_source AND
+   NOT MESA_LLVMPIPE_PAYLOAD AND NOT BASICRENDER_RELEASE)
+    set(BASICRENDER_REPOSITORY "joep414/LiberNT-Quark")
+    set(BASICRENDER_RELEASE "26.2.2-i586-1")
+    set(BASICRENDER_SHA256_i386 "cb575676c4b003eb855bac2a1b82b73ebd04f3bc70acb534c28fd44bf45d75fb")
+elseif(NOT _mesa_swcore_source AND NOT MESA_LLVMPIPE_PAYLOAD AND NOT BASICRENDER_RELEASE)
     set(BASICRENDER_RELEASE "26.2.2-1")
     set(BASICRENDER_SHA256_amd64 "ba588f182bd64144f52babcd1495b07d4e0c13ca20c4b53005838e6e7c3b4c45")
     set(BASICRENDER_SHA256_i386 "3acdab23e7177cb684ed508662d74e6f7811093feeaf09b10c4efcaf7848d6bf")
@@ -35,7 +41,7 @@ function(_basicrender_download arch output)
     endif()
     set(tag "basicrender-${BASICRENDER_RELEASE}")
     set(name "libernt-${tag}-${arch}.zip")
-    libernt_download_payload(LiberNT/LiberNT "${tag}" "${name}" "${_payload_dir}/${name}" "${hash}" error)
+    libernt_download_payload("${BASICRENDER_REPOSITORY}" "${tag}" "${name}" "${_payload_dir}/${name}" "${hash}" error)
     if(error)
         message(FATAL_ERROR "Downloading ${name} failed: ${error}")
     endif()

@@ -354,6 +354,27 @@ endif()
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_basicrender_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "default.cmake"
+            script.write_text(f'''cmake_minimum_required(VERSION 3.24)
+set(REACTOS_SOURCE_DIR "{source.as_posix()}")
+set(REACTOS_BINARY_DIR "${{CMAKE_CURRENT_LIST_DIR}}")
+include("${{REACTOS_SOURCE_DIR}}/submodules/payload-download.cmake")
+function(libernt_download_payload repo tag name path hash error)
+    message(FATAL_ERROR "selected ${{repo}} ${{tag}} ${{name}}")
+endfunction()
+include("${{REACTOS_SOURCE_DIR}}/submodules/mesa-llvmpipe-payload.cmake")
+''')
+            for arch, sse2, baseline in (("i386", "OFF", True), ("i386", "ON", False), ("amd64", "OFF", False)):
+                with self.subTest(arch=arch, sse2=sse2):
+                    result = subprocess.run(["cmake", f"-DARCH={arch}", f"-DI386_SSE2={sse2}", "-P", script],
+                                            capture_output=True, text=True)
+                    selected = " ".join(result.stderr.split())
+                    self.assertIn(f"-{arch}.zip", selected)
+                    self.assertEqual("-i586-" in selected, baseline, selected)
+                    self.assertEqual("selected LiberNT/LiberNT " in selected, not baseline, selected)
+
     def test_native_only_arm64(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
