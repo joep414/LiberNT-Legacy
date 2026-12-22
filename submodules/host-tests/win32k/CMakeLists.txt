@@ -13,6 +13,7 @@ host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
 host_c_test(NAME win32k.copybits_overlap SOURCE t_copybits_overlap.c COMPONENT win32k)
 host_c_test(NAME win32k.eng_synchronize SOURCE t_eng_synchronize.c COMPONENT win32k)
+host_c_test(NAME win32k.eng_sort SOURCE t_eng_sort.c COMPONENT win32k)
 host_c_test(NAME win32k.text_out SOURCE t_text_out.c COMPONENT win32k)
 host_c_test(NAME win32k.path_draw SOURCE t_path_draw.c COMPONENT win32k)
 host_c_test(NAME win32k.polygon_fill SOURCE t_polygon_fill.c COMPONENT win32k)

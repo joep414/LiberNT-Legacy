@@ -371,7 +371,7 @@ CLIPOBJ_cEnumStart(
 
         if (NULL != CompareFunc)
         {
-            EngSort((PBYTE) Clip->Rects, sizeof(RECTL), Clip->RectCount, CompareFunc);
+            EngSort((PBYTE) Clip->Rects, Clip->RectCount, sizeof(RECTL), CompareFunc);
         }
 
         Clip->iDirection = iDirection;

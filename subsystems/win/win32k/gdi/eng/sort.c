@@ -16,8 +16,10 @@
  */
 void
 APIENTRY
-EngSort(IN OUT PBYTE Buf, IN ULONG ElemSize, IN ULONG ElemCount, IN SORTCOMP CompFunc)
+EngSort(IN OUT PBYTE Buf, IN ULONG ElemCount, IN ULONG ElemSize, IN SORTCOMP CompFunc)
 {
+    ASSERT(Buf != NULL || ElemCount == 0);
+    ASSERT(CompFunc != NULL);
     qsort(Buf, ElemCount, ElemSize, CompFunc);
 }
 
