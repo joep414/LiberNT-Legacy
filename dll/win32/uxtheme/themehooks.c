@@ -686,6 +686,9 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             if (Msg == WM_WINDOWPOSCHANGED && !(((const WINDOWPOS *)lParam)->flags & SWP_NOMOVE && ((const WINDOWPOS *)lParam)->flags & SWP_NOSIZE) &&
                 GetAncestor(hWnd, GA_ROOT) == hWnd)
                 UXTHEME_ApplyAdaptiveMica(hWnd);
+            if (Msg == WM_WINDOWPOSCHANGED && !IsZoomed(hWnd) &&
+                (((const WINDOWPOS *)lParam)->flags & (SWP_NOSIZE | SWP_FRAMECHANGED)) == SWP_NOSIZE)
+                break;
             if(UXTHEME_IsAppThemed() && (GetThemeAppProperties() & STAP_ALLOW_NONCLIENT))
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
             break;

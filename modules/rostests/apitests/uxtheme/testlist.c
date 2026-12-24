@@ -4,6 +4,7 @@
 
 extern void func_BufferedPaintSetAlpha(void);
 extern void func_ButtonTheme(void);
+extern void func_CaptionButtonsMove(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CaptionTitle(void);
@@ -62,6 +63,7 @@ const struct test winetest_testlist[] =
 {
     { "BufferedPaintSetAlpha", func_BufferedPaintSetAlpha },
     { "ButtonTheme", func_ButtonTheme },
+    { "CaptionButtonsMove", func_CaptionButtonsMove },
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
     { "CaptionTitle", func_CaptionTitle },
