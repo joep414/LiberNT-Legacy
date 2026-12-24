@@ -312,7 +312,7 @@ static IUnknownVtbl g_DwmCursorControllerVtbl =
     DwmCursorController_Release
 };
 
-DWORD WINAPI DwmCoreCompositorThread(LPVOID Parameter);
+void DwmCoreCompositorThread(HANDLE StopEvent, HANDLE StartEvent);
 
 static DWM_CHANNEL *
 DwmChannelFromInterface(IDwmChannelPrivate *Interface)
@@ -2778,7 +2778,7 @@ DwmEngineThread(LPVOID Parameter)
 
     if (WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) ==
         WAIT_OBJECT_0 + 1)
-        DwmCoreCompositorThread(Connection->StopEvent);
+        DwmCoreCompositorThread(Connection->StopEvent, Connection->StartEvent);
     return 0;
 }
 

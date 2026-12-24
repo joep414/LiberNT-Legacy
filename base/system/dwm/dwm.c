@@ -18,6 +18,7 @@
 
 #include "backdrop.h"
 #include "canvas.h"
+#include "composethread.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "gpucomp.h"
@@ -1059,6 +1060,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 
 static BOOL g_composeDetached;
 static BOOL g_composeUnavailable;
+static BOOL g_composeNoOutput;
 
 #define DWM_OCCLUDED_FRAME_MS 16
 
@@ -1134,7 +1136,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (!DwmGpuComposeOutputAvailable())
     {
         DwmLog("DWM: no Direct3D output on the primary display; the desktop draws directly\n");
-        g_composeUnavailable = TRUE;
+        g_composeNoOutput = TRUE;
         ReleaseDC(NULL, hdcScreen);
         return;
     }
@@ -2029,25 +2031,26 @@ Cleanup:
     ReleaseDC(NULL, hdcScreen);
 }
 
-DWORD WINAPI
-DwmCoreCompositorThread(LPVOID Parameter)
+DWM_COMPOSE_RESULT
+DwmComposeRun(HANDLE StopEvent)
 {
-    ULONG Failures = 0;
+    g_composeDetached = FALSE;
+    g_composeUnavailable = FALSE;
+    g_composeNoOutput = FALSE;
+    DwmComposeLoop(StopEvent);
+    assert(!g_composeNoOutput || !g_composeDetached);
+    if (g_composeNoOutput)
+        return DWM_COMPOSE_NO_OUTPUT;
+    if (g_composeUnavailable)
+        return DWM_COMPOSE_FAILED;
+    return g_composeDetached ? DWM_COMPOSE_DETACHED : DWM_COMPOSE_ENDED;
+}
 
+void
+DwmCoreCompositorThread(HANDLE StopEvent, HANDLE StartEvent)
+{
     if (!DwmWindowThreadStart())
         DwmLog("DWM: no window thread; windows answer between frames\n");
-    do
-    {
-        g_composeDetached = FALSE;
-        g_composeUnavailable = FALSE;
-        DwmComposeLoop((HANDLE)Parameter);
-        if (!g_composeUnavailable)
-            Failures = 0;
-        else if (WaitForSingleObject((HANDLE)Parameter, DwmGpuRetryDelay(Failures)) == WAIT_OBJECT_0)
-            break;
-        else if (Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
-            ++Failures;
-    } while ((g_composeDetached || g_composeUnavailable) && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+    DwmComposeUntilStopped(StopEvent, StartEvent);
     DwmWindowThreadStop();
-    return 0;
 }
