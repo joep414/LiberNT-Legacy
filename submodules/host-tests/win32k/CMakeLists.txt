@@ -102,6 +102,18 @@ foreach(_test font_family_lookup font_size_request)
     add_test(NAME win32k.${_test} COMMAND win32k_${_test})
 endforeach()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_freetype.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    FUNCTIONS IntGetOutlineTextMetricsScaled ftGdiGetTextMetricsW)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_font.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.c
+    FUNCTIONS NtGdiGetOutlineTextMetricsInternalW)
+add_executable(win32k_text_metrics_lock t_text_metrics_lock.c ${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_freetype.h
+    ${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_font.h)
+target_compile_options(win32k_text_metrics_lock PRIVATE -std=gnu11 -g -O1 -Wall)
+target_include_directories(win32k_text_metrics_lock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.text_metrics_lock COMMAND win32k_text_metrics_lock)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_index_types.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
     BLOCKS "typedef struct _FONT_ASPECT" "} FONT_CACHE_ENTRY")

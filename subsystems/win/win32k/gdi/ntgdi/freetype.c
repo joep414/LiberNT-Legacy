@@ -7733,8 +7733,6 @@ ftGdiGetTextMetricsW(
                                    IntFontScaleValue(&Scale, plf->lfHeight, FALSE, TRUE));
         FT_Set_Transform(Face, NULL, NULL);
 
-        IntUnLockFreeType();
-
         if (0 != Error)
         {
             DPRINT1("Error in setting pixel sizes: %u\n", Error);
@@ -7743,8 +7741,6 @@ ftGdiGetTextMetricsW(
         else
         {
             Status = STATUS_SUCCESS;
-
-            IntLockFreeType();
 
             Error = FT_Get_WinFNT_Header(Face, &Win);
             pOS2 = FT_Get_Sfnt_Table(Face, ft_sfnt_os2);
@@ -7787,9 +7783,8 @@ ftGdiGetTextMetricsW(
                 IntFontTMToLogical(&Scale, &ptmwi->TextMetric);
                 IntFillTMDiff(&ptmwi->Diff, &ptmwi->TextMetric, Face, pOS2);
             }
-
-            IntUnLockFreeType();
         }
+        IntUnLockFreeType();
         TEXTOBJ_UnlockText(TextObj);
     }
     else
