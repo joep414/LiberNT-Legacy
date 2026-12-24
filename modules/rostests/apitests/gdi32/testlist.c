@@ -78,6 +78,7 @@ extern void func_OffsetRgn(void);
 extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
 extern void func_PolyDraw(void);
+extern void func_PolyFillMode(void);
 extern void func_PenDelete(void);
 extern void func_PlayDamagedMetaFile(void);
 extern void func_PlayDamagedWinMetaFile(void);
@@ -187,6 +188,7 @@ const struct test winetest_testlist[] =
     { "PaintRgn", func_PaintRgn },
     { "PatBlt", func_PatBlt },
     { "PolyDraw", func_PolyDraw },
+    { "PolyFillMode", func_PolyFillMode },
     { "PenDelete", func_PenDelete },
     { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
     { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },

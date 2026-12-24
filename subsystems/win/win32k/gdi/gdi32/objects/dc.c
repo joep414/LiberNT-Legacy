@@ -1199,6 +1199,7 @@ SetPolyFillMode(
 
     iOldPolyFillMode = pdcattr->lFillMode;
     pdcattr->lFillMode = iPolyFillMode;
+    pdcattr->jFillMode = (iPolyFillMode == WINDING) ? WINDING : ALTERNATE;
 
     return iOldPolyFillMode;
 }
