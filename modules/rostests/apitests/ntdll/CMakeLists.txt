@@ -217,6 +217,7 @@ list(APPEND SOURCE
     NtQueryVolumeInformationFile.c
     VolumeDeviceOpen.c
     NtRaiseException.c
+    NtRaiseHardError.c
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c

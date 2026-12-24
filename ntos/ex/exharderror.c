@@ -224,6 +224,34 @@ ExpSystemErrorHandler(
                  0);
 }
 
+static
+BOOLEAN
+ExpThreadFailsCriticalErrors(VOID)
+{
+    PTEB Teb = PsGetCurrentThread()->Tcb.Teb;
+    ULONG Mode = 0;
+
+    PAGED_CODE();
+
+    if (Teb == NULL || KeIsAttachedProcess())
+    {
+        return FALSE;
+    }
+
+    /* TODO: a WoW64 thread keeps its mode in its 32-bit TEB, which is not read */
+    _SEH2_TRY
+    {
+        Mode = Teb->HardErrorMode;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Mode = 0;
+    }
+    _SEH2_END;
+
+    return (Mode & RTL_SEM_FAILCRITICALERRORS) != 0;
+}
+
 /*
  * Carries a hard error to whoever is listening for them, and waits for the
  * answer. Nothing listening, or a caller that cannot wait, means the error is
@@ -273,8 +301,9 @@ ExpRaiseHardError(
      * as its own to deal with, unless the error says it overrides that.
      */
     if (Thread->HardErrorsAreDisabled ||
-        (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) &&
-         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)))
+        (!(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE) &&
+         (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) ||
+          ExpThreadFailsCriticalErrors())))
     {
         *Response = ResponseReturnToCaller;
         return STATUS_SUCCESS;

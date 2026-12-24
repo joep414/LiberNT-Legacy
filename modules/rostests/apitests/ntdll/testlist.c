@@ -203,6 +203,7 @@ extern void func_FileFsFullSizeInformationEx(void);
 extern void func_VolumeDeviceOpen(void);
 extern void func_QueryPadding(void);
 extern void func_NtRaiseException(void);
+extern void func_NtRaiseHardError(void);
 extern void func_NtReadFile(void);
 extern void func_NtReadFileAsync(void);
 extern void func_NtReadFileLockWait(void);
@@ -582,6 +583,7 @@ const struct test winetest_testlist[] =
     { "VolumeDeviceOpen",               func_VolumeDeviceOpen },
     { "QueryPadding",                   func_QueryPadding },
     { "NtRaiseException",               func_NtRaiseException },
+    { "NtRaiseHardError",               func_NtRaiseHardError },
     { "NtReadFile",                     func_NtReadFile },
     { "NtReadFileAsync",                func_NtReadFileAsync },
     { "NtReadFileLockWait",             func_NtReadFileLockWait },
