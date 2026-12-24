@@ -185,6 +185,29 @@ DIB_BlendOver(ULONG s, ULONG d, ULONG a)
   return Clamp8(s + (d * (255 - a) + 127) / 255);
 }
 
+/* DIB_BlendOver on the four channels of a premultiplied 32 bpp pixel, two channels at a time.
+   With x <= 255 * 255, (x + 128 + ((x + 128) >> 8)) >> 8 is (x + 127) / 255. */
+static __inline ULONG
+DIB_BlendOverPixel(ULONG Source, ULONG Dest)
+{
+  ULONG Rest = 255 - (Source >> 24);
+  ULONG Even = (Dest & 0x00FF00FF) * Rest + 0x00800080;
+  ULONG Odd = ((Dest >> 8) & 0x00FF00FF) * Rest + 0x00800080;
+
+  Even = ((Even + ((Even >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+  Odd = ((Odd + ((Odd >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+  Even += Source & 0x00FF00FF;
+  Odd += (Source >> 8) & 0x00FF00FF;
+
+  /* A channel above 255 has bit 8 set: turn that into 255 */
+  if ((Even | Odd) & 0x01000100)
+  {
+    Even |= 0x01000100 - ((Even >> 8) & 0x00010001);
+    Odd |= 0x01000100 - ((Odd >> 8) & 0x00010001);
+  }
+  return (Even & 0x00FF00FF) | ((Odd & 0x00FF00FF) << 8);
+}
+
 /* Linear interpolation by constant alpha */
 static __inline UCHAR
 DIB_BlendLerp(ULONG s, ULONG d, ULONG a)

@@ -835,21 +835,11 @@ DIB_32BPP_AlphaBlend(SURFOBJ* Dest, SURFOBJ* Source, RECTL* DestRect,
 
       for (X = 0; X < Width; X++)
       {
-        SrcPixel.ul = SrcRow[X];
-        if (SrcPixel.ul == 0)
+        ULONG Pixel = SrcRow[X];
+
+        if (Pixel == 0)
           continue;
-        if (SrcPixel.col.alpha == 255)
-        {
-          DstRow[X] = SrcPixel.ul;
-          continue;
-        }
-        Alpha = SrcPixel.col.alpha;
-        DstPixel.ul = DstRow[X];
-        DstPixel.col.red = DIB_BlendOver(SrcPixel.col.red, DstPixel.col.red, Alpha);
-        DstPixel.col.green = DIB_BlendOver(SrcPixel.col.green, DstPixel.col.green, Alpha);
-        DstPixel.col.blue = DIB_BlendOver(SrcPixel.col.blue, DstPixel.col.blue, Alpha);
-        DstPixel.col.alpha = DIB_BlendOver(SrcPixel.col.alpha, DstPixel.col.alpha, Alpha);
-        DstRow[X] = DstPixel.ul;
+        DstRow[X] = ((Pixel >> 24) == 255) ? Pixel : DIB_BlendOverPixel(Pixel, DstRow[X]);
       }
     }
     return TRUE;
