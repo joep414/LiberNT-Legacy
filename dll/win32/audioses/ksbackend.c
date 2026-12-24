@@ -155,6 +155,7 @@ struct audio_stream
     UINT32 render_locked_frames;
     float *channel_volumes;
     double *render_history;
+    double *render_frame;
     BOOL render_history_valid;
     BOOL volume_passthrough;
     struct reactos_endpoint_volume_state endpoint_volume;
@@ -1391,6 +1392,27 @@ static double read_render_sample(const struct audio_stream *stream,
     return sample == sample ? sample : 0.0;
 }
 
+static void read_render_frame(const struct audio_stream *stream, const BYTE *data, double *frame)
+{
+    WORD bits = stream->format.Format.wBitsPerSample, valid_bits = stream->format.Samples.wValidBitsPerSample;
+    WORD channel, channels = stream->format.Format.nChannels;
+
+    assert(frame);
+    if (!stream->client_float && bits == 16 && (!valid_bits || valid_bits >= bits))
+    {
+        for (channel = 0; channel < channels; ++channel)
+        {
+            INT16 sample;
+
+            memcpy(&sample, data + channel * sizeof(sample), sizeof(sample));
+            frame[channel] = sample / 32768.0;
+        }
+        return;
+    }
+    for (channel = 0; channel < channels; ++channel)
+        frame[channel] = read_render_sample(stream, data + channel * (bits / 8));
+}
+
 static void write_stream_sample(const WAVEFORMATEXTENSIBLE *format, BOOL is_float, BYTE *data, double value)
 {
     float sample = (float)value;
@@ -1484,35 +1506,29 @@ static void convert_render_frames(const struct audio_stream *stream,
                                   const BYTE *source, UINT32 frames,
                                   BYTE *destination)
 {
-    UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
     UINT destination_sample_size = render_output_sample_size(stream);
+    const double *current = stream->render_frame;
     UINT32 frame;
     WORD channel;
 
     for (frame = 0; frame < frames; ++frame)
     {
-        const BYTE *source_frame =
-            source + (SIZE_T)frame * stream->frame_size;
-        BYTE *destination_frame =
-            destination + (SIZE_T)frame * stream->device_frame_size;
-
-        for (channel = 0;
-             channel < stream->device_format.Format.nChannels;
-             ++channel)
+        read_render_frame(stream, source, stream->render_frame);
+        for (channel = 0; channel < stream->device_format.Format.nChannels; ++channel)
         {
             WORD first = 0, second = 0;
             UINT count = render_channel_sources(stream, channel, &first, &second);
             double sample = 0;
 
             if (count == 1)
-                sample = read_render_sample(stream, source_frame + first * source_sample_size);
+                sample = current[first];
             else if (count == 2)
-                sample = (read_render_sample(stream, source_frame + first * source_sample_size) +
-                          read_render_sample(stream, source_frame + second * source_sample_size)) / 2;
-
+                sample = (current[first] + current[second]) / 2;
             write_stream_sample(&stream->device_format, stream->engine_float,
-                                destination_frame + channel * destination_sample_size, sample);
+                                destination + channel * destination_sample_size, sample);
         }
+        source += stream->frame_size;
+        destination += stream->device_frame_size;
     }
 }
 
@@ -1523,49 +1539,49 @@ static UINT32 resample_render_frames(struct audio_stream *stream, const BYTE *so
 {
     UINT32 source_rate = stream->format.Format.nSamplesPerSec;
     UINT32 destination_rate = stream->device_format.Format.nSamplesPerSec;
-    UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
     UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame, output = 0;
     WORD channel;
     UINT64 phase = stream->resample_offset;
+    double step = 1.0 / destination_rate;
 
+    assert(source_rate && destination_rate && phase < source_rate);
     for (frame = 0; frame < frames; ++frame)
     {
-        const BYTE *input = source + (SIZE_T)frame * stream->frame_size;
+        double *current = stream->render_frame, *previous = stream->render_history;
 
+        read_render_frame(stream, source, current);
+        source += stream->frame_size;
         if (!stream->render_history_valid)
         {
-            for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
-                stream->render_history[channel] = read_render_sample(stream, input + channel * source_sample_size);
+            CopyMemory(previous, current, stream->format.Format.nChannels * sizeof(*previous));
             stream->render_history_valid = TRUE;
         }
         phase += destination_rate;
         while (phase >= source_rate)
         {
-            BYTE *output_frame = destination + (SIZE_T)output++ * stream->device_frame_size;
+            double weight;
 
             phase -= source_rate;
+            assert(phase < destination_rate);
+            weight = (destination_rate - (UINT32)phase) * step;
             for (channel = 0; channel < stream->device_format.Format.nChannels; ++channel)
             {
-                WORD sources[2] = {0, 0};
-                UINT count = render_channel_sources(stream, channel, &sources[0], &sources[1]);
-                double sum = 0;
-                UINT index;
+                WORD first = 0, second = 0;
+                UINT count = render_channel_sources(stream, channel, &first, &second);
+                double sample = 0;
 
-                for (index = 0; index < count; ++index)
-                {
-                    double current = read_render_sample(stream, input + sources[index] * source_sample_size);
-                    double previous = stream->render_history[sources[index]];
-
-                    sum += previous + (current - previous) * (double)(destination_rate - phase) / destination_rate;
-                }
-
-                write_stream_sample(&stream->device_format, stream->engine_float, output_frame + channel * destination_sample_size,
-                                    count ? sum / count : 0);
+                if (count)
+                    sample = previous[first] + (current[first] - previous[first]) * weight;
+                if (count == 2)
+                    sample = (sample + previous[second] + (current[second] - previous[second]) * weight) / 2;
+                write_stream_sample(&stream->device_format, stream->engine_float, destination + channel * destination_sample_size, sample);
             }
+            destination += stream->device_frame_size;
+            ++output;
         }
-        for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
-            stream->render_history[channel] = read_render_sample(stream, input + channel * source_sample_size);
+        stream->render_history = current;
+        stream->render_frame = previous;
     }
     stream->resample_offset = phase;
     return output;
@@ -2796,7 +2812,8 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
 
     copy_wave_format(&stream->format, request->format);
     stream->render_history = (double *)(stream + 1);
-    stream->channel_volumes = (float *)(stream->render_history + request->format->nChannels);
+    stream->render_frame = stream->render_history + request->format->nChannels;
+    stream->channel_volumes = (float *)(stream->render_frame + request->format->nChannels);
     stream->volume_passthrough = TRUE;
     for (i = 0; i < request->format->nChannels; ++i)
         stream->channel_volumes[i] = 1.0f;
@@ -2967,7 +2984,7 @@ HRESULT stream_create(const struct stream_request *request, struct audio_stream 
         return hr;
     }
 
-    if (!(stream = calloc(1, sizeof(*stream) + request->format->nChannels * (sizeof(*stream->channel_volumes) + sizeof(*stream->render_history)))))
+    if (!(stream = calloc(1, sizeof(*stream) + request->format->nChannels * (sizeof(*stream->channel_volumes) + sizeof(*stream->render_history) + sizeof(*stream->render_frame)))))
         return E_OUTOFMEMORY;
     stream->magic = REACTOS_MMDEV_MAGIC;
     stream->flow = request->flags & AUDCLNT_STREAMFLAGS_LOOPBACK ? eCapture : source;
