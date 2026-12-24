@@ -318,11 +318,14 @@ static void
 ThemeStartBufferedPaint(PDRAW_CONTEXT pcontext, int cx, int cy)
 {
     HBITMAP hbmp;
+    RECT rcClip;
 
     pcontext->hDCScreen = pcontext->hDC;
     pcontext->hDC = CreateCompatibleDC(pcontext->hDCScreen);
     hbmp = CreateCompatibleBitmap(pcontext->hDCScreen, cx, cy);
     pcontext->hbmpOld = (HBITMAP)SelectObject(pcontext->hDC, hbmp);
+    if (GetClipBox(pcontext->hDCScreen, &rcClip) != ERROR)
+        IntersectClipRect(pcontext->hDC, rcClip.left, rcClip.top, rcClip.right, rcClip.bottom);
 }
 
 static void
@@ -1416,9 +1419,11 @@ static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG i
     if (!pwndData)
         return;
 
-    pwndData->ScrollBarPainted[nBar] = FALSE;
     if (!(pcontext->wi.dwStyle & dwStyle))
+    {
+        pwndData->ScrollBarPainted[nBar] = FALSE;
         return;
+    }
 
     sbi.cbSize = sizeof(sbi);
     if (!GetScrollBarInfo(pcontext->hWnd, idObject, &sbi))
@@ -1426,7 +1431,10 @@ static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG i
 
     rc = sbi.rcScrollBar;
     OffsetRect(&rc, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
-    pwndData->ScrollBarPainted[nBar] = RectVisible(pcontext->hDC, &rc);
+
+    /* A paint clipped to another part of the frame leaves the drawn bar on the screen */
+    if (RectVisible(pcontext->hDC, &rc))
+        pwndData->ScrollBarPainted[nBar] = TRUE;
 }
 
 static void ThemeDrawScrollBarsGrip(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
@@ -1531,7 +1539,7 @@ static LRESULT
 ThemeHandleNCPaint(HWND hWnd, HRGN hRgn, const BOOL *pActive)
 {
     DRAW_CONTEXT context;
-    RECT rcCurrent;
+    RECT rcCurrent, rcClip;
 
     ThemeInitDrawContext(&context, hWnd, hRgn);
     if (pActive)
@@ -1546,7 +1554,8 @@ ThemeHandleNCPaint(HWND hWnd, HRGN hRgn, const BOOL *pActive)
 
     ThemeCalculateCaptionButtonsPosEx(&context.wi, hWnd, context.theme,
                                       context.CaptionHeight - context.wi.cyWindowBorders);
-    if (context.hDC != NULL)
+    /* An update region inside the client area leaves nothing of the frame to draw */
+    if (context.hDC != NULL && GetClipBox(context.hDC, &rcClip) != NULLREGION)
     {
         rcCurrent = context.wi.rcWindow;
         OffsetRect( &rcCurrent, -context.wi.rcWindow.left, -context.wi.rcWindow.top);
@@ -1595,6 +1604,7 @@ ThemeHandleNcMouseMove(HWND hWnd, DWORD ht, POINT* pt)
             ThemeDrawCaptionButtons(&context, ht, 0);
     }
 
+   ThemeExcludeScrollBarCorner(&context);
    if (context.hDC != NULL && (context.wi.dwStyle & WS_HSCROLL) && pwndData->ScrollBarPainted[SB_HORZ])
    {
        if (ht == HTHSCROLL || pwndData->lastHitTest == HTHSCROLL)
@@ -1634,6 +1644,7 @@ ThemeHandleNcMouseLeave(HWND hWnd)
     if (context.wi.dwStyle & WS_SYSMENU && HT_ISBUTTON(pwndData->lastHitTest))
         ThemeDrawCaptionButtons(&context, 0, 0);
 
+   ThemeExcludeScrollBarCorner(&context);
    if (context.hDC != NULL && (context.wi.dwStyle & WS_HSCROLL) && pwndData->lastHitTest == HTHSCROLL && pwndData->ScrollBarPainted[SB_HORZ])
         ThemeDrawScrollBar(&context, SB_HORZ,  NULL);
 

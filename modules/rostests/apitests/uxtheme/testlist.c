@@ -18,7 +18,9 @@ extern void func_DarkModeSubApp(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
+extern void func_FrameClip(void);
 extern void func_FrameMica(void);
+extern void func_FrameUntouched(void);
 extern void func_GetThemeMargins(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
@@ -34,6 +36,7 @@ extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_NonClientVisible(void);
 extern void func_PartBounds(void);
+extern void func_ScrollBarHover(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
 extern void func_SettingsBorderPaint(void);
@@ -70,7 +73,9 @@ const struct test winetest_testlist[] =
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
     { "DarkModeSubApp", func_DarkModeSubApp },
+    { "FrameClip", func_FrameClip },
     { "FrameMica", func_FrameMica },
+    { "FrameUntouched", func_FrameUntouched },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
     { "DwmCaptionButton", func_DwmCaptionButton },
@@ -89,6 +94,7 @@ const struct test winetest_testlist[] =
     { "NonClientHitTest", func_NonClientHitTest },
     { "NonClientVisible", func_NonClientVisible },
     { "PartBounds", func_PartBounds },
+    { "ScrollBarHover", func_ScrollBarHover },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
     { "SettingsBorderPaint", func_SettingsBorderPaint },

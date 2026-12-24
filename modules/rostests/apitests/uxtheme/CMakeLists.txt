@@ -10,7 +10,9 @@ list(APPEND SOURCE
     DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
+    FrameClip.c
     FrameMica.c
+    FrameUntouched.c
     GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
@@ -22,6 +24,7 @@ list(APPEND SOURCE
     NonClientVisible.c
     PanningFeedback.c
     PartBounds.c
+    ScrollBarHover.c
     PreferredAppMode.c
     SettingsBorderPaint.c
     SetWindowTheme.c
