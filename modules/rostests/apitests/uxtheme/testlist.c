@@ -33,6 +33,7 @@ extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_NonClientVisible(void);
+extern void func_PartBounds(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
 extern void func_SettingsBorderPaint(void);
@@ -87,6 +88,7 @@ const struct test winetest_testlist[] =
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },
     { "NonClientVisible", func_NonClientVisible },
+    { "PartBounds", func_PartBounds },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
     { "SettingsBorderPaint", func_SettingsBorderPaint },

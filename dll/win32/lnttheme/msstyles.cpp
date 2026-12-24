@@ -16,6 +16,7 @@
 #include <cwctype>
 #include <list>
 #include <new>
+#include <unordered_map>
 
 struct LntThemeBitmap
 {
@@ -41,14 +42,22 @@ struct LntThemeImage
     std::list<std::wstring>::iterator Use;
 };
 
+struct LntThemeFill
+{
+    const LntThemeBitmap *Image;
+    RECT Source;
+    COLORREF Color;
+};
+
 struct _LNT_MSSTYLES
 {
     HMODULE Module;
     std::map<std::wstring, std::map<std::wstring, std::wstring>> Sections;
-    std::map<std::wstring, LntThemeValue> Values;
+    std::unordered_map<std::wstring, LntThemeValue> Values;
     std::map<std::wstring, LntThemeImage> Images;
     std::list<std::wstring> ImageUse;
     LONG ImagePixels = 0;
+    std::map<std::wstring, LntThemeFill> Fills;
     std::map<std::wstring, LntThemeBitmap> Bitmaps;
     std::map<std::wstring, bool> Classes;
     std::vector<std::pair<std::wstring, std::wstring>> Metrics;
@@ -63,13 +72,22 @@ LONG LookupCount;
 LONG ComposeCount;
 LONG BitmapCount;
 
+/* Names of classes, parts and properties are ASCII: do not ask the C library about each of their characters */
+inline wchar_t
+UpperCharacter(wchar_t Character)
+{
+    if (Character < 0x80)
+        return Character >= L'a' && Character <= L'z' ? Character - (L'a' - L'A') : Character;
+    return (wchar_t)towupper(Character);
+}
+
 std::wstring
 Upper(const std::wstring &Text)
 {
     std::wstring Result = Text;
 
     for (auto &Character : Result)
-        Character = (wchar_t)towupper(Character);
+        Character = UpperCharacter(Character);
     return Result;
 }
 
@@ -240,7 +258,7 @@ PartKey(const LNT_MSSTYLES_PART *Part, PCWSTR Suffix)
     Key += L'\x1';
     Key += Suffix;
     for (auto &Character : Key)
-        Character = (wchar_t)towupper(Character);
+        Character = UpperCharacter(Character);
     return Key;
 }
 
@@ -1246,6 +1264,63 @@ ComposedImage(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, LONG Wi
     return &Found->second;
 }
 
+COLORREF
+ImageColor(const LntThemeBitmap *Image, const RECT &Source)
+{
+    DIBSECTION Dib;
+    LONG Height, Stride;
+    const BYTE *First;
+
+    if (Image->HasAlpha || GetObjectW(Image->Bitmap, sizeof(Dib), &Dib) != sizeof(Dib) || !Dib.dsBm.bmBits ||
+        Dib.dsBm.bmBitsPixel != 24 || IsRectEmpty(&Source) || Source.left < 0 || Source.top < 0 ||
+        Source.right > Dib.dsBm.bmWidth || Source.bottom > Dib.dsBm.bmHeight)
+        return CLR_INVALID;
+    Height = Dib.dsBm.bmHeight;
+    Stride = (Dib.dsBm.bmWidth * 3 + 3) & ~3;
+    First = (const BYTE *)Dib.dsBm.bmBits + (Dib.dsBmih.biHeight > 0 ? Height - 1 - Source.top : Source.top) * Stride +
+            Source.left * 3;
+    for (LONG Y = Source.top; Y < Source.bottom; Y++)
+    {
+        const BYTE *Row = (const BYTE *)Dib.dsBm.bmBits + (Dib.dsBmih.biHeight > 0 ? Height - 1 - Y : Y) * Stride;
+
+        for (LONG X = Source.left; X < Source.right; X++)
+        {
+            if (memcmp(Row + X * 3, First, 3))
+                return CLR_INVALID;
+        }
+    }
+    return RGB(First[2], First[1], First[0]);
+}
+
+/* The colour of a part whose whole area shows one colour of its image at every size, or CLR_INVALID */
+COLORREF
+PartFill(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, const LntThemeBitmap *Image, const RECT &Source)
+{
+    std::wstring Key = PartKey(Part, L"\x2");
+    auto Known = Theme->Fills.find(Key);
+    LntThemeFill Fill = { Image, Source, CLR_INVALID };
+    COLORREF TransparentColor;
+    int Sizing = SizingStretch;
+    BOOL BorderOnly = FALSE;
+    MARGINS Margins;
+
+    if (Known != Theme->Fills.end() && Known->second.Image == Image && EqualRect(&Known->second.Source, &Source))
+        return Known->second.Color;
+    EnumValue(Theme, Part, L"SizingType", { { L"TRUESIZE", SizingTrueSize }, { L"STRETCH", SizingStretch },
+                                            { L"TILE", SizingTile } },
+              Sizing);
+    BoolValue(Theme, Part, L"BorderOnly", BorderOnly);
+    MarginValue(Theme, Part, L"SizingMargins", Margins);
+    if (Sizing != SizingTrueSize && !BorderOnly &&
+        PartBlend(Theme, Part, Image, false, TransparentColor) == BlendNone && Margins.cxLeftWidth >= 0 &&
+        Margins.cxRightWidth >= 0 && Margins.cyTopHeight >= 0 && Margins.cyBottomHeight >= 0 &&
+        Margins.cxLeftWidth + Margins.cxRightWidth < Source.right - Source.left &&
+        Margins.cyTopHeight + Margins.cyBottomHeight < Source.bottom - Source.top)
+        Fill.Color = ImageColor(Image, Source);
+    Theme->Fills[Key] = Fill;
+    return Fill.Color;
+}
+
 HRESULT
 DrawImageBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, RECT &Area, UINT Dpi)
 {
@@ -1258,12 +1333,22 @@ DrawImageBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, R
     int ImageDpi;
     HDC ImageDc;
     HGDIOBJ Old;
+    COLORREF Color;
     BOOL Done = TRUE;
 
-    if (Width <= 0 || Height <= 0 || Width > MaxImagePixels / Height ||
-        GetDeviceCaps(Dc, TECHNOLOGY) != DT_RASDISPLAY || GetDeviceCaps(Dc, BITSPIXEL) != 32 || GetLayout(Dc) != 0 ||
-        GetGraphicsMode(Dc) != GM_COMPATIBLE || GetMapMode(Dc) != MM_TEXT ||
-        !LoadPartImage(Theme, Part, Area, Dpi, false, &Image, Source, ImageDpi) ||
+    if (Width <= 0 || Height <= 0 || GetDeviceCaps(Dc, TECHNOLOGY) != DT_RASDISPLAY ||
+        GetDeviceCaps(Dc, BITSPIXEL) != 32 || GetLayout(Dc) != 0 || GetGraphicsMode(Dc) != GM_COMPATIBLE ||
+        GetMapMode(Dc) != MM_TEXT || !LoadPartImage(Theme, Part, Area, Dpi, false, &Image, Source, ImageDpi))
+        return ComposeImageBackground(Theme, Dc, Part, Area, Dpi);
+    if ((Color = PartFill(Theme, Part, Image, Source)) != CLR_INVALID)
+    {
+        COLORREF OldColor = SetDCBrushColor(Dc, Color);
+
+        Done = FillRect(Dc, &Area, (HBRUSH)GetStockObject(DC_BRUSH));
+        SetDCBrushColor(Dc, OldColor);
+        return Done ? S_OK : ComposeImageBackground(Theme, Dc, Part, Area, Dpi);
+    }
+    if (Width > MaxImagePixels / Height ||
         !(Composed = ComposedImage(Theme, Dc, Part, Width, Height, Dpi, Image->HasAlpha != FALSE)) ||
         Composed->Kind == ImageDirect || Composed->Kind == ImageSeen)
         return ComposeImageBackground(Theme, Dc, Part, Area, Dpi);
@@ -1365,6 +1450,23 @@ DrawImageGlyph(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, const 
     if (Ok && Image->HasAlpha)
         ResetOpaqueAlpha(Theme, Dc, Part, Area, Dpi);
     return Ok ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+bool
+IsPartClipped(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, const RECT &Area)
+{
+    const DWORD Type = GetObjectType(Dc);
+    const LntThemeBitmap *Image;
+    RECT Source;
+    int ImageDpi, GlyphType = 0;
+
+    if ((Type != OBJ_DC && Type != OBJ_MEMDC) || IsRectEmpty(&Area) || RectVisible(Dc, &Area))
+        return false;
+    EnumValue(Theme, Part, L"GlyphType", { { L"NONE", 0 }, { L"IMAGEGLYPH", 1 }, { L"FONTGLYPH", 2 } }, GlyphType);
+    /* A glyph larger than its part reaches outside the part */
+    return GlyphType != 1 ||
+           (LoadPartImage(Theme, Part, Area, Part->Dpi ? Part->Dpi : 96, true, &Image, Source, ImageDpi) &&
+            Source.right - Source.left <= Area.right - Area.left && Source.bottom - Source.top <= Area.bottom - Area.top);
 }
 }
 
@@ -1525,13 +1627,15 @@ LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PA
         }
         RECT Drawn = *Rect;
 
-        Result = S_FALSE;
-        if (!Defined && !lstrcmpiW(Part->ClassName, L"MENU"))
+        bool Clipped = Background == BackgroundImage && IsPartClipped(Theme, Dc, Part, *Rect);
+
+        Result = Clipped ? S_OK : S_FALSE;
+        if (!Clipped && !Defined && !lstrcmpiW(Part->ClassName, L"MENU"))
             Result = DrawPopupBackground(Dc, Part, Drawn, Flags);
         if (Result == S_FALSE)
             Result = Background == BackgroundImage ? DrawImageBackground(Theme, Dc, Part, Drawn, Part->Dpi ? Part->Dpi : 96)
                                                    : DrawBorderFill(Theme, Dc, Part, Drawn, Flags);
-        if (SUCCEEDED(Result))
+        if (SUCCEEDED(Result) && !Clipped)
         {
             int GlyphType = 0;
 

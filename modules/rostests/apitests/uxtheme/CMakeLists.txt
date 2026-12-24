@@ -21,6 +21,7 @@ list(APPEND SOURCE
     NonClientHitTest.c
     NonClientVisible.c
     PanningFeedback.c
+    PartBounds.c
     PreferredAppMode.c
     SettingsBorderPaint.c
     SetWindowTheme.c

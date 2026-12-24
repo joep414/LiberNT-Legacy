@@ -10404,7 +10404,6 @@ TestMsstylesImageCache(VOID)
         { { NULL, L"WINDOW", L"CAPTION", L"ACTIVE", WP_CAPTION, CS_ACTIVE, 96 }, 400, 31, 160, FALSE },
         { { NULL, L"WINDOW", L"CLOSEBUTTON", L"NORMAL", WP_CLOSEBUTTON, CBS_NORMAL, 96 }, 46, 31, 58, FALSE },
         { { NULL, L"BUTTON", L"PUSHBUTTON", L"NORMAL", BP_PUSHBUTTON, PBS_NORMAL, 96 }, 88, 26, 120, FALSE },
-        { { NULL, L"SCROLLBAR", L"THUMBBTNVERT", L"NORMAL", SBP_THUMBBTNVERT, SCRBS_NORMAL, 96 }, 17, 120, 17, FALSE },
         { { NULL, L"WINDOW", L"MDIMINBUTTON", NULL, WP_MDIMINBUTTON, 0, 96 }, 41, 23, 7, TRUE },
     };
     enum { MaxPixels = (400 + 16) * (120 + 16) };
@@ -10459,6 +10458,74 @@ TestMsstylesImageCache(VOID)
            "Drawing %ls at %ld composed %lu images\n", Part->PartName, Other, AfterFirst - Before);
         ok(!memcmp(First, Direct, (Other + 16) * (Height + 16) * sizeof(ULONG)),
            "%ls at %ld from the composed image differs from the piece by piece draw\n", Part->PartName, Other);
+    }
+    pClose(Theme);
+}
+
+/* A part whose image is one colour is filled at any size, with the pixels that stretching the image gives */
+static VOID
+TestSolidParts(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(PCWSTR, PCWSTR, PCWSTR, HLNTMSSTYLES *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTMSSTYLES);
+    typedef ULONG(WINAPI * PFN_COUNT)(VOID);
+    static const PCWSTR States[] = { L"NORMAL", L"HOT", L"PRESSED", L"DISABLED" };
+    static const struct
+    {
+        PCWSTR App, Name;
+        INT PartId;
+        BOOL Vertical;
+    } Probes[] = {
+        { NULL, L"LOWERTRACKVERT", SBP_LOWERTRACKVERT, TRUE },
+        { NULL, L"UPPERTRACKVERT", SBP_UPPERTRACKVERT, TRUE },
+        { NULL, L"THUMBBTNVERT", SBP_THUMBBTNVERT, TRUE },
+        { NULL, L"LOWERTRACKHORZ", SBP_LOWERTRACKHORZ, FALSE },
+        { NULL, L"UPPERTRACKHORZ", SBP_UPPERTRACKHORZ, FALSE },
+        { NULL, L"THUMBBTNHORZ", SBP_THUMBBTNHORZ, FALSE },
+        { L"CONTENTLIGHT", L"LOWERTRACKVERT", SBP_LOWERTRACKVERT, TRUE },
+        { L"CONTENTLIGHT", L"THUMBBTNVERT", SBP_THUMBBTNVERT, TRUE },
+    };
+    static const LONG Lengths[] = { 1, 2, 3, 9, 40, 187, 400, 40 };
+    enum { MaxPixels = (400 + 16) * (17 + 16) };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenMsstyles") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseMsstyles") : NULL;
+    PFN_COUNT pComposed = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesComposeCount") : NULL;
+    static ULONG Filled[MaxPixels], Direct[MaxPixels];
+    WCHAR Path[MAX_PATH];
+    HLNTMSSTYLES Theme = NULL;
+    ULONG Before, Composed;
+    UINT i, j, k;
+
+    ok(pOpen && pClose && pComposed, "The theme engine exports are missing\n");
+    if (!pOpen || !pClose || !pComposed)
+        return;
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Path, _countof(Path));
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The default visual style did not open\n");
+    if (!Theme)
+        return;
+    for (i = 0; i < _countof(Probes); i++)
+    {
+        for (j = 0; j < _countof(States); j++)
+        {
+            LNT_MSSTYLES_PART Part = { Probes[i].App, L"SCROLLBAR", Probes[i].Name, States[j], Probes[i].PartId, j + 1, 96 };
+
+            for (k = 0; k < _countof(Lengths); k++)
+            {
+                LONG Width = Probes[i].Vertical ? 17 : Lengths[k], Height = Probes[i].Vertical ? Lengths[k] : 17;
+
+                Before = pComposed();
+                ok(DrawMsstylesOver(Theme, &Part, Width, Height, FALSE, Filled), "%ls %ls was not drawn at %ld\n",
+                   Part.PartName, Part.StateName, Lengths[k]);
+                Composed = pComposed() - Before;
+                ok(DrawMsstylesOver(Theme, &Part, Width, Height, TRUE, Direct),
+                   "%ls %ls was not drawn directly at %ld\n", Part.PartName, Part.StateName, Lengths[k]);
+                ok(Composed == 0, "%ls %ls at %ld composed %lu images\n", Part.PartName, Part.StateName, Lengths[k],
+                   Composed);
+                ok(!memcmp(Filled, Direct, (Width + 16) * (Height + 16) * sizeof(ULONG)),
+                   "%ls %ls at %ld differs from the piece by piece draw\n", Part.PartName, Part.StateName, Lengths[k]);
+            }
+        }
     }
     pClose(Theme);
 }
@@ -11210,6 +11277,7 @@ START_TEST(lntrender)
     TestMsstylesPngImage();
     TestMsstylesValueCache();
     TestMsstylesImageCache();
+    TestSolidParts();
     TestUnnamedPartsUseEngine();
     TestMsstylesFills();
     TestClassicStyle();
