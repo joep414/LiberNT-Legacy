@@ -48,6 +48,13 @@ target_include_directories(tcpip_route_create PRIVATE "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(tcpip_route_create PRIVATE c_std_11)
 add_test(NAME tcpip.route_create COMMAND tcpip_route_create)
 
+set(media "${CMAKE_CURRENT_BINARY_DIR}/media-signal.h")
+host_extract("${media}" SOURCE "${tcpip}/datalink/lan.c" FUNCTIONS ReconfigureAdapter)
+add_executable(tcpip_media_signal media-signal.c "${media}")
+target_include_directories(tcpip_media_signal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(tcpip_media_signal PRIVATE c_std_11)
+add_test(NAME tcpip.media_signal COMMAND tcpip_media_signal)
+
 set(destination "${CMAKE_CURRENT_BINARY_DIR}/loopback-destination.h")
 host_extract("${destination}" SOURCE "${tcpip}/ip/network/interface.c" FUNCTIONS IPv4AcceptDestination)
 add_executable(tcpip_loopback_destination loopback-destination.c "${destination}")
