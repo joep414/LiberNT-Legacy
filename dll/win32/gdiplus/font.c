@@ -757,6 +757,9 @@ GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
         if (status != Ok) return status;
     }
 
+    if (collection == &installedFontCollection && (found = find_installed_family(collection, name)))
+        return GdipCloneFontFamily(found, family);
+
     status = FontFamilyNotFound;
 
     hdc = CreateCompatibleDC(0);
