@@ -636,7 +636,7 @@ DIB_16BPP_BitBltSrcCopy(PBLTINFO BltInfo)
     if (bTopToBottom)
     {
       /* This sets SourceLine to the bottom line */
-      SourceLine += BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1;
+      SourceLine += (BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1) * BltInfo->SourceSurface->lDelta;
     }
     DestLine = DestBits;
 

@@ -214,7 +214,7 @@ DIB_24BPP_BitBltSrcCopy(PBLTINFO BltInfo)
       if (bTopToBottom)
       {
         /* This sets SourceBits_16BPP to the bottom line */
-        SourceBits_16BPP += (BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1) * BltInfo->SourceSurface->lDelta;
+        SourceBits_16BPP = (PWORD)((PBYTE)SourceBits_16BPP + (BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1) * BltInfo->SourceSurface->lDelta);
       }
 
       for (j=BltInfo->DestRect.top; j<BltInfo->DestRect.bottom; j++)
@@ -445,7 +445,7 @@ DIB_24BPP_BitBltSrcCopy(PBLTINFO BltInfo)
       if (bTopToBottom)
       {
         /* This sets SourceLine to the bottom line */
-        SourceLine += BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1;
+        SourceLine += (BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1) * BltInfo->SourceSurface->lDelta;
       }
       DestLine = DestBits;
 

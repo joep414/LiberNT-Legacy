@@ -199,8 +199,8 @@ DIB_4BPP_BitBltSrcCopy(PBLTINFO BltInfo)
 
         if (bLeftToRight)
         {
-          /* This sets SourceBits_8BPP to the rightmost pixel */
-          SourceBits_8BPP += (BltInfo->DestRect.right - BltInfo->DestRect.left - 1);
+          /* This sets SourceLine_8BPP to the rightmost pixel */
+          SourceLine_8BPP += (BltInfo->DestRect.right - BltInfo->DestRect.left - 1);
         }
 
         f2 = BltInfo->DestRect.left & 1;
@@ -323,7 +323,7 @@ DIB_4BPP_BitBltSrcCopy(PBLTINFO BltInfo)
       if (bTopToBottom)
       {
         /* This sets SourceLine to the bottom line */
-        SourceLine += BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1;
+        SourceLine += (BltInfo->DestRect.bottom - BltInfo->DestRect.top - 1) * BltInfo->SourceSurface->lDelta;
       }
 
       DestLine = DestBits;
