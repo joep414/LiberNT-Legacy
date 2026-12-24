@@ -1031,17 +1031,25 @@ TextBlendChannel(BYTE Background, BYTE Foreground, USHORT LinearForeground, BYTE
     return TextDelinearize((ULONG)Linear);
 }
 
-/* Per-blt invariants of the text blend loops, hoisted out of the
+typedef enum _TEXT_BLEND_MODE
+{
+    TextBlendAlpha,
+    TextBlendStandard,
+    TextBlendSubpixel
+} TEXT_BLEND_MODE;
+
+/* Per-run invariants of the text blend loops, hoisted out of the
    per-pixel path */
 typedef struct _TEXT_BLEND_CONTEXT
 {
     SURFOBJ *psoDest;
     XLATEOBJ *pxloRGB2Dest;
     XLATEOBJ *pxloBrush;
-    PFN_DIB_PutPixel pfnPutPixel;
     ULONG ulSolidColor;                 /* brush in destination format */
     BYTE FgRed, FgGreen, FgBlue;        /* brush channels in RGB */
     USHORT LinFgRed, LinFgGreen, LinFgBlue;
+    TEXT_BLEND_MODE Mode;
+    PTEXT_BLEND_CACHE Cache;
 } TEXT_BLEND_CONTEXT, *PTEXT_BLEND_CONTEXT;
 
 static VOID
@@ -1050,14 +1058,15 @@ TextBlendInit(
     SURFOBJ *psoDest,
     XLATEOBJ *pxloRGB2Dest,
     XLATEOBJ *pxloBrush,
-    BRUSHOBJ *pbo)
+    BRUSHOBJ *pbo,
+    TEXT_BLEND_MODE Mode,
+    PTEXT_BLEND_CACHE Cache)
 {
     ULONG BrushColor;
 
     Blend->psoDest = psoDest;
     Blend->pxloRGB2Dest = pxloRGB2Dest;
     Blend->pxloBrush = pxloBrush;
-    Blend->pfnPutPixel = DibFunctionsForBitmapFormat[psoDest->iBitmapFormat].DIB_PutPixel;
     Blend->ulSolidColor = pbo ? pbo->iSolidColor : 0;
 
     BrushColor = XLATEOBJ_iXlate(pxloBrush, Blend->ulSolidColor);
@@ -1067,83 +1076,28 @@ TextBlendInit(
     Blend->LinFgRed = gausTextLinear[Blend->FgRed];
     Blend->LinFgGreen = gausTextLinear[Blend->FgGreen];
     Blend->LinFgBlue = gausTextLinear[Blend->FgBlue];
-}
+    Blend->Mode = Mode;
+    Blend->Cache = NULL;
 
-static inline VOID
-TextBlendPixel(
-    const TEXT_BLEND_CONTEXT *Blend,
-    LONG x,
-    LONG y,
-    BYTE AlphaRed,
-    BYTE AlphaGreen,
-    BYTE AlphaBlue)
-{
-    ULONG Background, NewColor;
-
-    Background = DIB_GetSource(Blend->psoDest, x, y, Blend->pxloBrush);
-
-    NewColor =
-        RGB(TextBlendChannel(GetRValue(Background), Blend->FgRed, Blend->LinFgRed, AlphaRed),
-            TextBlendChannel(GetGValue(Background), Blend->FgGreen, Blend->LinFgGreen, AlphaGreen),
-            TextBlendChannel(GetBValue(Background), Blend->FgBlue, Blend->LinFgBlue, AlphaBlue));
-
-    Blend->pfnPutPixel(Blend->psoDest, x, y,
-                       XLATEOBJ_iXlate(Blend->pxloRGB2Dest, NewColor));
-}
-
-/* renders the alpha mask bitmap */
-static BOOLEAN APIENTRY
-AlphaBltMask(SURFOBJ* psoDest,
-             SURFOBJ* psoSource, // unused
-             SURFOBJ* psoMask,
-             XLATEOBJ* pxloRGB2Dest,
-             XLATEOBJ* pxloBrush,
-             RECTL* prclDest,
-             POINTL* pptlSource, // unused
-             POINTL* pptlMask,
-             BRUSHOBJ* pbo,
-             POINTL* pptlBrush)
-{
-    LONG i, j, dx, dy;
-    TEXT_BLEND_CONTEXT Blend;
-    BYTE *tMask, *lMask;
-
-    ASSERT(psoSource == NULL);
-    ASSERT(pptlSource == NULL);
-
-    dx = prclDest->right  - prclDest->left;
-    dy = prclDest->bottom - prclDest->top;
-
-    if (psoMask == NULL)
-        return FALSE;
-
-    TextBlendInit(&Blend, psoDest, pxloRGB2Dest, pxloBrush, pbo);
-    tMask = (PBYTE)psoMask->pvScan0 + (pptlMask->y * psoMask->lDelta) + pptlMask->x;
-
-    for (j = 0; j < dy; j++)
+    /* The colors of a format above 8 bpp follow from its three channel masks */
+    if (Cache != NULL && psoDest->iBitmapFormat > BMF_8BPP)
     {
-        lMask = tMask;
-        for (i = 0; i < dx; i++)
-        {
-            if (*lMask > 0)
-            {
-                if (*lMask == 0xff)
-                {
-                    Blend.pfnPutPixel(psoDest, prclDest->left + i,
-                                      prclDest->top + j, Blend.ulSolidColor);
-                }
-                else
-                {
-                    TextBlendPixel(&Blend, prclDest->left + i, prclDest->top + j,
-                                   *lMask, *lMask, *lMask);
-                }
-            }
-            lMask++;
-        }
-        tMask += psoMask->lDelta;
-    }
+        ULONG aulKey[_countof(Cache->aulKey)];
 
-    return TRUE;
+        aulKey[0] = psoDest->iBitmapFormat | ((ULONG)Mode << 8) | (1UL << 16);
+        aulKey[1] = Blend->ulSolidColor;
+        aulKey[2] = BrushColor;
+        aulKey[3] = gulTextGammaContrast;
+        aulKey[4] = XLATEOBJ_iXlate(pxloRGB2Dest, RGB(0xFF, 0, 0));
+        aulKey[5] = XLATEOBJ_iXlate(pxloRGB2Dest, RGB(0, 0xFF, 0));
+        aulKey[6] = XLATEOBJ_iXlate(pxloRGB2Dest, RGB(0, 0, 0xFF));
+        if (!RtlEqualMemory(Cache->aulKey, aulKey, sizeof(aulKey)))
+        {
+            RtlZeroMemory(Cache->aEntry, sizeof(Cache->aEntry));
+            RtlCopyMemory(Cache->aulKey, aulKey, sizeof(aulKey));
+        }
+        Blend->Cache = Cache;
+    }
 }
 
 static const BYTE gajTextRamp[17] =
@@ -1170,353 +1124,266 @@ TextRampChannel(BYTE Background, BYTE Foreground, ULONG Level)
     return (BYTE)(Foreground - ((Foreground - Background) * (Foreground - Low)) / Foreground);
 }
 
-static BOOLEAN APIENTRY
-StandardBltMask(SURFOBJ* psoDest,
-                SURFOBJ* psoSource,
-                SURFOBJ* psoMask,
-                XLATEOBJ* pxloRGB2Dest,
-                XLATEOBJ* pxloBrush,
-                RECTL* prclDest,
-                POINTL* pptlSource,
-                POINTL* pptlMask,
-                BRUSHOBJ* pbo,
-                POINTL* pptlBrush)
+/* Alphas holds the red, green and blue coverage in its low three bytes */
+static ULONG
+TextBlendColor(
+    const TEXT_BLEND_CONTEXT *Blend,
+    ULONG Pixel,
+    ULONG Alphas)
 {
-    LONG i, j, dx, dy;
-    TEXT_BLEND_CONTEXT Blend;
-    BYTE *tMask, *lMask;
-    ULONG Level, Background;
+    ULONG Background = XLATEOBJ_iXlate(Blend->pxloBrush, Pixel), NewColor;
 
-    ASSERT(psoSource == NULL);
-    ASSERT(pptlSource == NULL);
-
-    dx = prclDest->right  - prclDest->left;
-    dy = prclDest->bottom - prclDest->top;
-
-    if (psoMask == NULL)
-        return FALSE;
-
-    TextBlendInit(&Blend, psoDest, pxloRGB2Dest, pxloBrush, pbo);
-    tMask = (PBYTE)psoMask->pvScan0 + (pptlMask->y * psoMask->lDelta) + pptlMask->x;
-
-    for (j = 0; j < dy; j++)
+    if (Blend->Mode == TextBlendStandard)
     {
-        lMask = tMask;
-        for (i = 0; i < dx; i++)
-        {
-            Level = (*lMask * 16 + 128) / 256;
-            if (Level >= 16)
-            {
-                Blend.pfnPutPixel(psoDest, prclDest->left + i,
-                                  prclDest->top + j, Blend.ulSolidColor);
-            }
-            else if (Level > 1)
-            {
-                Background = DIB_GetSource(psoDest, prclDest->left + i, prclDest->top + j, pxloBrush);
-                Blend.pfnPutPixel(psoDest, prclDest->left + i, prclDest->top + j,
-                                  XLATEOBJ_iXlate(pxloRGB2Dest,
-                                      RGB(TextRampChannel(GetRValue(Background), Blend.FgRed, Level),
-                                          TextRampChannel(GetGValue(Background), Blend.FgGreen, Level),
-                                          TextRampChannel(GetBValue(Background), Blend.FgBlue, Level))));
-            }
-            lMask++;
-        }
-        tMask += psoMask->lDelta;
-    }
+        ULONG Level = Alphas & 0xFF;
 
-    return TRUE;
-}
-
-/* renders an RGB horizontal subpixel alpha mask bitmap */
-static BOOLEAN APIENTRY
-LcdBltMask(SURFOBJ* psoDest,
-           SURFOBJ* psoSource, // unused
-           SURFOBJ* psoMask,
-           XLATEOBJ* pxloRGB2Dest,
-           XLATEOBJ* pxloBrush,
-           RECTL* prclDest,
-           POINTL* pptlSource, // unused
-           POINTL* pptlMask,
-           BRUSHOBJ* pbo,
-           POINTL* pptlBrush)
-{
-    LONG i, j, dx, dy;
-    TEXT_BLEND_CONTEXT Blend;
-    BYTE *tMask, *lMask;
-    BOOL bGrayscale;
-
-    ASSERT(psoSource == NULL);
-    ASSERT(pptlSource == NULL);
-
-    dx = prclDest->right - prclDest->left;
-    dy = prclDest->bottom - prclDest->top;
-
-    if (psoMask == NULL)
-        return FALSE;
-
-    TextBlendInit(&Blend, psoDest, pxloRGB2Dest, pxloBrush, pbo);
-    bGrayscale = (psoDest->iBitmapFormat <= BMF_8BPP);
-    tMask = (PBYTE)psoMask->pvScan0 + (pptlMask->y * psoMask->lDelta) + pptlMask->x;
-
-    for (j = 0; j < dy; ++j)
-    {
-        lMask = tMask;
-        for (i = 0; i < dx; ++i)
-        {
-            BYTE AlphaRed = lMask[0];
-            BYTE AlphaGreen = lMask[1];
-            BYTE AlphaBlue = lMask[2];
-
-            if (AlphaRed != 0 || AlphaGreen != 0 || AlphaBlue != 0)
-            {
-                if (AlphaRed == 0xFF && AlphaGreen == 0xFF && AlphaBlue == 0xFF)
-                {
-                    Blend.pfnPutPixel(psoDest, prclDest->left + i,
-                                      prclDest->top + j, Blend.ulSolidColor);
-                }
-                else
-                {
-                    if (bGrayscale)
-                    {
-                        BYTE Alpha = (BYTE)((AlphaRed + AlphaGreen + AlphaBlue + 1) / 3);
-                        AlphaRed = AlphaGreen = AlphaBlue = Alpha;
-                    }
-
-                    TextBlendPixel(&Blend, prclDest->left + i, prclDest->top + j,
-                                   AlphaRed, AlphaGreen, AlphaBlue);
-                }
-            }
-            lMask += 3;
-        }
-        tMask += psoMask->lDelta;
-    }
-
-    return TRUE;
-}
-
-/* Both 8-bpp text blitters deliberately share this signature */
-typedef BOOLEAN (APIENTRY *PFN_TextMaskBlt)(
-    SURFOBJ*, SURFOBJ*, SURFOBJ*, XLATEOBJ*, XLATEOBJ*,
-    RECTL*, POINTL*, POINTL*, BRUSHOBJ*, POINTL*);
-
-static
-BOOL APIENTRY
-EngMaskBitBlt(SURFOBJ *psoDest,
-              SURFOBJ *psoMask,
-              CLIPOBJ *ClipRegion,
-              XLATEOBJ *DestColorTranslation,
-              XLATEOBJ *SourceColorTranslation,
-              RECTL *DestRect,
-              POINTL *pptlMask,
-              BRUSHOBJ *pbo,
-              POINTL *BrushOrigin,
-              BOOL bSubpixel,
-              BOOL bStandardSmoothing)
-{
-    BYTE               clippingType;
-    RECTL              CombinedRect;
-    RECT_ENUM          RectEnum;
-    BOOL               EnumMore;
-    POINTL             InputPoint;
-    RECTL              InputRect;
-    RECTL              OutputRect;
-    POINTL             Translate;
-    INTENG_ENTER_LEAVE EnterLeaveSource;
-    INTENG_ENTER_LEAVE EnterLeaveDest;
-    SURFOBJ*           psoInput;
-    SURFOBJ*           psoOutput;
-    BOOLEAN            Ret = TRUE;
-    RECTL              ClipRect;
-    unsigned           i;
-    POINTL             Pt;
-    ULONG              Direction;
-    POINTL             AdjustedBrushOrigin;
-    LONG               MaskXScale = bSubpixel ? 3 : 1;
-    PFN_TextMaskBlt    pfnTextMaskBlt = bSubpixel ? LcdBltMask :
-                                        (bStandardSmoothing ? StandardBltMask : AlphaBltMask);
-
-    ASSERT(psoMask);
-
-    if (pptlMask)
-    {
-        InputRect.left = pptlMask->x * MaskXScale;
-        InputRect.right = InputRect.left +
-                          (DestRect->right - DestRect->left) * MaskXScale;
-        InputRect.top = pptlMask->y;
-        InputRect.bottom = pptlMask->y + (DestRect->bottom - DestRect->top);
+        ASSERT(Level > 1 && Level < 16);
+        NewColor = RGB(TextRampChannel(GetRValue(Background), Blend->FgRed, Level),
+                       TextRampChannel(GetGValue(Background), Blend->FgGreen, Level),
+                       TextRampChannel(GetBValue(Background), Blend->FgBlue, Level));
     }
     else
     {
-        InputRect.left = 0;
-        InputRect.right = (DestRect->right - DestRect->left) * MaskXScale;
-        InputRect.top = 0;
-        InputRect.bottom = DestRect->bottom - DestRect->top;
+        NewColor = RGB(TextBlendChannel(GetRValue(Background), Blend->FgRed, Blend->LinFgRed, (BYTE)Alphas),
+                       TextBlendChannel(GetGValue(Background), Blend->FgGreen, Blend->LinFgGreen, (BYTE)(Alphas >> 8)),
+                       TextBlendChannel(GetBValue(Background), Blend->FgBlue, Blend->LinFgBlue, (BYTE)(Alphas >> 16)));
     }
 
-    OutputRect = *DestRect;
-    if (NULL != ClipRegion)
+    return XLATEOBJ_iXlate(Blend->pxloRGB2Dest, NewColor);
+}
+
+static inline ULONG
+TextBlendCached(
+    const TEXT_BLEND_CONTEXT *Blend,
+    ULONG Pixel,
+    ULONG Alphas)
+{
+    PTEXT_BLEND_CACHE_ENTRY Entry;
+
+    ASSERT(Alphas != 0);
+    if (Blend->Cache == NULL)
+        return TextBlendColor(Blend, Pixel, Alphas);
+
+    Entry = &Blend->Cache->aEntry[(Alphas ^ (Alphas >> 5) ^ (Alphas >> 13) ^ Pixel ^ (Pixel >> 11)) %
+                                  TEXT_BLEND_CACHE_SIZE];
+    if (Entry->Alphas != Alphas || Entry->Pixel != Pixel)
     {
-        if (OutputRect.left < ClipRegion->rclBounds.left)
-        {
-            InputRect.left += (ClipRegion->rclBounds.left - OutputRect.left) * MaskXScale;
-            OutputRect.left = ClipRegion->rclBounds.left;
-        }
-        if (ClipRegion->rclBounds.right < OutputRect.right)
-        {
-            InputRect.right -= (OutputRect.right - ClipRegion->rclBounds.right) * MaskXScale;
-            OutputRect.right = ClipRegion->rclBounds.right;
-        }
-        if (OutputRect.top < ClipRegion->rclBounds.top)
-        {
-            InputRect.top += ClipRegion->rclBounds.top - OutputRect.top;
-            OutputRect.top = ClipRegion->rclBounds.top;
-        }
-        if (ClipRegion->rclBounds.bottom < OutputRect.bottom)
-        {
-            InputRect.bottom -=  OutputRect.bottom - ClipRegion->rclBounds.bottom;
-            OutputRect.bottom = ClipRegion->rclBounds.bottom;
-        }
+        Entry->Color = TextBlendColor(Blend, Pixel, Alphas);
+        Entry->Pixel = Pixel;
+        Entry->Alphas = Alphas;
+    }
+    return Entry->Color;
+}
+
+/* The coverage of the next mask pixel as TextBlendColor takes it, 0 for none and MAXULONG for all */
+static inline ULONG
+TextMaskAlphas(
+    const TEXT_BLEND_CONTEXT *Blend,
+    const BYTE *pjMask)
+{
+    ULONG Alphas;
+
+    if (Blend->Mode == TextBlendSubpixel)
+    {
+        Alphas = pjMask[0] | (pjMask[1] << 8) | (pjMask[2] << 16);
+        if (Alphas == 0)
+            return 0;
+        if (Alphas == 0xFFFFFF)
+            return MAXULONG;
+        if (Blend->psoDest->iBitmapFormat <= BMF_8BPP)
+            Alphas = ((pjMask[0] + pjMask[1] + pjMask[2] + 1) / 3) * 0x010101;
+        return Alphas;
     }
 
-    if (! IntEngEnter(&EnterLeaveSource, psoMask, &InputRect, TRUE, &Translate, &psoInput))
+    if (Blend->Mode == TextBlendStandard)
     {
-        return FALSE;
+        Alphas = (pjMask[0] * 16 + 128) / 256;
+        return Alphas >= 16 ? MAXULONG : (Alphas > 1 ? Alphas : 0);
     }
 
-    InputPoint.x = InputRect.left + Translate.x;
-    InputPoint.y = InputRect.top + Translate.y;
+    return pjMask[0] == 0xFF ? MAXULONG : pjMask[0] * 0x010101;
+}
 
-    /* Check for degenerate case: if height or width of OutputRect is 0 pixels there's
-       nothing to do */
-    if (OutputRect.right <= OutputRect.left || OutputRect.bottom <= OutputRect.top)
+static VOID
+TextBlendMask(
+    const TEXT_BLEND_CONTEXT *Blend,
+    const RECTL *prclDest,
+    const BYTE *pjMask,
+    LONG lMaskDelta)
+{
+    SURFOBJ *psoDest = Blend->psoDest;
+    const LONG MaskStep = (Blend->Mode == TextBlendSubpixel) ? 3 : 1;
+    PFN_DIB_GetPixel pfnGetPixel = DibFunctionsForBitmapFormat[psoDest->iBitmapFormat].DIB_GetPixel;
+    PFN_DIB_PutPixel pfnPutPixel = DibFunctionsForBitmapFormat[psoDest->iBitmapFormat].DIB_PutPixel;
+    LONG x, y;
+
+    for (y = prclDest->top; y < prclDest->bottom; y++, pjMask += lMaskDelta)
     {
-        IntEngLeave(&EnterLeaveSource);
+        const BYTE *pjPixel = pjMask;
+
+        if (psoDest->iBitmapFormat == BMF_32BPP)
+        {
+            PULONG pulRow = (PULONG)((PBYTE)psoDest->pvScan0 + (LONG_PTR)y * psoDest->lDelta);
+
+            for (x = prclDest->left; x < prclDest->right; x++, pjPixel += MaskStep)
+            {
+                ULONG Alphas = TextMaskAlphas(Blend, pjPixel);
+
+                if (Alphas == MAXULONG)
+                    pulRow[x] = Blend->ulSolidColor;
+                else if (Alphas != 0)
+                    pulRow[x] = TextBlendCached(Blend, pulRow[x], Alphas);
+            }
+            continue;
+        }
+
+        for (x = prclDest->left; x < prclDest->right; x++, pjPixel += MaskStep)
+        {
+            ULONG Alphas = TextMaskAlphas(Blend, pjPixel);
+
+            if (Alphas == MAXULONG)
+                pfnPutPixel(psoDest, x, y, Blend->ulSolidColor);
+            else if (Alphas != 0)
+                pfnPutPixel(psoDest, x, y, TextBlendCached(Blend, pfnGetPixel(psoDest, x, y), Alphas));
+        }
+    }
+}
+
+/* Draws the parts of the glyphs inside prclClip, both relative to the target of the blend */
+static VOID
+TextBlendGlyphs(
+    const TEXT_BLEND_CONTEXT *Blend,
+    const ENG_GLYPH_MASK *pGlyphs,
+    ULONG cGlyphs,
+    const POINTL *pptlOffset,
+    const RECTL *prclClip)
+{
+    const LONG MaskStep = (Blend->Mode == TextBlendSubpixel) ? 3 : 1;
+    ULONG i;
+
+    for (i = 0; i < cGlyphs; i++)
+    {
+        RECTL rclGlyph = pGlyphs[i].rclDest, rclPart;
+
+        RECTL_vOffsetRect(&rclGlyph, pptlOffset->x, pptlOffset->y);
+        if (!RECTL_bIntersectRect(&rclPart, &rclGlyph, prclClip))
+            continue;
+
+        TextBlendMask(Blend,
+                      &rclPart,
+                      pGlyphs[i].pjMask + (LONG_PTR)(rclPart.top - rclGlyph.top) * pGlyphs[i].lDelta +
+                          (rclPart.left - rclGlyph.left) * MaskStep,
+                      pGlyphs[i].lDelta);
+    }
+}
+
+/*
+ * Paints glyphs with a brush through their 8 bpp coverage masks. A device managed
+ * surface is read and written once for all of them.
+ */
+BOOL
+APIENTRY
+IntEngMaskBltGlyphs(
+    _Inout_ SURFOBJ *psoDest,
+    _In_reads_(cGlyphs) const ENG_GLYPH_MASK *pGlyphs,
+    _In_ ULONG cGlyphs,
+    _In_opt_ CLIPOBJ *pco,
+    _In_ XLATEOBJ *pxloDest,
+    _In_ XLATEOBJ *pxloSource,
+    _In_ BRUSHOBJ *pbo,
+    _In_ BOOL bSubpixel,
+    _In_ BOOL bStandardSmoothing,
+    _Inout_opt_ PTEXT_BLEND_CACHE Cache)
+{
+    TEXT_BLEND_MODE Mode = bSubpixel ? TextBlendSubpixel : (bStandardSmoothing ? TextBlendStandard : TextBlendAlpha);
+    TEXT_BLEND_CONTEXT Blend;
+    RECTL rclBounds, rclTemp;
+    POINTL ptlOffset = { 0, 0 };
+    PSURFACE psurfTemp;
+    INTENG_ENTER_LEAVE EnterLeave;
+    POINTL ptlTranslate;
+    SURFOBJ *psoOutput;
+    RECT_ENUM RectEnum;
+    BOOL bRet, bMore;
+    ULONG i;
+
+    ASSERT(psoDest != NULL);
+    ASSERT(pGlyphs != NULL);
+    ASSERT(cGlyphs != 0);
+
+    rclBounds = pGlyphs[0].rclDest;
+    for (i = 0; i < cGlyphs; i++)
+    {
+        ASSERT(pGlyphs[i].pjMask != NULL);
+        ASSERT(pGlyphs[i].rclDest.left < pGlyphs[i].rclDest.right);
+        ASSERT(pGlyphs[i].rclDest.top < pGlyphs[i].rclDest.bottom);
+        rclBounds.left = min(rclBounds.left, pGlyphs[i].rclDest.left);
+        rclBounds.top = min(rclBounds.top, pGlyphs[i].rclDest.top);
+        rclBounds.right = max(rclBounds.right, pGlyphs[i].rclDest.right);
+        rclBounds.bottom = max(rclBounds.bottom, pGlyphs[i].rclDest.bottom);
+    }
+
+    /* Clip against the bounds of the clipping region so we won't try to write
+     * outside the surface */
+    if (pco != NULL && !RECTL_bIntersectRect(&rclBounds, &rclBounds, &pco->rclBounds))
         return TRUE;
+
+    EnsureTextGammaTables();
+
+    /* Check if the target surface is device managed */
+    if (psoDest->iType != STYPE_BITMAP)
+    {
+        rclTemp.left = 0;
+        rclTemp.top = 0;
+        rclTemp.right = rclBounds.right - rclBounds.left;
+        rclTemp.bottom = rclBounds.bottom - rclBounds.top;
+        ptlOffset.x = -rclBounds.left;
+        ptlOffset.y = -rclBounds.top;
+
+        /* Allocate a temporary surface */
+        psurfTemp = SURFACE_AllocSurface(STYPE_BITMAP, rclTemp.right, rclTemp.bottom, psoDest->iBitmapFormat,
+                                         0, 0, 0, NULL);
+        if (psurfTemp == NULL)
+            return FALSE;
+
+        bRet = EngCopyBits(&psurfTemp->SurfObj, psoDest, NULL, NULL, &rclTemp, (PPOINTL)&rclBounds);
+        if (bRet)
+        {
+            TextBlendInit(&Blend, &psurfTemp->SurfObj, pxloDest, pxloSource, pbo, Mode, Cache);
+            TextBlendGlyphs(&Blend, pGlyphs, cGlyphs, &ptlOffset, &rclTemp);
+            bRet = EngCopyBits(psoDest, &psurfTemp->SurfObj, pco, NULL, &rclBounds, (PPOINTL)&rclTemp);
+        }
+
+        GDIOBJ_vDeleteObject(&psurfTemp->BaseObject);
+        return bRet;
     }
 
-    if (! IntEngEnter(&EnterLeaveDest, psoDest, &OutputRect, FALSE, &Translate, &psoOutput))
-    {
-        IntEngLeave(&EnterLeaveSource);
+    if (!IntEngEnter(&EnterLeave, psoDest, &rclBounds, FALSE, &ptlTranslate, &psoOutput))
         return FALSE;
-    }
+    ASSERT(psoOutput == psoDest);
 
-    OutputRect.left = DestRect->left + Translate.x;
-    OutputRect.right = DestRect->right + Translate.x;
-    OutputRect.top = DestRect->top + Translate.y;
-    OutputRect.bottom = DestRect->bottom + Translate.y;
-
-    if (BrushOrigin)
+    TextBlendInit(&Blend, psoDest, pxloDest, pxloSource, pbo, Mode, Cache);
+    if (pco == NULL || pco->iDComplexity != DC_COMPLEX)
     {
-        AdjustedBrushOrigin.x = BrushOrigin->x + Translate.x;
-        AdjustedBrushOrigin.y = BrushOrigin->y + Translate.y;
+        TextBlendGlyphs(&Blend, pGlyphs, cGlyphs, &ptlOffset, &rclBounds);
+        return IntEngLeave(&EnterLeave);
     }
-    else
-        AdjustedBrushOrigin = Translate;
 
-    // Determine clipping type
-    if (ClipRegion == (CLIPOBJ *) NULL)
+    CLIPOBJ_cEnumStart(pco, FALSE, CT_RECTANGLES, CD_ANY, 0);
+    do
     {
-        clippingType = DC_TRIVIAL;
-    } else {
-        clippingType = ClipRegion->iDComplexity;
+        bMore = CLIPOBJ_bEnum(pco, sizeof(RectEnum), (PVOID)&RectEnum);
+        for (i = 0; i < RectEnum.c; i++)
+        {
+            RECTL rclPart;
+
+            if (RECTL_bIntersectRect(&rclPart, &rclBounds, &RectEnum.arcl[i]))
+                TextBlendGlyphs(&Blend, pGlyphs, cGlyphs, &ptlOffset, &rclPart);
+        }
     }
+    while (bMore);
 
-    switch (clippingType)
-    {
-        case DC_TRIVIAL:
-            if (psoMask->iBitmapFormat == BMF_8BPP)
-                Ret = pfnTextMaskBlt(psoOutput, NULL, psoInput, DestColorTranslation,
-                                     SourceColorTranslation, &OutputRect, NULL, &InputPoint,
-                                     pbo, &AdjustedBrushOrigin);
-            else
-                Ret = BltMask(psoOutput, NULL, psoInput, DestColorTranslation,
-                              &OutputRect, NULL, &InputPoint, pbo, &AdjustedBrushOrigin,
-                              ROP4_MASK);
-            break;
-        case DC_RECT:
-            // Clip the blt to the clip rectangle
-            ClipRect.left = ClipRegion->rclBounds.left + Translate.x;
-            ClipRect.right = ClipRegion->rclBounds.right + Translate.x;
-            ClipRect.top = ClipRegion->rclBounds.top + Translate.y;
-            ClipRect.bottom = ClipRegion->rclBounds.bottom + Translate.y;
-            if (RECTL_bIntersectRect(&CombinedRect, &OutputRect, &ClipRect))
-            {
-                Pt.x = InputPoint.x +
-                       (CombinedRect.left - OutputRect.left) * MaskXScale;
-                Pt.y = InputPoint.y + CombinedRect.top - OutputRect.top;
-                if (psoMask->iBitmapFormat == BMF_8BPP)
-                {
-                    Ret = pfnTextMaskBlt(psoOutput, NULL, psoInput, DestColorTranslation,
-                                         SourceColorTranslation, &CombinedRect, NULL, &Pt,
-                                         pbo, &AdjustedBrushOrigin);
-                }
-                else
-                {
-                    Ret = BltMask(psoOutput, NULL, psoInput, DestColorTranslation,
-                                  &CombinedRect, NULL, &Pt, pbo, &AdjustedBrushOrigin, ROP4_MASK);
-                }
-            }
-            break;
-        case DC_COMPLEX:
-            Ret = TRUE;
-            if (psoOutput == psoInput)
-            {
-                if (OutputRect.top < InputPoint.y)
-                {
-                    Direction = OutputRect.left < InputPoint.x ? CD_RIGHTDOWN : CD_LEFTDOWN;
-                }
-                else
-                {
-                    Direction = OutputRect.left < InputPoint.x ? CD_RIGHTUP : CD_LEFTUP;
-                }
-            }
-            else
-            {
-                Direction = CD_ANY;
-            }
-            CLIPOBJ_cEnumStart(ClipRegion, FALSE, CT_RECTANGLES, Direction, 0);
-            do
-            {
-                EnumMore = CLIPOBJ_bEnum(ClipRegion,(ULONG) sizeof(RectEnum), (PVOID) &RectEnum);
-
-                for (i = 0; i < RectEnum.c; i++)
-                {
-                    ClipRect.left = RectEnum.arcl[i].left + Translate.x;
-                    ClipRect.right = RectEnum.arcl[i].right + Translate.x;
-                    ClipRect.top = RectEnum.arcl[i].top + Translate.y;
-                    ClipRect.bottom = RectEnum.arcl[i].bottom + Translate.y;
-                    if (RECTL_bIntersectRect(&CombinedRect, &OutputRect, &ClipRect))
-                    {
-                        Pt.x = InputPoint.x +
-                               (CombinedRect.left - OutputRect.left) * MaskXScale;
-                        Pt.y = InputPoint.y + CombinedRect.top - OutputRect.top;
-                        if (psoMask->iBitmapFormat == BMF_8BPP)
-                        {
-                            Ret = pfnTextMaskBlt(psoOutput, NULL, psoInput,
-                                                 DestColorTranslation,
-                                                 SourceColorTranslation,
-                                                 &CombinedRect, NULL, &Pt, pbo,
-                                                 &AdjustedBrushOrigin) && Ret;
-                        }
-                        else
-                        {
-                            Ret = BltMask(psoOutput, NULL, psoInput,
-                                          DestColorTranslation, &CombinedRect, NULL,
-                                          &Pt, pbo, &AdjustedBrushOrigin,
-                                          ROP4_MASK) && Ret;
-                        }
-                    }
-                }
-            }
-            while (EnumMore);
-            break;
-    }
-
-
-    IntEngLeave(&EnterLeaveDest);
-    IntEngLeave(&EnterLeaveSource);
-
-    return Ret;
+    return IntEngLeave(&EnterLeave);
 }
 
 BOOL
@@ -1534,11 +1401,7 @@ IntEngMaskBlt(
     _In_ BOOL bSubpixel,
     _In_ BOOL bStandardSmoothing)
 {
-    BOOLEAN ret;
-    RECTL rcDest;
-    POINTL ptMask = {0,0};
-    PSURFACE psurfTemp;
-    RECTL rcTemp;
+    ENG_GLYPH_MASK Glyph;
 
     ASSERT(psoDest);
     ASSERT(psoMask);
@@ -1561,109 +1424,17 @@ IntEngMaskBlt(
     }
 
     ASSERT(psoMask->iBitmapFormat == BMF_8BPP);
-    EnsureTextGammaTables();
 
+    if (prclDest->left >= prclDest->right || prclDest->top >= prclDest->bottom)
+        return TRUE;
+
+    Glyph.pjMask = (const BYTE *)psoMask->pvScan0;
     if (pptlMask)
-    {
-        ptMask = *pptlMask;
-    }
+        Glyph.pjMask += (LONG_PTR)pptlMask->y * psoMask->lDelta + pptlMask->x * (bSubpixel ? 3 : 1);
+    Glyph.lDelta = psoMask->lDelta;
+    Glyph.rclDest = *prclDest;
 
-    /* Clip against the bounds of the clipping region so we won't try to write
-     * outside the surface */
-    if (pco != NULL)
-    {
-        /* Intersect with the clip bounds and check if everything was clipped */
-        if (!RECTL_bIntersectRect(&rcDest, prclDest, &pco->rclBounds))
-        {
-            return TRUE;
-        }
-
-        /* Adjust the mask point */
-        ptMask.x += rcDest.left - prclDest->left;
-        ptMask.y += rcDest.top - prclDest->top;
-    }
-    else
-    {
-        rcDest = *prclDest;
-    }
-
-    /* Check if the target surface is device managed */
-    if (psoDest->iType != STYPE_BITMAP)
-    {
-        rcTemp.left = 0;
-        rcTemp.top = 0;
-        rcTemp.right = rcDest.right - rcDest.left;
-        rcTemp.bottom = rcDest.bottom - rcDest.top;
-
-        /* Allocate a temporary surface */
-        psurfTemp = SURFACE_AllocSurface(STYPE_BITMAP,
-                                         rcTemp.right,
-                                         rcTemp.bottom,
-                                         psoDest->iBitmapFormat,
-                                         0,
-                                         0,
-                                         0,
-                                         NULL);
-        if (psurfTemp == NULL)
-        {
-            return FALSE;
-        }
-
-        /* Copy the current target surface bits to the temp surface */
-        ret = EngCopyBits(&psurfTemp->SurfObj,
-                          psoDest,
-                          NULL, // pco
-                          NULL, // pxlo
-                          &rcTemp,
-                          (PPOINTL)&rcDest);
-
-        if (ret)
-        {
-            /* Do the operation on the temp surface */
-            ret = EngMaskBitBlt(&psurfTemp->SurfObj,
-                                psoMask,
-                                NULL,
-                                pxloDest,
-                                pxloSource,
-                                &rcTemp,
-                                &ptMask,
-                                pbo,
-                                pptlBrushOrg,
-                                bSubpixel,
-                                bStandardSmoothing);
-        }
-
-        if (ret)
-        {
-            /* Copy the result back to the dest surface */
-            ret = EngCopyBits(psoDest,
-                              &psurfTemp->SurfObj,
-                              pco,
-                              NULL,
-                              &rcDest,
-                              (PPOINTL)&rcTemp);
-        }
-
-        /* Delete the temp surface */
-        GDIOBJ_vDeleteObject(&psurfTemp->BaseObject);
-    }
-    else
-    {
-        /* Do the operation on the target surface */
-        ret = EngMaskBitBlt(psoDest,
-                            psoMask,
-                            pco,
-                            pxloDest,
-                            pxloSource,
-                            &rcDest,
-                            &ptMask,
-                            pbo,
-                            pptlBrushOrg,
-                            bSubpixel,
-                            bStandardSmoothing);
-    }
-
-    return ret;
+    return IntEngMaskBltGlyphs(psoDest, &Glyph, 1, pco, pxloDest, pxloSource, pbo, bSubpixel, bStandardSmoothing, NULL);
 }
 
 /* EOF */

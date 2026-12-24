@@ -39,6 +39,44 @@ IntEngMaskBlt(
     _In_ BOOL bSubpixel,
     _In_ BOOL bStandardSmoothing);
 
+/* One glyph of a text run: its coverage from the top left pixel of the destination on */
+typedef struct _ENG_GLYPH_MASK
+{
+    const BYTE *pjMask;
+    LONG lDelta;
+    RECTL rclDest;
+} ENG_GLYPH_MASK, *PENG_GLYPH_MASK;
+
+#define TEXT_BLEND_CACHE_SIZE 256
+
+typedef struct _TEXT_BLEND_CACHE_ENTRY
+{
+    ULONG Pixel;
+    ULONG Alphas;
+    ULONG Color;
+} TEXT_BLEND_CACHE_ENTRY, *PTEXT_BLEND_CACHE_ENTRY;
+
+/* Blended colors of the last text color, for a caller that serializes its use */
+typedef struct _TEXT_BLEND_CACHE
+{
+    ULONG aulKey[7];
+    TEXT_BLEND_CACHE_ENTRY aEntry[TEXT_BLEND_CACHE_SIZE];
+} TEXT_BLEND_CACHE, *PTEXT_BLEND_CACHE;
+
+BOOL
+APIENTRY
+IntEngMaskBltGlyphs(
+    _Inout_ SURFOBJ *psoDest,
+    _In_reads_(cGlyphs) const ENG_GLYPH_MASK *pGlyphs,
+    _In_ ULONG cGlyphs,
+    _In_opt_ CLIPOBJ *pco,
+    _In_ XLATEOBJ *pxloDest,
+    _In_ XLATEOBJ *pxloSource,
+    _In_ BRUSHOBJ *pbo,
+    _In_ BOOL bSubpixel,
+    _In_ BOOL bStandardSmoothing,
+    _Inout_opt_ PTEXT_BLEND_CACHE Cache);
+
 VOID
 FASTCALL
 IntEngWindowChanged(

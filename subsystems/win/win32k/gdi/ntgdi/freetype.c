@@ -265,6 +265,13 @@ static UINT g_FontCacheNumEntries;
 
 static PFONT_CACHE_ENTRY g_FontCacheBuckets[FONT_CACHE_BUCKETS];
 
+#define TEXT_RUN_GLYPHS 16
+
+/* A run uses its glyphs before the cache can drop them */
+C_ASSERT(TEXT_RUN_GLYPHS < MAX_FONT_CACHE);
+
+static TEXT_BLEND_CACHE g_TextBlendCache;
+
 #define ADVANCE_CACHE_SIZE 1024
 
 typedef struct _ADVANCE_CACHE_ENTRY
@@ -9568,6 +9575,36 @@ IntVerticalLayoutAdvance(
 }
 
 
+static VOID
+IntDrawGlyphRun(
+    _In_ PDC dc,
+    _In_ SURFOBJ *psoDest,
+    _In_reads_(cGlyphs) const ENG_GLYPH_MASK *pGlyphs,
+    _In_ ULONG cGlyphs,
+    _In_ XLATEOBJ *pxloRGB2Dst,
+    _In_ XLATEOBJ *pxloDst2RGB,
+    _In_ BOOL bSubpixel,
+    _In_ BOOL bStandardSmoothing)
+{
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(cGlyphs <= TEXT_RUN_GLYPHS);
+
+    if (cGlyphs != 0 &&
+        !IntEngMaskBltGlyphs(psoDest,
+                             pGlyphs,
+                             cGlyphs,
+                             (CLIPOBJ *)&dc->co,
+                             pxloRGB2Dst,
+                             pxloDst2RGB,
+                             &dc->eboText.BrushObject,
+                             bSubpixel,
+                             bStandardSmoothing,
+                             &g_TextBlendCache))
+    {
+        DPRINT1("Failed to draw %lu glyphs!\n", cGlyphs);
+    }
+}
+
 BOOL
 APIENTRY
 IntExtTextOutW(
@@ -9588,14 +9625,16 @@ IntExtTextOutW(
      */
 
     PDC_ATTR pdcattr;
-    SURFOBJ *psoDest, *psoGlyph;
+    SURFOBJ *psoDest;
     SURFACE *psurf;
     INT glyph_index, i;
     FT_Face face;
     FT_BitmapGlyph realglyph;
     LONGLONG X64, Y64, RealXStart64, RealYStart64, DeltaX64 = 0, DeltaY64 = 0;
     RECTL DestRect, MaskRect;
-    HBITMAP hbmGlyph;
+    ENG_GLYPH_MASK aGlyphs[TEXT_RUN_GLYPHS];
+    ULONG cGlyphs = 0;
+    BOOL bRunSubpixel = FALSE;
     SIZEL glyphSize, maskSize;
     FONTOBJ *FontObj;
     PFONTGDI FontGDI;
@@ -10090,30 +10129,6 @@ IntExtTextOutW(
         else if ((maskSize.cx != 0) && (maskSize.cy != 0))
         {
             /*
-             * We should create the bitmap out of the loop at the biggest possible
-             * glyph size. Then use memset with 0 to clear it and sourcerect to
-             * limit the work of the transbitblt.
-             */
-            hbmGlyph = EngCreateBitmap(maskSize, realglyph->bitmap.pitch,
-                                       BMF_8BPP, BMF_TOPDOWN,
-                                       realglyph->bitmap.buffer);
-            if (!hbmGlyph)
-            {
-                DPRINT1("WARNING: EngCreateBitmap() failed!\n");
-                bResult = FALSE;
-                break;
-            }
-
-            psoGlyph = EngLockSurface((HSURF)hbmGlyph);
-            if (!psoGlyph)
-            {
-                EngDeleteSurface((HSURF)hbmGlyph);
-                DPRINT1("WARNING: EngLockSurface() failed!\n");
-                bResult = FALSE;
-                break;
-            }
-
-            /*
              * Use the font data as a mask to paint onto the DCs surface using a
              * brush.
              */
@@ -10146,24 +10161,25 @@ IntExtTextOutW(
                 }
             }
 
-            if ((DestRect.right > DestRect.left) && (DestRect.bottom > DestRect.top) &&
-                !IntEngMaskBlt(psoDest,
-                               psoGlyph,
-                               (CLIPOBJ *)&dc->co,
-                               &exloRGB2Dst.xlo,
-                               &exloDst2RGB.xlo,
-                               &DestRect,
-                               (PPOINTL)&MaskRect,
-                               &dc->eboText.BrushObject,
-                               &g_PointZero,
-                               bSubpixel,
-                               bStandardSmoothing))
+            if ((DestRect.right > DestRect.left) && (DestRect.bottom > DestRect.top))
             {
-                DPRINT1("Failed to MaskBlt a glyph!\n");
-            }
+                if (cGlyphs == TEXT_RUN_GLYPHS || bSubpixel != bRunSubpixel)
+                {
+                    IntDrawGlyphRun(dc, psoDest, aGlyphs, cGlyphs, &exloRGB2Dst.xlo, &exloDst2RGB.xlo,
+                                    bRunSubpixel, bStandardSmoothing);
+                    cGlyphs = 0;
+                    bRunSubpixel = bSubpixel;
+                }
 
-            EngUnlockSurface(psoGlyph);
-            EngDeleteSurface((HSURF)hbmGlyph);
+                ASSERT(realglyph->bitmap.pitch > 0);
+                ASSERT(MaskRect.left + (DestRect.right - DestRect.left) <= (bSubpixel ? maskSize.cx / 3 : maskSize.cx));
+                ASSERT(MaskRect.top + (DestRect.bottom - DestRect.top) <= maskSize.cy);
+                aGlyphs[cGlyphs].pjMask = realglyph->bitmap.buffer + MaskRect.top * realglyph->bitmap.pitch +
+                                          MaskRect.left * (bSubpixel ? 3 : 1);
+                aGlyphs[cGlyphs].lDelta = realglyph->bitmap.pitch;
+                aGlyphs[cGlyphs].rclDest = DestRect;
+                cGlyphs++;
+            }
         }
 
         if (DoBreak)
@@ -10201,6 +10217,9 @@ IntExtTextOutW(
 
         DPRINT("New X64, New Y64: %I64d, %I64d\n", X64, Y64);
     }
+
+    IntDrawGlyphRun(dc, psoDest, aGlyphs, cGlyphs, &exloRGB2Dst.xlo, &exloDst2RGB.xlo,
+                    bRunSubpixel, bStandardSmoothing);
 
     if (TextGlyphs != EngpTextGlyphsGdi)
     {
