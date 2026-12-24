@@ -1946,6 +1946,20 @@ static void change_request(void)
         change_unavailable = TRUE;
 }
 
+static BOOL notifications_need_poll(void)
+{
+    const struct nsi_notification *notification;
+
+    for (notification = notifications; notification; notification = notification->next)
+    {
+        if (!module_equal(&notification->module, &NPI_MS_IPV4_MODULEID) &&
+            !module_equal(&notification->module, &NPI_MS_IPV6_MODULEID)) return TRUE;
+        if (notification->table != NSI_IP_INTERFACE_TABLE && notification->table != NSI_IP_UNICAST_TABLE &&
+            notification->table != NSI_IP_FORWARD_TABLE) return TRUE;
+    }
+    return FALSE;
+}
+
 static DWORD WINAPI notification_worker(void *arg)
 {
     HANDLE handles[3] = {notification_stop, notification_wake, change_event};
@@ -1956,10 +1970,14 @@ static DWORD WINAPI notification_worker(void *arg)
         struct nsi_table_state states[16];
         ULONG state_count = 0;
         DWORD wait;
+        BOOL poll;
 
         change_request();
-        /* TODO: changes tcpip does not signal (router-advertised IPv6 routes, neighbors, statistics) are seen only by this 1 s poll */
-        wait = WaitForMultipleObjects(change_pending ? 3 : 2, handles, FALSE, 1000);
+        EnterCriticalSection(&notification_cs);
+        poll = !change_pending || notifications_need_poll();
+        LeaveCriticalSection(&notification_cs);
+        /* TODO: changes tcpip does not signal (neighbors, statistics) are seen only by this 1 s poll */
+        wait = WaitForMultipleObjects(change_pending ? 3 : 2, handles, FALSE, poll ? 1000 : INFINITE);
         if (wait == WAIT_OBJECT_0) break;
         if (wait == WAIT_OBJECT_0 + 2) change_pending = FALSE;
         EnterCriticalSection(&notification_cs);

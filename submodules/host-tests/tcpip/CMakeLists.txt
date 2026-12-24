@@ -55,6 +55,14 @@ target_include_directories(tcpip_media_signal PRIVATE "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(tcpip_media_signal PRIVATE c_std_11)
 add_test(NAME tcpip.media_signal COMMAND tcpip_media_signal)
 
+set(wait "${CMAKE_CURRENT_BINARY_DIR}/nsi-change-wait.h")
+host_extract("${wait}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/nsi/nsi_reactos.c"
+    FUNCTIONS cached_table_hash notifications_need_poll notification_worker)
+add_executable(tcpip_nsi_change_wait nsi-change-wait.c "${wait}")
+target_include_directories(tcpip_nsi_change_wait PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(tcpip_nsi_change_wait PRIVATE c_std_11)
+add_test(NAME tcpip.nsi_change_wait COMMAND tcpip_nsi_change_wait)
+
 set(routes "${CMAKE_CURRENT_BINARY_DIR}/ip6-route-signal.h")
 host_extract("${routes}" SOURCE "${tcpip}/ip/lwip_glue/ip.c"
     FUNCTIONS LibIP6Emit LibIP6NetifIsLoopback LibIP6EmitRoute LibIP6QueryRoutes LibIP6SignalRouteChanges)
