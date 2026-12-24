@@ -11,6 +11,9 @@
 
 /* INCLUDES ******************************************************************/
 
+/* Layer names, before any header declares the functions */
+#include "hallayer.h"
+
 /* C Headers */
 #include <stdio.h>
 

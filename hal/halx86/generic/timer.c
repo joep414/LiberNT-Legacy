@@ -154,8 +154,12 @@ HalpClockInterruptHandler(IN PKTRAP_FRAME TrapFrame)
             HalpClockSetMSRate = FALSE;
         }
 
-        /* Update the system time -- the kernel will exit this trap  */
+        /* Update the system time */
         KeUpdateSystemTime(TrapFrame, LastIncrement, Irql);
+
+        /* Finish the interrupt */
+        _disable();
+        HalEndSystemInterrupt(Irql, TrapFrame);
     }
 
     /* Spurious, just end the interrupt */
@@ -174,10 +178,9 @@ HalpProfileInterruptHandler(IN PKTRAP_FRAME TrapFrame)
     /* Start the interrupt */
     if (HalBeginSystemInterrupt(PROFILE_LEVEL, PRIMARY_VECTOR_BASE + PIC_RTC_IRQ, &Irql))
     {
-        /* Spin until the interrupt pending bit is clear */
+        /* One read clears the interrupt flags and lets the next one come */
         HalpAcquireCmosSpinLock();
-        while (HalpReadCmos(RTC_REGISTER_C) & RTC_REG_C_IRQ)
-            NOTHING;
+        HalpReadCmos(RTC_REGISTER_C);
         HalpReleaseCmosSpinLock();
 
         /* If profiling is enabled, call the kernel function */
@@ -251,8 +254,8 @@ NTAPI
 KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequency)
 {
     LARGE_INTEGER CurrentPerfCounter;
-    ULONG CounterValue, ClockDelta;
-    KIRQL OldIrql;
+    ULONG CounterValue;
+    ULONG_PTR Flags;
 
     /* If caller wants performance frequency, return hardcoded value */
     if (PerformanceFrequency) PerformanceFrequency->QuadPart = PIT_FREQUENCY;
@@ -260,23 +263,16 @@ KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequency)
     /* Check if we were called too early */
     if (HalpCurrentRollOver == 0) return HalpPerfCounter;
 
-    /* Check if interrupts are disabled */
-    if(!(__readeflags() & EFLAGS_INTERRUPT_MASK)) return HalpPerfCounter;
+    /*
+     * The clock interrupt updates the counter and both 8254 accesses belong
+     * together, so keep interrupts out. Only one processor runs with this
+     * timer, which makes this enough.
+     */
+    Flags = __readeflags();
+    _disable();
 
-    /* Raise irql to DISPATCH_LEVEL */
-    OldIrql = KeGetCurrentIrql();
-    if (OldIrql < DISPATCH_LEVEL) KfRaiseIrql(DISPATCH_LEVEL);
-
-    do
-    {
-        /* Get the current performance counter value */
-        CurrentPerfCounter = HalpPerfCounter;
-
-        /* Read the 8254 counter value */
-        CounterValue = HalpRead8254Value();
-
-    /* Repeat if the value has changed (a clock interrupt happened) */
-    } while (CurrentPerfCounter.QuadPart != HalpPerfCounter.QuadPart);
+    /* Read the 8254 counter value */
+    CounterValue = HalpRead8254Value();
 
     /* After someone changed the clock rate, during the first clock cycle we
        might see a counter value larger than the rollover. In this case we
@@ -284,27 +280,24 @@ KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequency)
     if (CounterValue > HalpCurrentRollOver) CounterValue = HalpCurrentRollOver;
 
     /* The interrupt is issued on the falling edge of the OUT line, when the
-       counter changes from 1 to max. Calculate a clock delta, so that directly
+       counter changes from 1 to max. Add a clock delta, so that directly
        after the interrupt it is 0, going up to (HalpCurrentRollOver - 1). */
-    ClockDelta = HalpCurrentRollOver - CounterValue;
+    CurrentPerfCounter.QuadPart = HalpPerfCounter.QuadPart + HalpCurrentRollOver - CounterValue;
 
-    /* Add the clock delta */
-    CurrentPerfCounter.QuadPart += ClockDelta;
-
-    /* Check if the value is smaller then before, this means, we somehow
-       missed an interrupt. This is a sign that the timer interrupt
-       is very inaccurate. Probably a virtual machine. */
+    /* A value smaller than before means that the counter started over and the
+       clock interrupt is still to come */
     if (CurrentPerfCounter.QuadPart < HalpLastPerfCounter.QuadPart)
-    {
-        /* We missed an interrupt. Assume we will receive it later */
         CurrentPerfCounter.QuadPart += HalpCurrentRollOver;
-    }
+
+    /* Never go back, even when more than one clock interrupt was lost */
+    if (CurrentPerfCounter.QuadPart < HalpLastPerfCounter.QuadPart)
+        CurrentPerfCounter = HalpLastPerfCounter;
 
     /* Update the last counter value */
     HalpLastPerfCounter = CurrentPerfCounter;
 
-    /* Restore previous irql */
-    if (OldIrql < DISPATCH_LEVEL) KfLowerIrql(OldIrql);
+    /* Restore interrupts if they were previously enabled */
+    __writeeflags(Flags);
 
     /* Return the result */
     return CurrentPerfCounter;

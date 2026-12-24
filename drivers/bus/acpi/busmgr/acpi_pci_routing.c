@@ -10,6 +10,7 @@
 #include <debug.h>
 
 #define ACPI_PRT_POOL_TAG 'TRPA'
+#define ACPI_PIC_IRQS 16
 
 typedef struct _PRT_MAP_ENTRY
 {
@@ -128,6 +129,14 @@ VOID
 AcpiPrtInsertOrUpdate(
     _In_ const PRT_MAP_ENTRY *Entry)
 {
+    /* A PIC has no such input. Without the entry the PCI driver takes the line that the firmware set in the device. */
+    if (HalpIsPicMode() && Entry->Gsi >= ACPI_PIC_IRQS)
+    {
+        DPRINT1("ACPI: Ignoring GSI %lu of device %u pin %u, there is no I/O APIC\n",
+                Entry->Gsi, Entry->Device, Entry->Pin);
+        return;
+    }
+
     for (ULONG i = 0; i < PrtCacheCount; ++i)
     {
         if ((PrtCache[i].Segment == Entry->Segment) &&
@@ -621,7 +630,8 @@ acpi_pci_link_init(VOID)
 
     (void)AcpiGetDevices("PNP0A03", AcpiEnumRootBridgeCallback, NULL, NULL);
     (void)AcpiGetDevices("PNP0A08", AcpiEnumRootBridgeCallback, NULL, NULL);
-    AcpiPrtDisableUnusedLinks();
+    if (!HalpIsPicMode())
+        AcpiPrtDisableUnusedLinks();
 
     HalpRegisterPciRouteQuery(HalPciRouteProvider);
     DPRINT("ACPI: PCI routing provider registered (%lu entries available)\n",

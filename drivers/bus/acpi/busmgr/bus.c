@@ -1972,7 +1972,8 @@ acpi_bus_init (void)
 	}
 
 	/*
-	 * Inform the firmware that the OS is using the IOAPIC. This switches
+	 * Inform the firmware that the OS is using the IOAPIC, or the PIC on a
+	 * machine without one. The IOAPIC model switches
 	 * the _PRT routing returned by Link objects from PIC-mode legacy ISA
 	 * IRQs (0-15) to the IOAPIC input numbers (16+ for PIRQA..D on a
 	 * PIIX/ICH south bridge). Without this call, a kernel running in
@@ -1988,7 +1989,7 @@ acpi_bus_init (void)
 		ACPI_OBJECT Arg;
 
 		Arg.Type = ACPI_TYPE_INTEGER;
-		Arg.Integer.Value = 1; /* APIC interrupt model */
+		Arg.Integer.Value = HalpIsPicMode() ? 0 : 1; /* PIC or APIC interrupt model */
 		ArgList.Count = 1;
 		ArgList.Pointer = &Arg;
 
@@ -1996,9 +1997,9 @@ acpi_bus_init (void)
 		if (status == AE_NOT_FOUND) {
 			DPRINT("ACPI: _PIC method not present; firmware assumed APIC-ready\n");
 		} else if (ACPI_FAILURE(status)) {
-			DPRINT1("ACPI: _PIC(1) evaluation failed (0x%X)\n", status);
+			DPRINT1("ACPI: _PIC(%u) evaluation failed (0x%X)\n", (unsigned)Arg.Integer.Value, status);
 		} else {
-			DPRINT("ACPI: _PIC(1) OK - firmware switched to APIC routing\n");
+			DPRINT("ACPI: _PIC(%u) OK - firmware switched its routing\n", (unsigned)Arg.Integer.Value);
 		}
 		/* Reset status so a non-fatal _PIC failure does not stop init. */
 		status = AE_OK;

@@ -718,6 +718,18 @@ extern PWCHAR HalName;
 
 extern KAFFINITY HalpDefaultInterruptAffinity;
 
+#ifdef _M_IX86
+/* generic/halselect.c */
+extern BOOLEAN HalpPicMode;
+extern BOOLEAN HalpLegacyMode;
+
+CODE_SEG("INIT")
+VOID
+HalpSelectLayers(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock
+);
+#endif
+
 NTSTATUS
 HalpSecondaryQueryInformation(
     _In_ ULONG BufferSize,

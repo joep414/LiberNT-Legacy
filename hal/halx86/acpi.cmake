@@ -10,15 +10,15 @@ list(APPEND HAL_ACPI_SOURCE
     acpi/halacpi.c
     acpi/halpnpdd.c
     acpi/busemul.c
-    acpi/madt.c
-    legacy/bus/pcibus.c
-    legacy/bus/pciroot.c)
+    acpi/madt.c)
 
 if(ARCH STREQUAL "amd64")
     list(APPEND HAL_ACPI_SOURCE
         apic/msivec.c
         acpi/pcidiscovery.c
         acpi/sleep.c
+        legacy/bus/pcibus.c
+        legacy/bus/pciroot.c
         smp/amd64/lowstub.c)
     list(APPEND HAL_ACPI_ASM_SOURCE
         smp/amd64/apentry.S)
@@ -40,5 +40,8 @@ add_library(lib_hal_acpi OBJECT ${HAL_ACPI_SOURCE} ${lib_hal_acpi_asm})
 # pcidiscovery.c names devices from the shared PCI tables
 target_include_directories(lib_hal_acpi PRIVATE $<TARGET_PROPERTY:halcommon,INTERFACE_INCLUDE_DIRECTORIES>)
 add_dependencies(lib_hal_acpi halcommon asm)
+if(ARCH STREQUAL "i386")
+    target_compile_definitions(lib_hal_acpi PRIVATE HALP_ACPI_LAYER)
+endif()
 add_pch(lib_hal_acpi include/hal.h ${HAL_ACPI_SOURCE})
 add_dependencies(lib_hal_acpi bugcodes xdk)

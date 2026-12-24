@@ -20,6 +20,12 @@ NTAPI
 HalRequestIpi(
     _In_ KAFFINITY TargetProcessors)
 {
+#ifdef _M_IX86
+    /* Without an APIC there is no other processor to send to */
+    if (HalpPicMode)
+        return;
+#endif
+
     HalpRequestIpi(0, TargetProcessors);
 }
 

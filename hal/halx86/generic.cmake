@@ -22,8 +22,12 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 endif()
 
 if(ARCH STREQUAL "i386")
+    # The PCI bus code serves both the ACPI and the legacy layer
     list(APPEND HAL_GENERIC_SOURCE
-        generic/bios.c)
+        generic/bios.c
+        generic/halselect.c
+        legacy/bus/pcibus.c
+        legacy/bus/pciroot.c)
 
     list(APPEND HAL_GENERIC_ASM_SOURCE
         generic/v86.S)

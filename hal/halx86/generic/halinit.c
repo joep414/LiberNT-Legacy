@@ -59,6 +59,12 @@ HalInitializeProcessor(
     IN ULONG ProcessorNumber,
     IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
+#ifdef _M_IX86
+    /* Everything below depends on what this machine has */
+    if (ProcessorNumber == 0)
+        HalpSelectLayers(LoaderBlock);
+#endif
+
     /* Hal specific initialization for this cpu */
     HalpInitProcessor(ProcessorNumber, LoaderBlock);
 

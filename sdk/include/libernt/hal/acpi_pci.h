@@ -180,6 +180,18 @@ HalpSetAcpiInterruptShape(
     _In_ UCHAR TriggerMode
     );
 
+/* TRUE when the 8259 pair takes the interrupts, so that a GSI is an ISA IRQ */
+#ifdef _M_IX86
+NTHALAPI
+BOOLEAN
+NTAPI
+HalpIsPicMode(
+    VOID
+    );
+#else
+#define HalpIsPicMode() FALSE
+#endif
+
 NTHALAPI
 BOOLEAN
 NTAPI

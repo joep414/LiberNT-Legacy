@@ -48,9 +48,15 @@ include(apic.cmake)
 include(smp.cmake)
 
 if(ARCH STREQUAL "i386")
+    include(legacy.cmake)
+    include(pic.cmake)
     add_subdirectory(minihal)
 endif()
 
-if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
+# On i386 one HAL serves every machine: generic/halselect.c picks the APIC or
+# the PIC layer, and the ACPI or the legacy layer, when the system starts
+if(ARCH STREQUAL "i386")
+    add_hal(hal SOURCES smp/halmacpi.rc COMPONENTS generic acpi smp apic legacy pic)
+elseif(ARCH STREQUAL "amd64")
     add_hal(hal SOURCES smp/halmacpi.rc COMPONENTS generic acpi smp apic)
 endif()

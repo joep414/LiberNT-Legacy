@@ -15,3 +15,6 @@ list(APPEND HAL_APIC_SOURCE
 add_asm_files(lib_hal_apic_asm ${HAL_APIC_ASM_SOURCE})
 add_library(lib_hal_apic OBJECT ${HAL_APIC_SOURCE} ${lib_hal_apic_asm})
 add_dependencies(lib_hal_apic asm)
+if(ARCH STREQUAL "i386")
+    target_compile_definitions(lib_hal_apic PRIVATE HALP_APIC_LAYER)
+endif()
