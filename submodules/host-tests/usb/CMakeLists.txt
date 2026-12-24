@@ -18,6 +18,7 @@ host_c_test(NAME usb.hidusb_select_config SOURCE t_hidusb_select_config.c COMPON
 host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT usbohci)
 host_c_test(NAME usb.usbohci_isoch SOURCE t_usbohci_isoch.c COMPONENT usbohci)
 host_c_test(NAME usb.usbehci_isoch SOURCE t_usbehci_isoch.c COMPONENT usbehci)
+host_c_test(NAME usb.usbehci_port_owner SOURCE t_usbehci_port_owner.c COMPONENT usbehci)
 host_c_test(NAME usb.usbuhci_isoch SOURCE t_usbuhci_isoch.c COMPONENT usbuhci)
 host_c_test(NAME usb.usbport_tt_isoch SOURCE t_usbport_tt_isoch.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_isoch_timer SOURCE t_usbport_isoch_timer.c COMPONENT usbport)

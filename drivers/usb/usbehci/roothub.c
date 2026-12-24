@@ -82,6 +82,8 @@ EHCI_RH_ChirpRootPort(IN PVOID ehciExtension,
         return MP_STATUS_FAILURE;
     }
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
     if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
         return MP_STATUS_SUCCESS;
 
@@ -137,8 +139,8 @@ EHCI_RH_ChirpRootPort(IN PVOID ehciExtension,
     PortSC.PortReset = 1;
     WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
 
-    /* Probe high-speed negotiation; the hub performs the full 50 ms reset. */
-    RegPacket.UsbPortWait(EhciExtension, 10);
+    /* A port that is not enabled after this reset goes to the companion controller: USB 2.0, 7.1.7.5, TDRSTR */
+    RegPacket.UsbPortWait(EhciExtension, EHCI_ROOT_PORT_RESET_MS);
 
     ResetLoopCount = 0;
 
@@ -274,6 +276,7 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
     BOOLEAN ConnectedBefore;
 
     ASSERT(Port != 0);
+    ASSERT(Port <= EhciExtension->NumberOfPorts);
 
     PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
     PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
@@ -291,18 +294,6 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
     PortMaskBits = 1 << (Port - 1);
     ConnectedNow = (PortSC.CurrentConnectStatus != 0);
     ConnectedBefore = ((EhciExtension->LastConnectStatusBits & PortMaskBits) != 0);
-
-    if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT) &&
-        PortSC.LineStatus == EHCI_LINE_STATUS_K_STATE_LOW_SPEED &&
-        PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER &&
-        (PortSC.PortEnabledDisabled | PortSC.Suspend) && // Enable or Suspend
-        PortSC.CurrentConnectStatus == 1) // Device is present
-    {
-        DPRINT("EHCI_RH_GetPortStatus: LowSpeed device detected\n");
-        PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER; // release ownership
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        return MP_STATUS_SUCCESS;
-    }
 
     status.AsUlong32 = 0;
 
