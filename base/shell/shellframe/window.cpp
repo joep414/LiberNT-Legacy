@@ -496,7 +496,7 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             OnLayout(client);
             if (GlassWidth() != m_GlassWidth || GlassTop() != m_GlassTop)
                 ApplyFrameAttributes();
-            Invalidate(NULL);
+            OnSized(client);
             break;
         }
 
@@ -506,15 +506,24 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_PAINT:
         {
             PAINTSTRUCT ps;
-            RECT client;
-            HDC hdc = BeginPaint(m_hwnd, &ps);
+            RECT client, both;
+            HDC hdc = GetDC(m_hwnd);
+
+            /* BeginPaint draws the frame. The picture of the client area is made before it, so that a window
+             * that gets larger does not show what is under it between its frame and its old content. */
             GetClientRect(m_hwnd, &client);
-            m_PaintRect = ps.rcPaint;
+            GetUpdateRect(m_hwnd, &m_PaintRect, FALSE);
             {
                 Canvas canvas(hdc, client);
                 OnPaint(canvas, client);
+                canvas.Compose(m_PaintRect);
+                ReleaseDC(m_hwnd, hdc);
+                canvas.SetTarget(BeginPaint(m_hwnd, &ps));
             }
             EndPaint(m_hwnd, &ps);
+            UnionRect(&both, &m_PaintRect, &ps.rcPaint);
+            if (!IsRectEmpty(&ps.rcPaint) && !EqualRect(&both, &m_PaintRect))
+                Invalidate(&ps.rcPaint);
             return 0;
         }
 

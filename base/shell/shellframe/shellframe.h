@@ -150,6 +150,9 @@ public:
     void Icon(LPCWSTR name, const RECT &rc, COLORREF color);
     void ReplaceColor(const RECT &rc, COLORREF from, COLORREF to);
     void ClearGlassKey();
+    /* Finishes the picture of an area, so that only the copy to the target is left to do */
+    void Compose(const RECT &area);
+    void SetTarget(HDC target) { m_Target = target; }
 
 private:
     struct GlassTextOp
@@ -272,6 +275,8 @@ protected:
     virtual LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     virtual void OnCreate() {}
     virtual void OnLayout(const RECT &client) { UNREFERENCED_PARAMETER(client); }
+    /* A window that keeps a part of its picture when it is sized invalidates only the rest */
+    virtual void OnSized(const RECT &client) { UNREFERENCED_PARAMETER(client); Invalidate(NULL); }
     virtual void OnPaint(Canvas &canvas, const RECT &client) = 0;
     virtual void OnThemeChanged() {}
     virtual BOOL IsCaptionClient(POINT pt) { UNREFERENCED_PARAMETER(pt); return FALSE; }

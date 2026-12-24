@@ -170,38 +170,47 @@ Canvas::ClearGlassKey()
     }
 }
 
+void
+Canvas::Compose(const RECT &area)
+{
+    RECT local;
+
+    if (!m_Graphics)
+        return;
+    m_Graphics->Flush(Gdiplus::FlushIntentionSync);
+    if (!m_Transparent)
+        ClearGlassKey();
+    delete m_Graphics;
+    m_Graphics = NULL;
+    GdiFlush();
+
+    if (!IntersectRect(&local, &area, &m_Bounds))
+        return;
+    OffsetRect(&local, -m_Bounds.left, -m_Bounds.top);
+    if (!m_Transparent)
+        SettleAlpha(m_Dc, local);
+    UINT contrast = m_GlassTextCount ? ThemeGlassTextContrast() : 0;
+
+    for (UINT i = 0; i < m_GlassIconCount; i++)
+        ComposeGlassIcon(m_Dc, m_GlassIcon[i].List, m_GlassIcon[i].Index, m_GlassIcon[i].X, m_GlassIcon[i].Y);
+
+    for (UINT i = 0; i < m_GlassTextCount; i++)
+        ComposeGlassText(m_Dc, m_GlassText[i].Text, m_GlassText[i].Rc, m_GlassText[i].Font, m_GlassText[i].Color,
+                         m_GlassText[i].Format, contrast);
+}
+
 Canvas::~Canvas()
 {
     RECT area = m_Bounds, clip;
     int complexity;
 
-    m_Graphics->Flush(Gdiplus::FlushIntentionSync);
-    if (!m_Transparent)
-        ClearGlassKey();
-    delete m_Graphics;
-    GdiFlush();
-
     complexity = GetClipBox(m_Target, &clip);
     if (complexity == NULLREGION || (complexity > NULLREGION && !IntersectRect(&area, &area, &clip)))
         SetRectEmpty(&area);
+    Compose(area);
     if (!IsRectEmpty(&area))
-    {
-        RECT local = area;
-
-        OffsetRect(&local, -m_Bounds.left, -m_Bounds.top);
-        if (!m_Transparent)
-            SettleAlpha(m_Dc, local);
-        UINT contrast = m_GlassTextCount ? ThemeGlassTextContrast() : 0;
-
-        for (UINT i = 0; i < m_GlassIconCount; i++)
-            ComposeGlassIcon(m_Dc, m_GlassIcon[i].List, m_GlassIcon[i].Index, m_GlassIcon[i].X, m_GlassIcon[i].Y);
-
-        for (UINT i = 0; i < m_GlassTextCount; i++)
-            ComposeGlassText(m_Dc, m_GlassText[i].Text, m_GlassText[i].Rc, m_GlassText[i].Font, m_GlassText[i].Color,
-                             m_GlassText[i].Format, contrast);
-        BitBlt(m_Target, area.left, area.top, area.right - area.left, area.bottom - area.top, m_Dc, local.left,
-               local.top, SRCCOPY);
-    }
+        BitBlt(m_Target, area.left, area.top, area.right - area.left, area.bottom - area.top, m_Dc,
+               area.left - m_Bounds.left, area.top - m_Bounds.top, SRCCOPY);
     for (UINT i = 0; i < m_GlassTextCount; i++)
         HeapFree(GetProcessHeap(), 0, m_GlassText[i].Text);
     SelectObject(m_Dc, m_OldBitmap);
@@ -594,6 +603,23 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     if (region <= NULLREGION || (!(format & DT_NOCLIP) && !IntersectRect(&area, &area, &box)) ||
         !LPtoDP(hdc, (POINT *)&area, 2) || !IntersectRect(&area, &area, &surface) || !LPtoDP(hdc, (POINT *)&box, 2))
         return;
+    memory = CreateCompatibleDC(hdc);
+    if (memory && (format & DT_SINGLELINE) && !(format & (DT_CENTER | DT_RIGHT | DT_NOCLIP)))
+    {
+        /* The box is often much wider than its text: only the part with ink is worth the work.
+         * A line height is left for glyphs that reach over the end of their advance width. */
+        RECT line = box;
+
+        oldFont = SelectObject(memory, font);
+        if (DrawTextW(memory, text, -1, &line, format | DT_NOPREFIX | DT_CALCRECT))
+            area.right = min(area.right, line.right + max(1, line.bottom - line.top));
+        SelectObject(memory, oldFont);
+        if (area.right <= area.left)
+        {
+            DeleteDC(memory);
+            return;
+        }
+    }
     width = area.right - area.left;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = width;
@@ -601,7 +627,6 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    memory = CreateCompatibleDC(hdc);
     mask = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void **)&coverage, NULL, 0) : NULL;
     if (!mask || !coverage)
     {
