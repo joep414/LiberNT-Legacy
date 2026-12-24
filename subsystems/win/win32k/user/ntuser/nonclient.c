@@ -708,6 +708,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
 
                     if (!bRedirectedMove)
                        hrgnOrig = IntCalcWindowRgn(pwnd, FALSE);
+                    if (hittest != HTCAPTION)
+                       IntSizeStepBegin(pwnd);
 
                     //// This causes the mdi child window to jump up when it is moved.
                     //IntMapWindowPoints( 0, pWndParent, (POINT *)&rect, 2 );
@@ -742,6 +744,11 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                        }
 
                        // Update all the windows after the move or size, including this window.
+                       if (hittest != HTCAPTION)
+                       {
+                          UserUpdateWindows(pwnd, RDW_ALLCHILDREN);
+                          co_IntSizeStepEnd(pwnd);
+                       }
                        UpdateThreadWindows(UserGetDesktopWindow()->spwndChild, pti, hrgnOrig);
                        if (hrgnOrig)
                           co_IntWaitForExposedPaint(hrgnOrig);

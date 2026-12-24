@@ -1468,6 +1468,136 @@ IntGetPaintMessage(
    return TRUE;
 }
 
+/*
+ * Without composition a window that is sized shows its erased background, its frame and its child windows one after
+ * the other, and its old picture at the new place when the left or top edge moves. To show each step at once, the
+ * window paints into a backing from the moment it has its new size until the application has painted. The windows
+ * beneath it paint what the step exposed afterwards, or they would paint over the old picture before the new one is
+ * there.
+ */
+static PWND gpwndSizeStep;
+static BOOL gbSizeStepHeld;
+static PREGION gprgnSizeStepExposed;
+
+/* The next change of the size of the window is held back, until co_IntSizeStepShow or co_IntSizeStepEnd */
+VOID FASTCALL
+IntSizeStepBegin(PWND Window)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Window != NULL);
+
+    /* FIXME: a right-to-left or DPI virtualized window still shows each part as it is painted */
+    if (gpwndSizeStep != NULL || IntCompositionIsEnabled() || Window->spwndParent != UserGetDesktopWindow() ||
+        (Window->ExStyle & (WS_EX_LAYERED | WS_EX_LAYOUTRTL)) || UserDpiIsVirtualWindow(Window) ||
+        IntCompositionIsGLWindow(Window))
+    {
+        return;
+    }
+    ASSERT(!gbSizeStepHeld);
+    gpwndSizeStep = Window;
+}
+
+/* Returns a DC of the screen, which still has the old picture, when the window paints into a backing from now on */
+HDC FASTCALL
+IntSizeStepHold(PWND Window)
+{
+    HDC Screen;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Window != NULL);
+
+    if (Window != gpwndSizeStep || gbSizeStepHeld)
+        return NULL;
+    Screen = UserGetDCEx(UserGetDesktopWindow(), NULL, DCX_CACHE | DCX_WINDOW);
+    if (Screen == NULL)
+        return NULL;
+    if (!IntCompositionBeginPrintRedirect(Window))
+    {
+        UserReleaseDC(UserGetDesktopWindow(), Screen, FALSE);
+        return NULL;
+    }
+    gbSizeStepHeld = TRUE;
+    return Screen;
+}
+
+/* Takes a copy of the region that the held step exposed, relative to the window */
+BOOL FASTCALL
+IntSizeStepKeepExposed(PWND Window, PREGION ExposedRgn)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(ExposedRgn != NULL);
+
+    if (Window != gpwndSizeStep || !gbSizeStepHeld)
+        return FALSE;
+    ASSERT(gprgnSizeStepExposed == NULL);
+    gprgnSizeStepExposed = IntSysCreateRectpRgn(0, 0, 0, 0);
+    if (gprgnSizeStepExposed == NULL)
+        return FALSE;
+    IntGdiCombineRgn(gprgnSizeStepExposed, ExposedRgn, NULL, RGN_COPY);
+    return TRUE;
+}
+
+VOID FASTCALL
+co_IntSizeStepShow(PWND Window)
+{
+    PREGION ExposedRgn = gprgnSizeStepExposed;
+    USER_REFERENCE_ENTRY Ref;
+    PWND Desktop = UserGetDesktopWindow();
+    HDC Screen = NULL, Backing = NULL;
+    PREGION VisRgn, ClipRgn;
+    HRGN hrgnClip;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Window != NULL);
+
+    if (Window != gpwndSizeStep || !gbSizeStepHeld)
+        return;
+
+    IntLayeredChangeBegin(Window);
+    hrgnClip = NtGdiCreateRectRgn(0, 0, 0, 0);
+    VisRgn = IntIsWindowVisible(Window) ? VIS_ComputeVisibleRegion(Window, FALSE, FALSE, TRUE) : NULL;
+    if (hrgnClip != NULL && VisRgn != NULL && (ClipRgn = REGION_LockRgn(hrgnClip)) != NULL)
+    {
+        IntGdiCombineRgn(ClipRgn, VisRgn, NULL, RGN_COPY);
+        REGION_UnlockRgn(ClipRgn);
+        Screen = UserGetDCEx(Desktop, hrgnClip, DCX_CACHE | DCX_WINDOW | DCX_INTERSECTRGN | DCX_KEEPCLIPRGN);
+        Backing = UserGetDCEx(Window, NULL, DCX_CACHE | DCX_WINDOW);
+    }
+    if (Screen != NULL && Backing != NULL)
+    {
+        NtGdiBitBlt(Screen, Window->rcWindow.left - Desktop->rcWindow.left, Window->rcWindow.top - Desktop->rcWindow.top,
+                    Window->rcWindow.right - Window->rcWindow.left, Window->rcWindow.bottom - Window->rcWindow.top,
+                    Backing, 0, 0, SRCCOPY, CLR_INVALID, 0);
+    }
+    if (Backing != NULL)
+        UserReleaseDC(Window, Backing, FALSE);
+    if (Screen != NULL)
+        UserReleaseDC(Desktop, Screen, FALSE);
+    if (VisRgn != NULL)
+        REGION_Delete(VisRgn);
+    if (hrgnClip != NULL)
+        GreDeleteObject(hrgnClip);
+    gbSizeStepHeld = FALSE;
+    gprgnSizeStepExposed = NULL;
+    IntCompositionEndPrintRedirect(Window);
+    IntLayeredChangeEnd(Window);
+    if (ExposedRgn != NULL)
+    {
+        UserRefObjectCo(Window, &Ref);
+        co_VIS_WindowLayoutChanged(Window, ExposedRgn);
+        UserDerefObjectCo(Window);
+        REGION_Delete(ExposedRgn);
+    }
+}
+
+VOID FASTCALL
+co_IntSizeStepEnd(PWND Window)
+{
+    co_IntSizeStepShow(Window);
+    if (Window == gpwndSizeStep)
+        gpwndSizeStep = NULL;
+}
+
 BOOL
 FASTCALL
 co_IntPrintWindow(

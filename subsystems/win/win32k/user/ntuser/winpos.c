@@ -2337,7 +2337,7 @@ WinPosClientMovedInWindow(const RECTL *OldWindowRect, const RECTL *OldClientRect
 
 static VOID FASTCALL
 WinPosCopyWindowBits(PWND Window, PREGION CopyRgn, const RECTL *CopyRect,
-                     RECTL *DisplayArea, LONG SourceDx, LONG SourceDy)
+                     RECTL *DisplayArea, LONG SourceDx, LONG SourceDy, HDC Screen)
 {
    HRGN DcRgn;
    PREGION DcRgnObj;
@@ -2361,12 +2361,17 @@ WinPosCopyWindowBits(PWND Window, PREGION CopyRgn, const RECTL *CopyRect,
    Dc = UserGetDCEx( Window,
                      DcRgn,
                      DCX_WINDOW|DCX_CACHE|DCX_INTERSECTRGN|DCX_CLIPSIBLINGS|DCX_KEEPCLIPRGN); // DCX_WINDOW will set first, go read WinDC.c.
+   if (Screen != NULL)
+   {
+      SourceDx += Window->rcWindow.left - UserGetDesktopWindow()->rcWindow.left;
+      SourceDy += Window->rcWindow.top - UserGetDesktopWindow()->rcWindow.top;
+   }
    GreLockDisplayArea(gpmdev, DisplayArea);
    NtGdiBitBlt( Dc,
                 CopyRect->left, CopyRect->top,
                 CopyRect->right - CopyRect->left,
                 CopyRect->bottom - CopyRect->top,
-                Dc,
+                Screen != NULL ? Screen : Dc,
                 CopyRect->left + SourceDx,
                 CopyRect->top + SourceDy,
                 SRCCOPY,
@@ -2459,6 +2464,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    int RgnType;
    RECTL CopyRect;
    PSURFACE CompositionSurfaceBefore = NULL;
+   HDC SizeStepScreen = NULL;
    BOOL PosChanged = FALSE;
    BOOL bComposited = FALSE;
    BOOL bCompositedPureMove = FALSE;
@@ -2491,6 +2497,9 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       WinPos.flags &= ~SWP_NOZORDER;
    }
+
+   /* The backing of a held step has the size and the place that the window has now */
+   co_IntSizeStepShow(Window);
 
    bLayeredChange = (WinPos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !(WinPos.flags & SWP_NOZORDER) ||
                     NewWindowRect.left != Window->rcWindow.left || NewWindowRect.top != Window->rcWindow.top ||
@@ -2841,6 +2850,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
           REGION_bOffsetRgn(VisAfter, -Window->rcWindow.left, -Window->rcWindow.top);
       }
 
+      SizeStepScreen = IntSizeStepHold(Window);
+
       /*
        * Determine which pixels can be copied from the old window position
        * to the new. Those pixels must be visible in both the old and new
@@ -2954,7 +2965,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
 
                RECTL_bUnionRect(&DisplayAreaRect, &OldWindowRect, &NewWindowRect);
                WinPosCopyWindowBits(Window, CopyRgn, &CopyRect, &DisplayAreaRect,
-                                    ClientShiftX, ClientShiftY);
+                                    ClientShiftX, ClientShiftY, NULL);
             }
             IntValidateParent(Window, CopyRgn);
             if (!ClientMoved &&
@@ -2972,14 +2983,15 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          else if ( OldWindowRect.left != NewWindowRect.left ||
                    OldWindowRect.top != NewWindowRect.top ||
                   (WinPos.flags & SWP_FRAMECHANGED) ||
-                   ClientMoved )
+                   ClientMoved ||
+                   SizeStepScreen != NULL )
          {
             RECTL DisplayAreaRect;
 
             RECTL_bUnionRect(&DisplayAreaRect, &OldWindowRect, &NewWindowRect);
             WinPosCopyWindowBits(Window, CopyRgn, &CopyRect, &DisplayAreaRect,
                                  OldWindowRect.left - NewWindowRect.left + ClientShiftX,
-                                 OldWindowRect.top - NewWindowRect.top + ClientShiftY);
+                                 OldWindowRect.top - NewWindowRect.top + ClientShiftY, SizeStepScreen);
             IntValidateParent(Window, CopyRgn);
          }
       }
@@ -2987,6 +2999,9 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       {
          CopyRgn = NULL;
       }
+
+      if (SizeStepScreen != NULL)
+         UserReleaseDC(UserGetDesktopWindow(), SizeStepScreen, FALSE);
 
       /* We need to redraw what wasn't visible before or force a redraw */
       if (VisAfter != NULL)
@@ -3104,7 +3119,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
 
              if (RgnType != ERROR && RgnType != NULLREGION)
              {
-                co_VIS_WindowLayoutChanged(Window, ExposedRgn);
+                if (!IntSizeStepKeepExposed(Window, ExposedRgn))
+                   co_VIS_WindowLayoutChanged(Window, ExposedRgn);
                 bExposedParent = TRUE;
              }
              REGION_Delete(ExposedRgn);

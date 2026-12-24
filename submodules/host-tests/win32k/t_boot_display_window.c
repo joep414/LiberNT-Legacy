@@ -42,6 +42,9 @@ VOID IntSaveBitsOnWindowChange(PWND Window) {}
 VOID IntSaveBitsOnShow(PWND Window) {}
 VOID IntSaveBitsOnHide(PWND Window, PREGION ExposedRgn) {}
 VOID IntSaveBitsDiscard(PWND Window) {}
+VOID co_IntSizeStepShow(PWND Window) {}
+HDC IntSizeStepHold(PWND Window) { return NULL; }
+BOOL IntSizeStepKeepExposed(PWND Window, PREGION ExposedRgn) { return FALSE; }
 VOID DceResetActiveDCEs(PWND Window) {}
 VOID IntCompositionOnWindowResize(PWND Wnd) {}
 PSURFACE IntCompositionGetRedirectSurface(PWND Wnd) { return NULL; }

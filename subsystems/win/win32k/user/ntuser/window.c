@@ -653,6 +653,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
       /* Release the compositor's backing surface for this window (no-op when
        * composition is off / the window was never redirected). */
+      co_IntSizeStepEnd(Window);
       IntCompositionOnWindowDestroy(Window);
 
       /* remove the window already at this point from the thread window list so we
