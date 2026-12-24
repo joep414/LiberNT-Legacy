@@ -95,6 +95,9 @@ INTERNAL_APPLY_MATRIX_EX(PMATRIX matrix, LPPOINT points, UINT count, BOOLEAN bRo
     return TRUE;
 }
 
+/* Accel flags of an identity transform */
+#define XFORM_IDENTITY_ACCEL (XFORM_SCALE|XFORM_UNITY|XFORM_NO_TRANSLATION)
+
 #define INTERNAL_APPLY_MATRIX(matrix, points, count) INTERNAL_APPLY_MATRIX_EX(matrix, points, count, TRUE)
 
 /* A scaled device coordinate is a 28.4 value: past 32 bits it becomes 0, past 2^27 pixels it wraps */
@@ -118,6 +121,9 @@ BOOLEAN
 INTERNAL_LPTODP(DC *dc, LPPOINT points, UINT count)
 {
     PMATRIX pmx = &dc->pdcattr->mxWorldToDevice;
+
+    if ((pmx->flAccel & XFORM_IDENTITY_ACCEL) == XFORM_IDENTITY_ACCEL)
+        return TRUE;
 
     /* Only translation keeps the logical coordinates as they are */
     if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) == (XFORM_SCALE | XFORM_UNITY))
@@ -158,7 +164,12 @@ inline
 BOOLEAN
 INTERNAL_DPTOLP(DC *dc, LPPOINT points, UINT count)
 {
-    return INTERNAL_APPLY_MATRIX(&dc->pdcattr->mxDeviceToWorld, points, count);
+    PMATRIX pmx = &dc->pdcattr->mxDeviceToWorld;
+
+    if ((pmx->flAccel & XFORM_IDENTITY_ACCEL) == XFORM_IDENTITY_ACCEL)
+        return TRUE;
+
+    return INTERNAL_APPLY_MATRIX(pmx, points, count);
 }
 
 FORCEINLINE

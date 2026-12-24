@@ -355,9 +355,6 @@ leave:
 }
 
 
-/* Accel flags of an identity world-to-page transform */
-#define XFORM_IDENTITY_ACCEL (XFORM_SCALE|XFORM_UNITY|XFORM_NO_TRANSLATION)
-
 /* With an identity world transform Windows converts between logical
    and device coordinates with MulDiv precision on the extent ratio.
    The float32 matrix cannot always reproduce that (0.5 boundaries
