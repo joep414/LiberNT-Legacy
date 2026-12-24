@@ -85,13 +85,16 @@ add_test(NAME win32k.glyph_advance COMMAND win32k_glyph_advance)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_family_lookup_types.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/engobjects.h
-    BLOCKS "typedef struct _SHARED_FACE_CACHE" "} SHARED_FACE_CACHE"
+    BLOCKS "typedef struct _SHARED_FACE_CACHE" "} SHARED_FACE_CACHE" "typedef struct _FONT_SIZE" "} FONT_SIZE"
            "typedef struct _SHARED_FACE {" "} SHARED_FACE,")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_family_lookup_code.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     FUNCTIONS IntCacheSecondFamilyName IntFontMatchesSecondFamilyName IntGetFontNameStart IntFontHasName
               GetFontFamilyInfoForList)
-foreach(_test font_family_lookup)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_size_request_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    FUNCTIONS IntRequestFontSize IntRequestFontSizeEx)
+foreach(_test font_family_lookup font_size_request)
     add_executable(win32k_${_test} t_${_test}.c ${CMAKE_CURRENT_BINARY_DIR}/${_test}_code.h
         ${CMAKE_CURRENT_BINARY_DIR}/font_family_lookup_types.h)
     target_compile_options(win32k_${_test} PRIVATE -std=gnu11 -g -O1 -Wall -fshort-wchar)

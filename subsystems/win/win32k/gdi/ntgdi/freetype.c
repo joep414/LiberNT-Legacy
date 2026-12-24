@@ -499,6 +499,7 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->GsubSize = 0;
         Ptr->VertFeature = 0;
         Ptr->SecondFamilyCached = FALSE;
+        Ptr->Sized = FALSE;
         SharedFaceCache_Init(&Ptr->EnglishUS);
         SharedFaceCache_Init(&Ptr->UserLanguage);
 
@@ -5499,14 +5500,31 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
 {
     FT_Error error;
     FT_Size_RequestRec  req;
-    FT_Face face = FontGDI->SharedFace->Face;
+    PSHARED_FACE SharedFace = FontGDI->SharedFace;
+    FT_Face face = SharedFace->Face;
     TT_OS2 *pOS2;
     TT_HoriHeader *pHori;
     FT_WinFNT_HeaderRec WinFNT;
     LONG Ascent, Descent, Sum, EmHeight;
+    const LONG RequestWidth = lfWidth, RequestHeight = lfHeight;
     LONG VdmxPpem = 0, VdmxMax = 0, VdmxMin = 0;
     FT_Long EmHeight64 = 0;
     FT_Fixed CellScale;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    if (SharedFace->Sized && SharedFace->SizedWidth == lfWidth && SharedFace->SizedHeight == lfHeight)
+    {
+        FontGDI->tmHeight = SharedFace->Size.tmHeight;
+        FontGDI->tmAscent = SharedFace->Size.tmAscent;
+        FontGDI->tmDescent = SharedFace->Size.tmDescent;
+        FontGDI->tmInternalLeading = SharedFace->Size.tmInternalLeading;
+        FontGDI->lfHeight = SharedFace->Size.lfHeight;
+        FontGDI->lfWidth = SharedFace->Size.lfWidth;
+        FontGDI->Magic = FONTGDI_MAGIC;
+        return 0;
+    }
+    SharedFace->Sized = FALSE;
 
     lfWidth = abs(lfWidth);
     if (lfHeight == 0)
@@ -5525,7 +5543,6 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
     if (lfHeight < -0xFFFF)
         lfHeight = -1;
 
-    ASSERT_FREETYPE_LOCK_HELD();
     pOS2 = (TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
     pHori = (TT_HoriHeader *)FT_Get_Sfnt_Table(face, FT_SFNT_HHEA);
 
@@ -5656,12 +5673,26 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
     req.height         = EmHeight64 ? min(max(EmHeight64, 64), (FT_Long)USHORT_MAX << 6) : (EmHeight << 6);
     req.horiResolution = 0;
     req.vertResolution = 0;
-    return FT_Request_Size(face, &req);
+    error = FT_Request_Size(face, &req);
+    if (!error)
+    {
+        SharedFace->Sized = TRUE;
+        SharedFace->SizedWidth = RequestWidth;
+        SharedFace->SizedHeight = RequestHeight;
+        SharedFace->Size.tmHeight = FontGDI->tmHeight;
+        SharedFace->Size.tmAscent = FontGDI->tmAscent;
+        SharedFace->Size.tmDescent = FontGDI->tmDescent;
+        SharedFace->Size.tmInternalLeading = FontGDI->tmInternalLeading;
+        SharedFace->Size.lfHeight = FontGDI->lfHeight;
+        SharedFace->Size.lfWidth = FontGDI->lfWidth;
+    }
+    return error;
 }
 
 static FT_Error
-IntRequestFontSizeEx(FT_Face face, const LOGFONTW *plf)
+IntRequestFontSizeEx(PSHARED_FACE SharedFace, const LOGFONTW *plf)
 {
+    FT_Face face = SharedFace->Face;
     FT_Error error;
     FT_Size_RequestRec  req;
     TT_OS2 *pOS2;
@@ -5691,6 +5722,7 @@ IntRequestFontSizeEx(FT_Face face, const LOGFONTW *plf)
         lfHeight *= 2;
 
     ASSERT_FREETYPE_LOCK_HELD();
+    SharedFace->Sized = FALSE;
     pOS2 = (TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
     pHori = (TT_HoriHeader *)FT_Get_Sfnt_Table(face, FT_SFNT_HHEA);
 
@@ -5892,12 +5924,9 @@ IntGetOutlineTextMetricsScaled(PFONTGDI FontGDI,
     INT Ret;
 
     IntLockFreeType();
-    if (pScale->bScaled)
-    {
-        IntRequestFontSize(FontGDI,
-                           IntFontScaleValue(pScale, lfWidth, FALSE, TRUE),
-                           IntFontScaleValue(pScale, lfHeight, FALSE, TRUE));
-    }
+    IntRequestFontSize(FontGDI,
+                       IntFontScaleValue(pScale, lfWidth, FALSE, TRUE),
+                       IntFontScaleValue(pScale, lfHeight, FALSE, TRUE));
     Ret = IntGetOutlineTextMetrics(FontGDI, Size, Otm, TRUE);
     IntUnLockFreeType();
 
@@ -6338,7 +6367,7 @@ FontLink_Chain_FindGlyph(
         DPRINT("code: 0x%08X, index: 0x%08X\n", code, index);
         pCache->Hashed.Face = *pFace = face;
         if (IntNeedRequestFontSize(pChain, face, Entry))
-            IntRequestFontSizeEx(face, &pChain->LogFont);
+            IntRequestFontSizeEx(pFontLink->SharedFace, &pChain->LogFont);
         FT_Set_Transform(face, &pCache->Hashed.matTransform, NULL);
         return index;
     }

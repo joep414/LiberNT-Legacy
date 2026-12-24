@@ -128,6 +128,16 @@ typedef struct _SHARED_FACE_CACHE {
     UNICODE_STRING FullName;
 } SHARED_FACE_CACHE, *PSHARED_FACE_CACHE;
 
+/* What a font takes from the size of its face */
+typedef struct _FONT_SIZE {
+  LONG          tmHeight;
+  LONG          tmAscent;
+  LONG          tmDescent;
+  LONG          tmInternalLeading;
+  LONG          lfHeight;
+  LONG          lfWidth;
+} FONT_SIZE, *PFONT_SIZE;
+
 typedef struct _SHARED_FACE {
   FT_Face       Face;
   LONG          RefCount;
@@ -148,6 +158,11 @@ typedef struct _SHARED_FACE {
   USHORT        SecondFamilyLangID;
   USHORT        SecondFamilyLength;
   WCHAR         SecondFamily[LF_FACESIZE - 1];
+  /* The size of the last request and the metrics it gave, unless the face has another size since */
+  BOOL          Sized;
+  LONG          SizedWidth;
+  LONG          SizedHeight;
+  FONT_SIZE     Size;
 } SHARED_FACE, *PSHARED_FACE;
 
 typedef struct _FONTGDI {
