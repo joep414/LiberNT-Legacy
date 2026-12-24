@@ -1183,7 +1183,7 @@ void CDefView::ClearExplorerContentBackdrop(bool RestoreNonClient)
     if (RestoreNonClient)
         SendMessageW(Window, WM_THEMECHANGED, 0, 0);
     ::RedrawWindow(Window, NULL, NULL,
-                   RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                   RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 void CDefView::RefreshExplorerContentAppearance()
@@ -1942,7 +1942,7 @@ BOOL CDefView::CreateList()
     if (!(m_FolderSettings.fFlags & FWF_NOICONS))
         dwStyle |= WS_VISIBLE;
     dwExStyle = (m_FolderSettings.fFlags & FWF_NOCLIENTEDGE) ? 0 : WS_EX_CLIENTEDGE;
-    ListExStyle = LVS_EX_INFOTIP | LVS_EX_LABELTIP;
+    ListExStyle = LVS_EX_INFOTIP | LVS_EX_LABELTIP | LVS_EX_DOUBLEBUFFER;
 
     if (m_FolderSettings.fFlags & FWF_DESKTOP)
     {
@@ -1954,9 +1954,6 @@ BOOL CDefView::CreateList()
     {
         dwStyle |= LVS_SHOWSELALWAYS; // MSDN says FWF_SHOWSELALWAYS is deprecated, always turn on for folders
         dwStyle |= (m_FolderSettings.fFlags & FWF_ALIGNLEFT) ? LVS_ALIGNLEFT : LVS_ALIGNTOP;
-#if 0 // FIXME: Temporarily disabled until ListView is fixed (CORE-19624, CORE-19818)
-        ListExStyle |= LVS_EX_DOUBLEBUFFER;
-#endif
     }
 
     switch (m_FolderSettings.ViewMode)
@@ -2040,9 +2037,12 @@ void CDefView::UpdateListColors()
         /*
          * The desktop ListView always take the default desktop colours, by
          * remaining transparent and letting user32/win32k paint itself the
-         * desktop background color, if any.
+         * desktop background color, if any. OnPrintClient passes it the
+         * buffer of the ListView, so that the wallpaper and the icons appear
+         * together.
          */
         m_ListView.SetBkColor(CLR_NONE);
+        m_ListView.SetExtendedListViewStyle(LVS_EX_TRANSPARENTBKGND, LVS_EX_TRANSPARENTBKGND);
 
         SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
                      L"ListviewShadow", NULL, &bDropShadow, &cbDropShadow);
@@ -2067,7 +2067,7 @@ void CDefView::UpdateListColors()
     }
     else
     {
-        m_ListView.SetTextBkColor(ComputerViewBackgroundColor());
+        m_ListView.SetTextBkColor(CLR_NONE);
         m_ListView.SetTextColor(ExplorerContentTextColor());
 
         // Background is painted by the parent via WM_PRINTCLIENT
@@ -3314,7 +3314,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     if (m_ListView)
     {
         m_ListView.SetRedraw(TRUE);
-        m_ListView.InvalidateRect(NULL, FALSE);
+        m_ListView.InvalidateRect(NULL, TRUE);
         /* Posted continuation messages run before WM_PAINT. Make the first
            batch visible instead of leaving an empty view until enumeration. */
         if ((ULONG)m_ListView.GetItemCount() <= BatchCount)
@@ -3490,6 +3490,18 @@ DrawTileBitmap(HDC hDC, LPCRECT prc, HBITMAP hbm, INT nWidth, INT nHeight, INT d
 LRESULT CDefView::OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     HDC hDC = (HDC)wParam;
+
+    if (m_FolderSettings.fFlags & FWF_DESKTOP)
+    {
+        /* PaintDesktop takes the coordinates of a memory DC for those of the screen */
+        POINT ptOrigin = {0, 0}, ptOld;
+        if (::GetObjectType(hDC) == OBJ_MEMDC)
+            ::ClientToScreen(m_ListView, &ptOrigin);
+        ::OffsetWindowOrgEx(hDC, ptOrigin.x, ptOrigin.y, &ptOld);
+        BOOL Painted = ::PaintDesktop(hDC);
+        ::SetWindowOrgEx(hDC, ptOld.x, ptOld.y, NULL);
+        return Painted;
+    }
 
     RECT rc;
     ::GetClientRect(m_ListView, &rc);
@@ -5076,7 +5088,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
     if (m_ComputerTiles.GetSize())
     {
         ClearComputerTiles();
-        m_ListView.InvalidateRect(NULL, FALSE);
+        m_ListView.InvalidateRect(NULL, TRUE);
     }
 
     if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE ||

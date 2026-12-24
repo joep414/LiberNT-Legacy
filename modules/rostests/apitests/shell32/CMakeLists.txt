@@ -49,6 +49,8 @@ list(APPEND SOURCE
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
+    DesktopRepaint.cpp
+    FolderViewLabelFill.cpp
     FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
