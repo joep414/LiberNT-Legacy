@@ -337,7 +337,11 @@ static BOOL CALLBACK ThemeCleanupWndContext(HWND hWnd, LPARAM msg)
     return TRUE;
 }
 
-static BOOL SetThemeRegion(HWND hWnd, BOOL Force)
+/*
+ * A caption that covers its whole rectangle clips nothing, so such a window goes without a
+ * region: replacing one for every size step would redraw the window and all that is under it.
+ */
+static BOOL SetThemeRegion(HWND hWnd, PWND_DATA pwndData, BOOL HasRegion, BOOL Force, PBOOL NeedsRegion)
 {
     HTHEME hTheme;
     RECT rcWindow;
@@ -347,6 +351,8 @@ static BOOL SetThemeRegion(HWND hWnd, BOOL Force)
     BOOL Ret = FALSE;
 
     TRACE("SetThemeRegion %d\n", hWnd);
+
+    *NeedsRegion = TRUE;
 
     wi.cbSize = sizeof(wi);
     if (!GetWindowInfo(hWnd, &wi))
@@ -365,6 +371,12 @@ static BOOL SetThemeRegion(HWND hWnd, BOOL Force)
     CaptionHeight = wi.cyWindowBorders;
     CaptionHeight += GetSystemMetrics(wi.dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION );
 
+    if (!Force && !HasRegion && pwndData->OpaqueCaptionPart == iPart)
+    {
+        *NeedsRegion = FALSE;
+        return TRUE;
+    }
+
     rcWindow = wi.rcWindow;
     rcWindow.right -= rcWindow.left;
     rcWindow.bottom = CaptionHeight;
@@ -374,6 +386,22 @@ static BOOL SetThemeRegion(HWND hWnd, BOOL Force)
     hTheme = GetNCCaptionTheme(hWnd, wi.dwStyle);
     if (!hTheme || FAILED(GetThemeBackgroundRegion(hTheme, 0, iPart, FS_ACTIVE, &rcWindow, &hrgn)) || !hrgn)
         goto Cleanup;
+
+    hrgn1 = CreateRectRgnIndirect(&rcWindow);
+    if (!hrgn1)
+        goto Cleanup;
+    if (!IsRectEmpty(&rcWindow) && EqualRgn(hrgn, hrgn1))
+    {
+        Ret = !HasRegion || g_user32ApiHook.SetWindowRgn(hWnd, NULL, TRUE) != 0;
+        if (Ret)
+        {
+            pwndData->OpaqueCaptionPart = iPart;
+            *NeedsRegion = FALSE;
+        }
+        goto Cleanup;
+    }
+    pwndData->OpaqueCaptionPart = 0;
+    DeleteObject(hrgn1);
 
     rcWindow = wi.rcWindow;
     rcWindow.right -= rcWindow.left;
@@ -408,7 +436,7 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
     PWND_DATA pwndData;
     DWORD style;
     ULONG Generation;
-    BOOL Ret, Clear, Force;
+    BOOL Ret, Clear, Force, HasRegion, NeedsRegion = FALSE;
 
     style = GetWindowLongW(hWnd, GWL_STYLE);
 
@@ -448,16 +476,18 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
 
     Generation = Entry->AppRegionGeneration;
     Force = pwndData->DirtyThemeRegion;
+    HasRegion = pwndData->HasThemeRgn;
     pwndData->UpdatingRgn = TRUE;
     ReleaseSRWLockExclusive(&g_WndDataLock);
-    Ret = Clear ? g_user32ApiHook.SetWindowRgn(hWnd, 0, TRUE) != 0 : SetThemeRegion(hWnd, Force);
+    Ret = Clear ? g_user32ApiHook.SetWindowRgn(hWnd, 0, TRUE) != 0 :
+                  SetThemeRegion(hWnd, pwndData, HasRegion, Force, &NeedsRegion);
     AcquireSRWLockExclusive(&g_WndDataLock);
     if (ThemeWndDataCurrentLocked(Entry))
     {
         if (Entry->AppRegionGeneration == Generation)
         {
             if (Ret)
-                pwndData->HasThemeRgn = !Clear;
+                pwndData->HasThemeRgn = NeedsRegion;
             if (!Clear)
                 pwndData->DirtyThemeRegion = !Ret;
         }

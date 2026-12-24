@@ -74,6 +74,7 @@ typedef struct _WND_DATA
     BOOL HasThemeRgn;
     BOOL UpdatingRgn;
     BOOL DirtyThemeRegion;
+    INT OpaqueCaptionPart;
     HBRUSH hTabBackgroundBrush;
     HBITMAP hTabBackgroundBmp;
 
