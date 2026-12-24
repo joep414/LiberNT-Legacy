@@ -4,6 +4,7 @@ list(APPEND SOURCE
     CompositionInputSink.c
     DelegateInput.c
     DirectDesktopPaint.c
+    FrameChangePaint.c
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     LayeredHitTest.c

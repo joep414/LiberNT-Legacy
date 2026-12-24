@@ -2277,68 +2277,6 @@ WinPosFixupZOrder(WINDOWPOS *WinPos, PWND Wnd)
    return TRUE;
 }
 
-//
-// This is a NC HACK fix for forcing painting of non client areas.
-// Further troubleshooting in painting.c is required to remove this hack.
-// See CORE-7166 & CORE-15934
-//
-VOID
-ForceNCPaintErase(PWND Wnd, HRGN hRgn, PREGION pRgn)
-{
-   HDC hDC;
-   PREGION RgnUpdate;
-   UINT RgnType;
-   BOOL Create = FALSE;
-
-   if (Wnd->hrgnUpdate == NULL)
-   {
-       Wnd->hrgnUpdate = NtGdiCreateRectRgn(0, 0, 0, 0);
-       IntGdiSetRegionOwner(Wnd->hrgnUpdate, GDI_OBJ_HMGR_PUBLIC);
-       Create = TRUE;
-   }
-
-   if (Wnd->hrgnUpdate != HRGN_WINDOW)
-   {
-       RgnUpdate = REGION_LockRgn(Wnd->hrgnUpdate);
-       if (RgnUpdate)
-       {
-           RgnType = IntGdiCombineRgn(RgnUpdate, RgnUpdate, pRgn, RGN_OR);
-           REGION_UnlockRgn(RgnUpdate);
-           if (RgnType == NULLREGION)
-           {
-               IntGdiSetRegionOwner(Wnd->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
-               GreDeleteObject(Wnd->hrgnUpdate);
-               Wnd->hrgnUpdate = NULL;
-               Create = FALSE;
-           }
-       }
-   }
-
-   IntSendNCPaint( Wnd, hRgn ); // Region can be deleted by the application.
-
-   if (Wnd->hrgnUpdate)
-   {
-       hDC = UserGetDCEx( Wnd,
-                          Wnd->hrgnUpdate,
-                          DCX_CACHE|DCX_USESTYLE|DCX_INTERSECTRGN|DCX_KEEPCLIPRGN);
-
-      Wnd->state &= ~(WNDS_SENDERASEBACKGROUND|WNDS_ERASEBACKGROUND);
-      // Kill the loop, so Clear before we send.
-      if (!co_IntSendMessage(UserHMGetHandle(Wnd), WM_ERASEBKGND, (WPARAM)hDC, 0))
-      {
-          Wnd->state |= WNDS_ERASEBACKGROUND;
-      }
-      UserReleaseDC(Wnd, hDC, FALSE);
-   }
-
-   if (Create)
-   {
-      IntGdiSetRegionOwner(Wnd->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
-      GreDeleteObject(Wnd->hrgnUpdate);
-      Wnd->hrgnUpdate = NULL;
-   }
-}
-
 static BOOL FASTCALL
 IntImeFollowsWindow(PWND Window)
 {
@@ -3134,28 +3072,9 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                         pwnd = Parent ? Parent : pwnd;
                     }
 
+                    /* The client area shows what it did before: only the frame is painted, and nothing is erased */
                     if ( !(pwnd->style & WS_CHILD) )
-                    {
-                        /*
-                         * Check if we have these specific windows style bits set/reset.
-                         * FIXME: There may be other combinations of styles that need this handling as well.
-                         * This fixes the ReactOS Calculator buttons disappearing in CORE-16827.
-                         */
-                        if ((Window->style & WS_CLIPSIBLINGS) && !(Window->style & (WS_POPUP | WS_CLIPCHILDREN | WS_SIZEBOX)))
-                        {
-                            IntSendNCPaint(pwnd, HRGN_WINDOW); // Paint the whole frame.
-                        }
-                        else  // Use region handling
-                        {
-                            HRGN DcRgn = NtGdiCreateRectRgn(0, 0, 0, 0);
-                            PREGION DcRgnObj = REGION_LockRgn(DcRgn);
-                            TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",pwnd, DcRgn);
-                            IntGdiCombineRgn(DcRgnObj, VisBefore, NULL, RGN_COPY);
-                            REGION_UnlockRgn(DcRgnObj);
-                            ForceNCPaintErase(pwnd, DcRgn, DcRgnObj);
-                            GreDeleteObject(DcRgn);
-                        }
-                    }
+                        IntSendNCPaint(pwnd, HRGN_WINDOW);
                 }
              }
              REGION_Delete(DirtyRgn);
