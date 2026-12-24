@@ -70,6 +70,9 @@ struct console_window
     int               cursor_visible;  /* cursor visibility */
     unsigned int      sb_width;        /* active screen buffer width */
     unsigned int      sb_height;       /* active screen buffer height */
+#ifdef __LIBERNT__
+    BYTE             *stale_rows;      /* which of the sb_height rows still have to be drawn into the bitmap */
+#endif
     COORD             cursor_pos;      /* cursor position */
     unsigned int      close_on_exit;   /* whether conhost closes when all children have terminated */
 
@@ -608,6 +611,45 @@ static void fill_mem_dc( struct console *console, const RECT *update )
     free( line );
 }
 
+#ifdef __LIBERNT__
+/* draw changed cells into the memory DC where they show, and leave the other rows until they do */
+static void update_mem_dc( struct console *console, const RECT *update )
+{
+    BYTE *stale_rows = console->window->stale_rows;
+    RECT shown = *update;
+    int row;
+
+    if (stale_rows)
+    {
+        shown.top    = max( shown.top, console->active->win.top );
+        shown.bottom = min( shown.bottom, console->active->win.bottom );
+        for (row = update->top; row <= min( update->bottom, (int)console->window->sb_height - 1 ); row++)
+            if (row < shown.top || row > shown.bottom) stale_rows[row] = TRUE;
+    }
+    if (shown.top <= shown.bottom) fill_mem_dc( console, &shown );
+}
+
+/* draw the rows that show now and were left out before */
+static void draw_stale_rows( struct console *console )
+{
+    BYTE *stale_rows = console->window->stale_rows;
+    RECT line;
+    int row;
+
+    if (!stale_rows || !console->window->bitmap || console->window->sb_width != console->active->width ||
+        console->window->sb_height != console->active->height)
+        return;
+
+    for (row = console->active->win.top; row <= console->active->win.bottom; row++)
+    {
+        if (!stale_rows[row]) continue;
+        SetRect( &line, 0, row, console->active->width - 1, row );
+        fill_mem_dc( console, &line );
+        stale_rows[row] = FALSE;
+    }
+}
+#endif
+
 /* set a new position for the cursor */
 static void update_window_cursor( struct console *console )
 {
@@ -708,6 +750,11 @@ static void update_window( struct console *console )
     {
         console->window->sb_width  = console->active->width;
         console->window->sb_height = console->active->height;
+#ifdef __LIBERNT__
+        free( console->window->stale_rows );
+        if ((console->window->stale_rows = malloc( console->window->sb_height )))
+            memset( console->window->stale_rows, TRUE, console->window->sb_height );
+#endif
 
         if (console->active->width && console->active->height && console->window->font)
         {
@@ -726,6 +773,9 @@ static void update_window( struct console *console )
             if (console->window->bitmap) DeleteObject( console->window->bitmap );
             console->window->bitmap = bitmap;
             SetRect( &r, 0, 0, console->active->width - 1, console->active->height - 1 );
+#ifdef __LIBERNT__
+            if (!console->window->stale_rows)
+#endif
             fill_mem_dc( console, &r );
         }
 
@@ -810,7 +860,11 @@ static void update_window( struct console *console )
         r.right  = (update->right  - console->active->win.left + 1) * console->active->font.width;
         r.top    = (update->top    - console->active->win.top)      * console->active->font.height;
         r.bottom = (update->bottom - console->active->win.top + 1)  * console->active->font.height;
+#ifdef __LIBERNT__
+        update_mem_dc( console, update );
+#else
         fill_mem_dc( console, update );
+#endif
         empty_update_rect( console->active, &console->window->update );
         InvalidateRect( console->win, &r, FALSE );
         UpdateWindow( console->win );
@@ -2768,6 +2822,9 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
             if (!console->window) break;
 
+#ifdef __LIBERNT__
+            draw_stale_rows( console );
+#endif
             BeginPaint( console->win, &ps );
             BitBlt( ps.hdc, 0, 0,
                     (console->active->win.right - console->active->win.left + 1) * console->active->font.width,
