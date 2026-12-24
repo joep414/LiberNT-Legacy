@@ -348,8 +348,10 @@ GreaterThan_2:
 
 	/* Both mantissae are positive or 0 */
 
-	or ecx, [edx + lMant]		/* Branch if one mantissa is 0 */
-	jz GreaterThan_pos2
+	cmp dword ptr [eax + lMant], 0	/* Branch if one mantissa is 0 */
+	je GreaterThan_pos2
+	cmp dword ptr [edx + lMant], 0
+	je GreaterThan_pos2
 
 	/* Both mantissae are positive */
 
@@ -389,10 +391,10 @@ GreaterThan_neg:
 GreaterThan_neg2:
 	/* Both mantissae negative, exponents are equal */
 
-	mov ecx, [eax + lMant]		/* Return (lMant1 < lMant2) */
+	mov ecx, [eax + lMant]		/* Return (lMant1 > lMant2) */
 	cmp ecx, [edx + lMant]
 	mov eax, 0
-	setl al
+	setg al
 	pop ebp
 	ret 8
 
@@ -471,8 +473,10 @@ LessThan_2:
 
 	/* Both mantissae are positive or 0 */
 
-	or ecx, [edx + lMant]		/* Branch if one mantissa is 0 */
-	jz LessThan_pos2
+	cmp dword ptr [eax + lMant], 0	/* Branch if one mantissa is 0 */
+	je LessThan_pos2
+	cmp dword ptr [edx + lMant], 0
+	je LessThan_pos2
 
 	/* Both mantissae are positive */
 
@@ -512,10 +516,10 @@ LessThan_neg:
 LessThan_neg2:
 	/* Both mantissae negative, exponents are equal */
 
-	mov ecx, [eax + lMant]		/* Return (lMant1 > lMant2) */
+	mov ecx, [eax + lMant]		/* Return (lMant1 < lMant2) */
 	cmp ecx, [edx + lMant]
 	mov eax, 0
-	setg al
+	setl al
 	pop ebp
 	ret 8
 

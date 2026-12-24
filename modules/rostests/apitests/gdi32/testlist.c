@@ -8,6 +8,7 @@ extern void func_AddFontResourceEx(void);
 extern void func_AlphaBlend(void);
 extern void func_ArabicJoining(void);
 extern void func_BeginPath(void);
+extern void func_BitBltNegative(void);
 extern void func_BrushOrgState(void);
 extern void func_CjkFaceNames(void);
 extern void func_ClearTypeBlend(void);
@@ -119,6 +120,7 @@ const struct test winetest_testlist[] =
     { "AlphaBlend", func_AlphaBlend },
     { "ArabicJoining", func_ArabicJoining },
     { "BeginPath", func_BeginPath },
+    { "BitBltNegative", func_BitBltNegative },
     { "BrushOrgState", func_BrushOrgState },
     { "CjkFaceNames", func_CjkFaceNames },
     { "ClearTypeBlend", func_ClearTypeBlend },

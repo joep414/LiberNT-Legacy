@@ -7,6 +7,7 @@ list(APPEND SOURCE
     AddFontResourceEx.c
     AlphaBlend.c
     BeginPath.c
+    BitBltNegative.c
     BrushOrgState.c
     CjkFaceNames.c
     ClearTypeBlend.c
