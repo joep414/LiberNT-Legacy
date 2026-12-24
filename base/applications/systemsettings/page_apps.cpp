@@ -549,8 +549,11 @@ BuildDefaultApps(PageBuilder &page)
     }
     if (page.Indexing)
         return;
+    std::vector<RegisteredApp> apps = RegisteredApps();
+    if (apps.empty())
+        return;
     page.Group(Str(IDS_DEFAULTS_FOR_APPS));
-    for (const RegisteredApp &app : RegisteredApps())
+    for (const RegisteredApp &app : apps)
     {
         SettingRow &row = page.Navigate(app.Name, std::wstring(), L"apps_20_regular", PageId::DefaultApp, app.Key);
         row.Image = AppIcon(app.Icon);
