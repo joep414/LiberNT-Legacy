@@ -15,6 +15,16 @@ DBG_DEFAULT_CHANNEL(UserDisplay);
 BOOL gbBaseVideo = FALSE;
 static PPROCESSINFO gpFullscreen = NULL;
 
+/* The mode a display without a saved one started in */
+static struct
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    DWORD dmBitsPerPel;
+    DWORD dmPelsWidth;
+    DWORD dmPelsHeight;
+    DWORD dmDisplayFrequency;
+} gStartMode;
+
 static const PWCHAR KEY_VIDEO = L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO";
 
 VOID
@@ -821,6 +831,69 @@ UserEnumRegistryDisplaySettings(
     return Status;
 }
 
+static BOOL
+UserIsStoredModeComplete(
+    _In_ const DEVMODEW *pdm)
+{
+    return pdm->dmBitsPerPel != 0 && pdm->dmPelsWidth != 0 && pdm->dmPelsHeight != 0;
+}
+
+static VOID
+UserRememberStartMode(
+    _In_ PPDEVOBJ ppdev)
+{
+    UNICODE_STRING ustrDevice;
+    DEVMODEW dm;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(ppdev->pdmwDev != NULL);
+
+    if (ppdev->pGraphicsDevice == NULL || gStartMode.pGraphicsDevice == ppdev->pGraphicsDevice)
+        return;
+    RtlInitUnicodeString(&ustrDevice, ppdev->pGraphicsDevice->szWinDeviceName);
+    if (NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrDevice, &dm)) && UserIsStoredModeComplete(&dm))
+        return;
+    gStartMode.pGraphicsDevice = ppdev->pGraphicsDevice;
+    gStartMode.dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
+    gStartMode.dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
+    gStartMode.dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
+    gStartMode.dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+}
+
+/* A driver need not save a mode: the display then goes back to the one it started in */
+static VOID
+UserCompleteStoredMode(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _Inout_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdev;
+    BOOL bStart;
+
+    if (UserIsStoredModeComplete(pdm))
+        return;
+    ppdev = EngpGetPDEV(pustrDevice);
+    if (ppdev == NULL)
+        return;
+    if (ppdev->pdmwDev != NULL)
+    {
+        bStart = ppdev->pGraphicsDevice != NULL && gStartMode.pGraphicsDevice == ppdev->pGraphicsDevice;
+        if (pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0)
+        {
+            pdm->dmPelsWidth = bStart ? gStartMode.dmPelsWidth : ppdev->pdmwDev->dmPelsWidth;
+            pdm->dmPelsHeight = bStart ? gStartMode.dmPelsHeight : ppdev->pdmwDev->dmPelsHeight;
+            if (pdm->dmDisplayFrequency == 0)
+            {
+                pdm->dmDisplayFrequency = bStart ? gStartMode.dmDisplayFrequency : ppdev->pdmwDev->dmDisplayFrequency;
+                pdm->dmFields |= DM_DISPLAYFREQUENCY;
+            }
+        }
+        if (pdm->dmBitsPerPel == 0)
+            pdm->dmBitsPerPel = bStart ? gStartMode.dmBitsPerPel : ppdev->pdmwDev->dmBitsPerPel;
+        pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    }
+    PDEVOBJ_vRelease(ppdev);
+}
+
 NTSTATUS
 APIENTRY
 NtUserEnumDisplaySettings(
@@ -898,6 +971,8 @@ NtUserEnumDisplaySettings(
     {
         /* Get the registry settings */
         Status = UserEnumRegistryDisplaySettings(pustrDevice, &dmReg);
+        if (NT_SUCCESS(Status))
+            UserCompleteStoredMode(pustrDevice, &dmReg);
         pdm = &dmReg;
         pdm->dmSize = sizeof(DEVMODEW);
     }
@@ -2874,6 +2949,7 @@ IntChangeDisplaySettings(
             ERR("Could not load registry settings\n");
             return DISP_CHANGE_BADPARAM;
         }
+        UserCompleteStoredMode(pustrDevice, &dm);
         if (pustrDevice && gpmdev != NULL && UserStoredSettingsDetach(pustrDevice))
         {
             dm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
@@ -3010,6 +3086,7 @@ IntChangeDisplaySettings(
 
         IntCompositionOnDisplayChangeBegin();
         IntSaveBitsDiscardAll();
+        UserRememberStartMode(ppdev);
 
         /* Do the mode switch */
         ulResult = PDEVOBJ_bSwitchMode(ppdev, newDevMode);

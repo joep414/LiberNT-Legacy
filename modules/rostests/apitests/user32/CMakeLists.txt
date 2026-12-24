@@ -100,6 +100,7 @@ list(APPEND SOURCE
     ForegroundAfterHide.c
     FindWindowExBadName.c
     FontSmoothingSettings.c
+    FullscreenModeRestore.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c

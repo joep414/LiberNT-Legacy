@@ -13,6 +13,7 @@ extern void func_PaletteEntries(void);
 extern void func_PaletteFlags(void);
 extern void func_PrimaryBltLatency(void);
 extern void func_QueryInterface(void);
+extern void func_ReleaseDisplayMode(void);
 extern void func_ReleaseWindows(void);
 extern void func_VerticalBlank(void);
 
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "PaletteFlags", func_PaletteFlags },
     { "PrimaryBltLatency", func_PrimaryBltLatency },
     { "QueryInterface", func_QueryInterface },
+    { "ReleaseDisplayMode", func_ReleaseDisplayMode },
     { "ReleaseWindows", func_ReleaseWindows },
     { "VerticalBlank", func_VerticalBlank },
 

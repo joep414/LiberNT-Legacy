@@ -216,6 +216,7 @@ VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
     pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
 }
 NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
 VOID NTAPI EngpAnswerRemovalQueries(VOID) { }
 VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }

@@ -156,6 +156,7 @@ BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p, PBOOL Removed)
     return FALSE;
 }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 
 /* The desktop thread handles an update each time it is woken */
 static VOID
