@@ -608,6 +608,37 @@ static void upsample(DWORD freq_adjust_num, DWORD freq_acc_start, UINT count, fl
 #endif
 }
 
+/* The FIR costs 64 taps a sample, which is more than a whole CPU of the kind that has no SSE can do in real time. */
+static BOOL use_linear_resampler(void)
+{
+#if defined(DSOUND_HAVE_SSE) && !defined(__SSE__)
+    return !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);
+#else
+    return FALSE;
+#endif
+}
+
+/* Interpolates between the two input samples around each output position, for upsampling and downsampling. */
+static void resample_linear(DWORD freq_adjust_num, DWORD freq_adjust_den, DWORD freq_acc_start,
+        UINT required_input, UINT count, const float *input, float *output)
+{
+    /* Both are rounded down, so that the last position stays within the input. */
+    LONG64 ipos_num = ((LONG64)freq_acc_start << FREQ_ADJUST_SHIFT) / freq_adjust_den;
+    LONG64 ipos_num_step = ((LONG64)freq_adjust_num << FREQ_ADJUST_SHIFT) / freq_adjust_den;
+    UINT i;
+
+    assert(count);
+    assert(freq_acc_start < freq_adjust_den);
+    assert(((ipos_num + (count - 1) * ipos_num_step) >> FREQ_ADJUST_SHIFT) + 1 < required_input);
+
+    for (i = 0; i < count; ++i) {
+        const float *cache = &input[(UINT)(ipos_num >> FREQ_ADJUST_SHIFT)];
+
+        output[i] = cache[0] + (cache[1] - cache[0]) * FIXED_0_32_TO_FLOAT((DWORD)ipos_num);
+        ipos_num += ipos_num_step;
+    }
+}
+
 /**
  * Note that this function will overwrite up to FIR_WIDTH - 1 frames before and
  * after output[].
@@ -615,7 +646,10 @@ static void upsample(DWORD freq_adjust_num, DWORD freq_acc_start, UINT count, fl
 static void resample(DWORD freq_adjust_num, DWORD freq_adjust_den, DWORD freq_acc_start,
         float firgain, UINT required_input, UINT count, float *input, float *output)
 {
-    if (freq_adjust_num > freq_adjust_den) {
+    if (use_linear_resampler()) {
+        resample_linear(freq_adjust_num, freq_adjust_den, freq_acc_start, required_input, count,
+                input, output);
+    } else if (freq_adjust_num > freq_adjust_den) {
         /* Take a reciprocal of the resampling ratio and convert it to a 0.32
          * fixed point. Round down to prevent output buffer overflow. */
         DWORD freq_adjust_fixed_den = ((LONG64)freq_adjust_den << FREQ_ADJUST_SHIFT)
@@ -658,8 +692,12 @@ static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, DWORD *f
             (freqAcc_start + (count - 1) * dsb->freqAdjustNum) / dsb->freqAdjustDen + FIR_WIDTH,
             (freqAcc_start + (count - 1 + FIR_WIDTH) * dsb->freqAdjustNum) / dsb->freqAdjustDen);
     float *intermediate, *output;
+    DWORD len;
 
-    DWORD len = required_input * channels;
+    if (use_linear_resampler())
+        required_input = (freqAcc_start + (count - 1) * dsb->freqAdjustNum) / dsb->freqAdjustDen + 2;
+
+    len = required_input * channels;
     /* Allocate an output buffer for each channel with padding on both ends as
      * required by the resample function. Padding at the end of one channel
      * buffer is reused as a start padding for the next channel buffer. */
