@@ -274,6 +274,13 @@ typedef struct tagLISTVIEW_INFO
   UINT uCallbackMaskSet;
   BOOL bEraseDeferred;
   BOOL bScrollBatch;
+  BOOL bScrollPending;      /* the window shows the contents from before a scroll */
+  INT nScrollBar;
+  POINT ptScroll;
+  RECT rcScroll;
+  HDC hdcPaint;
+  BOOL bGatherWheel;
+  INT nWheelScroll;
 #endif
 
   /* tooltips */
@@ -6286,6 +6293,40 @@ static BOOL LISTVIEW_CreateBuffer(const LISTVIEW_INFO *infoPtr, HDC hdcOrig, REC
 }
 #endif
 
+#ifdef __LIBERNT__
+static void LISTVIEW_ShowScrollBar(LISTVIEW_INFO *infoPtr)
+{
+    SCROLLINFO scrollInfo;
+
+    scrollInfo.cbSize = sizeof(scrollInfo);
+    scrollInfo.fMask = SIF_POS;
+    if (GetScrollInfo(infoPtr->hwndSelf, infoPtr->nScrollBar, &scrollInfo))
+        SetScrollInfo(infoPtr->hwndSelf, infoPtr->nScrollBar, &scrollInfo, TRUE);
+}
+
+/* Moves what the window shows once the rows that the scroll uncovers are drawn */
+static void LISTVIEW_ShowScroll(LISTVIEW_INFO *infoPtr)
+{
+    HRGN hrgnUncovered = CreateRectRgn(0, 0, 0, 0), hrgnPainted = CreateRectRgnIndirect(&infoPtr->rcScroll);
+
+    infoPtr->bScrollPending = FALSE;
+    LISTVIEW_ShowScrollBar(infoPtr);
+    if (hrgnUncovered && hrgnPainted)
+    {
+        ScrollWindowEx(infoPtr->hwndSelf, infoPtr->ptScroll.x, infoPtr->ptScroll.y, &infoPtr->rcList,
+                       &infoPtr->rcList, hrgnUncovered, NULL, 0);
+        if (CombineRgn(hrgnUncovered, hrgnUncovered, hrgnPainted, RGN_DIFF) != NULLREGION)
+            InvalidateRgn(infoPtr->hwndSelf, hrgnUncovered, TRUE);
+    }
+    else
+    {
+        InvalidateRect(infoPtr->hwndSelf, &infoPtr->rcList, TRUE);
+    }
+    if (hrgnUncovered) DeleteObject(hrgnUncovered);
+    if (hrgnPainted) DeleteObject(hrgnPainted);
+}
+#endif
+
 static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
 {
     COLORREF oldTextColor = 0, oldBkColor = 0;
@@ -6333,6 +6374,10 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
             IntersectClipRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
 #endif
     } else {
+#ifdef __LIBERNT__
+        if (infoPtr->bScrollPending && hdcOrig == infoPtr->hdcPaint)
+            LISTVIEW_ShowScroll(infoPtr);
+#endif
         /* Save dc values we're gonna trash while drawing
          * FIXME: Should be done in LISTVIEW_DrawItem() */
         hOldFont = SelectObject(hdc, infoPtr->hFont);
@@ -6451,6 +6496,8 @@ enddraw:
 
     if(hbmp) {
 #ifdef __LIBERNT__
+        if (infoPtr->bScrollPending && hdcOrig == infoPtr->hdcPaint)
+            LISTVIEW_ShowScroll(infoPtr);
         BitBlt(hdcOrig, rcBuffer.left, rcBuffer.top, rcBuffer.right - rcBuffer.left, rcBuffer.bottom - rcBuffer.top,
                hdc, rcBuffer.left, rcBuffer.top, SRCCOPY);
 #else
@@ -11563,6 +11610,16 @@ static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
 }
 	
 
+#ifdef __LIBERNT__
+/* A buffered list draws the rows that a scroll uncovers before it moves the others, so that all appear at once */
+static BOOL LISTVIEW_ScrollsTogether(const LISTVIEW_INFO *infoPtr)
+{
+    return (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) && !infoPtr->bScrollBatch && !infoPtr->bIsDrawing &&
+           !infoPtr->bScrollPending && is_redrawing(infoPtr) && IsWindowVisible(infoPtr->hwndSelf) &&
+           (infoPtr->clrBk != CLR_NONE || LISTVIEW_BuffersParentBkgnd(infoPtr));
+}
+#endif
+
 /***
  * DESCRIPTION:
  * Helper function for LISTVIEW_[HV]Scroll *only*.
@@ -11573,8 +11630,46 @@ static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
  * [I] dx : amount of horizontal scroll
  * [I] dy : amount of vertical scroll
  */
+#ifdef __LIBERNT__
+static void scroll_list(LISTVIEW_INFO *infoPtr, INT dx, INT dy, BOOL bTogether)
+#else
 static void scroll_list(LISTVIEW_INFO *infoPtr, INT dx, INT dy)
+#endif
 {
+#ifdef __LIBERNT__
+    HWND hwndSelf = infoPtr->hwndSelf;
+
+    if (bTogether)
+    {
+        infoPtr->nScrollBar = dx ? SB_HORZ : SB_VERT;
+        if (!GetUpdateRect(hwndSelf, NULL, FALSE))
+        {
+            infoPtr->ptScroll.x = dx;
+            infoPtr->ptScroll.y = dy;
+            infoPtr->rcScroll = infoPtr->rcList;
+            if (dx > 0) infoPtr->rcScroll.right = min(infoPtr->rcList.right, infoPtr->rcList.left + dx);
+            if (dx < 0) infoPtr->rcScroll.left = max(infoPtr->rcList.left, infoPtr->rcList.right + dx);
+            if (dy > 0) infoPtr->rcScroll.bottom = min(infoPtr->rcList.bottom, infoPtr->rcList.top + dy);
+            if (dy < 0) infoPtr->rcScroll.top = max(infoPtr->rcList.top, infoPtr->rcList.bottom + dy);
+            infoPtr->bScrollPending = TRUE;
+            OffsetRect(&infoPtr->rcFocus, dx, dy);
+            InvalidateRect(hwndSelf, &infoPtr->rcScroll, TRUE);
+            UpdateWindow(hwndSelf);
+            if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwndSelf, 0) != infoPtr) return;
+
+            /* Someone else painted the window, or its new rows are covered */
+            if (infoPtr->bScrollPending)
+            {
+                infoPtr->bScrollPending = FALSE;
+                LISTVIEW_ShowScrollBar(infoPtr);
+                InvalidateRect(hwndSelf, &infoPtr->rcList, TRUE);
+            }
+            UpdateWindow(hwndSelf);
+            return;
+        }
+        LISTVIEW_ShowScrollBar(infoPtr);
+    }
+#endif
     /* now we can scroll the list */
     ScrollWindowEx(infoPtr->hwndSelf, dx, dy, &infoPtr->rcList, 
 		   &infoPtr->rcList, 0, 0, SW_ERASE | SW_INVALIDATE);
@@ -11612,6 +11707,9 @@ static LRESULT LISTVIEW_VScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     INT nOldScrollPos, nNewScrollPos;
     SCROLLINFO scrollInfo;
     BOOL is_an_icon;
+#ifdef __LIBERNT__
+    BOOL bTogether;
+#endif
 
     TRACE("(nScrollCode=%d(%s), nScrollDiff=%d)\n", nScrollCode, 
 	debugscrollcode(nScrollCode), nScrollDiff);
@@ -11682,7 +11780,12 @@ static LRESULT LISTVIEW_VScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     /* set the new position, and reread in case it changed */
     scrollInfo.fMask = SIF_POS;
     scrollInfo.nPos = nNewScrollPos;
+#ifdef __LIBERNT__
+    bTogether = LISTVIEW_ScrollsTogether(infoPtr);
+    nNewScrollPos = SetScrollInfo(infoPtr->hwndSelf, SB_VERT, &scrollInfo, !bTogether);
+#else
     nNewScrollPos = SetScrollInfo(infoPtr->hwndSelf, SB_VERT, &scrollInfo, TRUE);
+#endif
     
     /* carry on only if it really changed */
     if (nNewScrollPos == nOldScrollPos) return 0;
@@ -11695,7 +11798,11 @@ static LRESULT LISTVIEW_VScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     notify_scroll(infoPtr, LVN_BEGINSCROLL, 0, nNewScrollPos - nOldScrollPos);
 #endif
     /* and scroll the window */ 
+#ifdef __LIBERNT__
+    scroll_list(infoPtr, 0, nScrollDiff, bTogether);
+#else
     scroll_list(infoPtr, 0, nScrollDiff);
+#endif
 #if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
     notify_scroll(infoPtr, LVN_ENDSCROLL, 0, nNewScrollPos - nOldScrollPos);
 #endif
@@ -11730,6 +11837,9 @@ static LRESULT LISTVIEW_HScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     INT nOldScrollPos, nNewScrollPos;
     SCROLLINFO scrollInfo;
     BOOL is_an_icon;
+#ifdef __LIBERNT__
+    BOOL bTogether;
+#endif
 
     TRACE("(nScrollCode=%d(%s), nScrollDiff=%d)\n", nScrollCode, 
 	debugscrollcode(nScrollCode), nScrollDiff);
@@ -11793,7 +11903,12 @@ static LRESULT LISTVIEW_HScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     /* set the new position, and reread in case it changed */
     scrollInfo.fMask = SIF_POS;
     scrollInfo.nPos = nNewScrollPos;
+#ifdef __LIBERNT__
+    bTogether = LISTVIEW_ScrollsTogether(infoPtr);
+    nNewScrollPos = SetScrollInfo(infoPtr->hwndSelf, SB_HORZ, &scrollInfo, !bTogether);
+#else
     nNewScrollPos = SetScrollInfo(infoPtr->hwndSelf, SB_HORZ, &scrollInfo, TRUE);
+#endif
 
     /* carry on only if it really changed */
     if (nNewScrollPos == nOldScrollPos) return 0;
@@ -11808,7 +11923,11 @@ static LRESULT LISTVIEW_HScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     notify_scroll(infoPtr, LVN_BEGINSCROLL, nNewScrollPos - nOldScrollPos, 0);
 #endif
     /* and scroll the window */
+#ifdef __LIBERNT__
+    scroll_list(infoPtr, nScrollDiff, 0, bTogether);
+#else
     scroll_list(infoPtr, nScrollDiff, 0);
+#endif
 #if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
     notify_scroll(infoPtr, LVN_ENDSCROLL, nNewScrollPos - nOldScrollPos, 0);
 #endif
@@ -11816,6 +11935,85 @@ static LRESULT LISTVIEW_HScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     return 0;
 }
 
+#ifdef __LIBERNT__
+/* The scroll units of one wheel message, FALSE when it does not scroll */
+static BOOL LISTVIEW_WheelScroll(LISTVIEW_INFO *infoPtr, INT wheelDelta, INT *scroll)
+{
+    INT pulScrollLines = 3, cLineScroll;
+
+    switch(infoPtr->uView)
+    {
+    case LV_VIEW_ICON:
+    case LV_VIEW_SMALLICON:
+    case LV_VIEW_TILE:
+       /*
+        *  listview should be scrolled by a multiple of 37 dependently on its dimension or its visible item number
+        *  should be fixed in the future.
+        */
+        *scroll = (wheelDelta > 0) ? -LISTVIEW_SCROLL_ICON_LINE_SIZE : LISTVIEW_SCROLL_ICON_LINE_SIZE;
+        return TRUE;
+
+    case LV_VIEW_DETAILS:
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0, &pulScrollLines, 0);
+
+        /* if scrolling changes direction, ignore left overs */
+        if ((wheelDelta < 0 && infoPtr->cWheelRemainder < 0) ||
+            (wheelDelta > 0 && infoPtr->cWheelRemainder > 0))
+            infoPtr->cWheelRemainder += wheelDelta;
+        else
+            infoPtr->cWheelRemainder = wheelDelta;
+        if (!infoPtr->cWheelRemainder || !pulScrollLines) return FALSE;
+        pulScrollLines = min((UINT)LISTVIEW_GetCountPerColumn(infoPtr), pulScrollLines);
+        cLineScroll = pulScrollLines * infoPtr->cWheelRemainder / WHEEL_DELTA;
+        infoPtr->cWheelRemainder -= WHEEL_DELTA * cLineScroll / pulScrollLines;
+        *scroll = -cLineScroll;
+        return TRUE;
+
+    case LV_VIEW_LIST:
+        *scroll = (wheelDelta > 0) ? -1 : 1;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static LRESULT LISTVIEW_MouseWheel(LISTVIEW_INFO *infoPtr, WPARAM wParam)
+{
+    INT wheelDelta = (SHORT)HIWORD(wParam), scroll = 0;
+    HWND hwnd = infoPtr->hwndSelf;
+    BOOL scrolls = LISTVIEW_WheelScroll(infoPtr, wheelDelta, &scroll);
+    MSG msg;
+
+    TRACE("(wheelDelta=%d)\n", wheelDelta);
+
+    if (infoPtr->bGatherWheel)
+    {
+        infoPtr->nWheelScroll += scroll;
+        return 0;
+    }
+
+    /* The notches that already wait scroll with this one. The window procedure sees each of them, and no message
+     * overtakes another. */
+    infoPtr->bGatherWheel = TRUE;
+    infoPtr->nWheelScroll = scroll;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_INPUT | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE) &&
+           msg.message == WM_MOUSEWHEEL && msg.hwnd == hwnd && LOWORD(msg.wParam) == LOWORD(wParam) &&
+           ((SHORT)HIWORD(msg.wParam) < 0) == (wheelDelta < 0) &&
+           PeekMessageW(&msg, hwnd, WM_MOUSEWHEEL, WM_MOUSEWHEEL, PM_REMOVE))
+    {
+        SendMessageW(hwnd, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+        if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) != infoPtr) return 0;
+        scrolls = TRUE;
+    }
+    if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) != infoPtr) return 0;
+    infoPtr->bGatherWheel = FALSE;
+
+    if (scrolls && infoPtr->uView == LV_VIEW_LIST)
+        LISTVIEW_HScroll(infoPtr, SB_INTERNAL, infoPtr->nWheelScroll);
+    else if (scrolls)
+        LISTVIEW_VScroll(infoPtr, SB_INTERNAL, infoPtr->nWheelScroll);
+    return 0;
+}
+#else
 static LRESULT LISTVIEW_MouseWheel(LISTVIEW_INFO *infoPtr, INT wheelDelta)
 {
     INT pulScrollLines = 3;
@@ -11860,6 +12058,7 @@ static LRESULT LISTVIEW_MouseWheel(LISTVIEW_INFO *infoPtr, INT wheelDelta)
     }
     return 0;
 }
+#endif
 
 /***
  * DESCRIPTION:
@@ -12710,9 +12909,13 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 	hdc = BeginPaint(infoPtr->hwndSelf, &ps);
 	if (!hdc) return 1;
 #ifdef __LIBERNT__
+	infoPtr->hdcPaint = hdc;
 	LISTVIEW_Refresh(infoPtr, hdc, (ps.fErase || infoPtr->bEraseDeferred) ? &ps.rcPaint : NULL);
 	if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) == infoPtr)
+	{
+	    infoPtr->hdcPaint = NULL;
 	    infoPtr->bEraseDeferred = FALSE;
+	}
 #else
 	LISTVIEW_Refresh(infoPtr, hdc, ps.fErase ? &ps.rcPaint : NULL);
 #endif
@@ -14669,7 +14872,11 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case WM_MOUSEWHEEL:
       if (wParam & (MK_SHIFT | MK_CONTROL))
           return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+#ifdef __LIBERNT__
+      return LISTVIEW_MouseWheel(infoPtr, wParam);
+#else
       return LISTVIEW_MouseWheel(infoPtr, (short int)HIWORD(wParam));
+#endif
 
   case WM_WINDOWPOSCHANGED:
       if (!(((WINDOWPOS *)lParam)->flags & SWP_NOSIZE)) 
