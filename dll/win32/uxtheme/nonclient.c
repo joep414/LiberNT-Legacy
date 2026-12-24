@@ -1064,6 +1064,9 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
     return TRUE;
 }
 
+static BOOL
+ThemeFrameIsUnthemed(HWND hWnd, UINT Msg);
+
 BOOL WINAPI
 ThemeDwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
 {
@@ -1076,7 +1079,7 @@ ThemeDwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
     if (!plResult || (Msg != WM_NCHITTEST && Msg != WM_NCMOUSEMOVE && Msg != WM_NCMOUSELEAVE))
         return FALSE;
     wi.cbSize = sizeof(wi);
-    if (!GetWindowInfo(hWnd, &wi) || !ThemeDwmHasCaptionButtons(hWnd, &wi))
+    if (!GetWindowInfo(hWnd, &wi) || !ThemeDwmHasCaptionButtons(hWnd, &wi) || ThemeFrameIsUnthemed(hWnd, Msg))
         return FALSE;
 
     if (Msg == WM_NCHITTEST)
