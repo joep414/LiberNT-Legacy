@@ -7,6 +7,8 @@
  */
 
 #include "app.h"
+#include "process_arch.h"
+#include "process_cache.h"
 
 #include <initguid.h>
 #include <acpiioct.h>
@@ -28,12 +30,12 @@ SysSnapshot g;
 
 typedef BOOL (WINAPI *PFN_QueryFullProcessImageNameW)(HANDLE, DWORD, LPWSTR, PDWORD);
 typedef BOOL (WINAPI *PFN_IsHungAppWindow)(HWND);
-typedef BOOL (WINAPI *PFN_IsWow64Process)(HANDLE, PBOOL);
+typedef BOOL (WINAPI *PFN_IsWow64Process2)(HANDLE, PUSHORT, PUSHORT);
 typedef BOOL (WINAPI *PFN_GetProcessInformation)(HANDLE, PROCESS_INFORMATION_CLASS, PVOID, DWORD);
 
 static PFN_QueryFullProcessImageNameW pQueryFullProcessImageNameW;
 static PFN_IsHungAppWindow pIsHungAppWindow;
-static PFN_IsWow64Process pIsWow64Process;
+static PFN_IsWow64Process2 pIsWow64Process2;
 static PFN_GetProcessInformation pGetProcessInformation;
 
 /* ProcessPowerThrottlingState (Win10 EcoQoS); harmless failure elsewhere */
@@ -78,6 +80,7 @@ struct WndEntry
 static Vec<WndEntry> s_wnds;
 
 static Vec<ProcExtra*> s_extras;
+static Vec<SidName> s_sidNames;
 
 static Vec<SvcRow> s_services;
 struct SvcHostEntry { ULONG pid; WCHAR names[512]; WCHAR group[64]; };
@@ -2711,7 +2714,7 @@ void Init(void)
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
     HMODULE u32 = GetModuleHandleW(L"user32.dll");
     pQueryFullProcessImageNameW = (PFN_QueryFullProcessImageNameW)GetProcAddress(k32, "QueryFullProcessImageNameW");
-    pIsWow64Process = (PFN_IsWow64Process)GetProcAddress(k32, "IsWow64Process");
+    pIsWow64Process2 = (PFN_IsWow64Process2)GetProcAddress(k32, "IsWow64Process2");
     pGetProcessInformation = (PFN_GetProcessInformation)GetProcAddress(k32, "GetProcessInformation");
     pIsHungAppWindow = (PFN_IsHungAppWindow)GetProcAddress(u32, "IsHungAppWindow");
 
@@ -2770,7 +2773,6 @@ void InitDeferred(void)
     DetectDisks();
 
     RefreshServices();
-    Tick();          /* prime deltas; the frame collects the first live sample */
 }
 
 void Shutdown(void)
@@ -2882,19 +2884,24 @@ static void DevicePathToDos(WCHAR* path, int cch)
     }
 }
 
-static BOOL SidToAccountName(PSID sid, WCHAR* buf, int cch)
+static BOOL LookupSidName(PSID sid, BOOL full, WCHAR* buf, int cch)
 {
     WCHAR name[96] = L"", dom[96] = L"";
     DWORD cn = _countof(name), cd = _countof(dom);
     SID_NAME_USE use;
 
-    if (!sid || !LookupAccountSidW(NULL, sid, name, &cn, dom, &cd, &use))
+    if (!LookupAccountSidW(NULL, sid, name, &cn, dom, &cd, &use))
         return FALSE;
-    if (g_app.st.fullAcctName && dom[0])
+    if (full && dom[0])
         StringCchPrintfW(buf, cch, L"%s\\%s", dom, name);
     else
         StringCchCopyW(buf, cch, name);
     return TRUE;
+}
+
+static BOOL SidToAccountName(PSID sid, WCHAR* buf, int cch)
+{
+    return sid && TmCachedSidName(s_sidNames, sid, g_app.st.fullAcctName != 0, buf, cch, LookupSidName);
 }
 
 static void ProcessOwnerName(DWORD pid, WCHAR* buf, int cch)
@@ -2969,38 +2976,12 @@ static void ResolveExtra(ProcRow& p)
 
         /* architecture */
         PROCESS_MACHINE_INFORMATION machineInfo;
+        USHORT machine = IMAGE_FILE_MACHINE_UNKNOWN, native = IMAGE_FILE_MACHINE_UNKNOWN;
         if (pGetProcessInformation && pGetProcessInformation(h, ProcessMachineTypeInfo, &machineInfo, sizeof(machineInfo)))
-        {
-            switch (machineInfo.ProcessMachine)
-            {
-                case IMAGE_FILE_MACHINE_I386:
-                    StringCchCopyW(x->arch, _countof(x->arch), L"x86");
-                    break;
-
-                case IMAGE_FILE_MACHINE_AMD64:
-                case IMAGE_FILE_MACHINE_ARM64EC:
-                    StringCchCopyW(x->arch, _countof(x->arch), L"x64");
-                    break;
-
-                case IMAGE_FILE_MACHINE_ARM64:
-                    StringCchCopyW(x->arch, _countof(x->arch), L"ARM64");
-                    break;
-
-                case IMAGE_FILE_MACHINE_RISCV64:
-                    StringCchCopyW(x->arch, _countof(x->arch), L"RISCV64");
-                    break;
-            }
-        }
-        else if (pIsWow64Process)
-        {
-            BOOL wow = FALSE;
-            if (pIsWow64Process(h, &wow))
-#if defined(_M_ARM64)
-                StringCchCopyW(x->arch, _countof(x->arch), wow ? L"x86" : L"ARM64");
-#else
-                StringCchCopyW(x->arch, _countof(x->arch), wow ? L"x86" : L"x64");
-#endif
-        }
+            machine = machineInfo.ProcessMachine;
+        else if (pIsWow64Process2 && pIsWow64Process2(h, &machine, &native) && machine == IMAGE_FILE_MACHINE_UNKNOWN)
+            machine = native;
+        StringCchCopyW(x->arch, _countof(x->arch), TmMachineName(machine));
 
         CloseHandle(h);
     }
@@ -3008,7 +2989,14 @@ static void ResolveExtra(ProcRow& p)
     if (!x->user[0])
         ProcessOwnerName(p.pid, x->user, _countof(x->user));
 
-    if (x->path[0])
+    const ProcExtra* known = x->path[0] ? TmFindResolvedImage(s_extras, x) : NULL;
+    if (known)
+    {
+        StringCchCopyW(x->desc, _countof(x->desc), known->desc);
+        if (known->icon)
+            x->icon = CopyIcon(known->icon);
+    }
+    else if (x->path[0])
     {
         /* description from version resource */
         DWORD dummy;
@@ -3674,19 +3662,6 @@ void Tick(void)
         }
     }
 
-    /* resolve a few extras per tick (icons, users, descriptions) */
-    {
-        int budget = 8;
-        for (int i = 0; i < g.procs.n && budget; i++)
-        {
-            if (g.procs[i].x && !g.procs[i].x->resolved)
-            {
-                ResolveExtra(g.procs[i]);
-                budget--;
-            }
-        }
-    }
-
     /* GC extras of dead processes */
     for (int i = s_extras.n - 1; i >= 0; i--)
     {
@@ -3749,6 +3724,19 @@ void Tick(void)
     }
 
     s_first = FALSE;
+}
+
+BOOL ResolveNext(void)
+{
+    for (int i = 0; i < g.procs.n; i++)
+    {
+        if (g.procs[i].x && !g.procs[i].x->resolved)
+        {
+            ResolveExtra(g.procs[i]);
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 ProcRow* FindProc(ULONG pid)

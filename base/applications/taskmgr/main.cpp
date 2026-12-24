@@ -14,6 +14,7 @@
 #define FRAME_CLASS L"TaskManager11Frame"
 #define TRAY_ID 1
 #define TIMER_TICK 1
+#define TIMER_RESOLVE 2
 
 AppState g_app;
 static void EnableDebugPrivilege(void);
@@ -36,6 +37,7 @@ static int s_trayPct = -1;
 static int  s_hotRail = -1;       /* index into rail items, 100 = hamburger */
 static BOOL s_tracking;
 static BOOL s_wasMinimized;
+static BOOL s_resolved;
 static BOOL s_smpDiag;
 static ULONGLONG s_smpDiagOriginTick;
 static ULONGLONG s_smpDiagTickStart;
@@ -623,7 +625,21 @@ static void DoTick(HWND hwnd)
         Frame_UpdateCommandStates();
     }
     UpdateTray(hwnd);
+    SetTimer(hwnd, TIMER_RESOLVE, USER_TIMER_MINIMUM, NULL);
+}
 
+/* One process per timer message, so that input and painting go first */
+static void ResolveTimer(HWND hwnd)
+{
+    if (Data::ResolveNext())
+    {
+        s_resolved = TRUE;
+        return;
+    }
+    KillTimer(hwnd, TIMER_RESOLVE);
+    if (s_resolved && IsWindowVisible(hwnd) && !IsIconic(hwnd) && s_pages[g_app.page])
+        s_pages[g_app.page]->OnTick();
+    s_resolved = FALSE;
 }
 
 void App_UpdateNow(void)
@@ -935,12 +951,16 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_TICK)
             DoTick(hwnd);
+        else if (wp == TIMER_RESOLVE)
+            ResolveTimer(hwnd);
         return 0;
 
     case WM_APP_INITDATA:
         Search_CreateEdit(s_search);
         EnableDebugPrivilege();
         s_comInitialized = SUCCEEDED(CoInitialize(NULL));
+        DoTick(hwnd);
+        RedrawWindow(hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
         Data::InitDeferred();
         DoTick(hwnd);
         RearmTimer(hwnd);

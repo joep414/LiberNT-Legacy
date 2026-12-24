@@ -741,6 +741,7 @@ namespace Data
     void InitDeferred(void);
     void Shutdown(void);
     void Tick(void);                       /* collect a full sample */
+    BOOL ResolveNext(void);                /* path, user, icon of one more process */
 
     /* GPU sampling (gpu.cpp); driven from the same tick as everything else */
     void GpuInit(void);
