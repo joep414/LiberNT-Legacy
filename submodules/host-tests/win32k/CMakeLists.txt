@@ -83,6 +83,20 @@ target_compile_options(win32k_glyph_advance PRIVATE -std=gnu11 -g -O1 -Wall -fms
 target_include_directories(win32k_glyph_advance PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.glyph_advance COMMAND win32k_glyph_advance)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_index_types.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
+    BLOCKS "typedef struct _FONT_ASPECT" "} FONT_CACHE_ENTRY")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_index_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    BLOCKS "#define ADVANCE_CACHE_SIZE" "static GLYPH_INDEX_ENTRY g_GlyphIndexCache"
+    FUNCTIONS face_has_symbol_charmap get_glyph_index_symbol get_glyph_index RemoveGlyphIndices SharedFace_Release
+              IntGetHash IntIsSameGlyph IntGetRealGlyphAdvance)
+add_executable(win32k_glyph_index t_glyph_index.c ${CMAKE_CURRENT_BINARY_DIR}/glyph_index_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/glyph_index_code.h)
+target_compile_options(win32k_glyph_index PRIVATE -std=gnu11 -g -O1 -Wall -fms-extensions)
+target_include_directories(win32k_glyph_index PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.glyph_index COMMAND win32k_glyph_index)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/floatobj.h
     FUNCTIONS FLOATOBJ_GetFix FLOATOBJ_IsLong)
 add_executable(win32k_floatobj_shift t_floatobj_shift.c ${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h)

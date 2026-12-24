@@ -275,6 +275,18 @@ typedef struct _ADVANCE_CACHE_ENTRY
 
 static ADVANCE_CACHE_ENTRY g_AdvanceCache[ADVANCE_CACHE_SIZE];
 
+#define GLYPH_INDEX_CACHE_SIZE 1024
+
+typedef struct _GLYPH_INDEX_ENTRY
+{
+    FT_Face Face;
+    FT_CharMap CharMap;
+    UINT Char;
+    FT_UInt Index;
+} GLYPH_INDEX_ENTRY, *PGLYPH_INDEX_ENTRY;
+
+static GLYPH_INDEX_ENTRY g_GlyphIndexCache[GLYPH_INDEX_CACHE_SIZE];
+
 static PWCHAR g_ElfScripts[32] =   /* These are in the order of the fsCsb[0] bits */
 {
     L"Western", /* 00 */
@@ -569,6 +581,21 @@ RemoveCacheEntries(FT_Face Face)
     }
 }
 
+static void
+RemoveGlyphIndices(FT_Face Face)
+{
+    ULONG i;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(Face != NULL);
+
+    for (i = 0; i < GLYPH_INDEX_CACHE_SIZE; i++)
+    {
+        if (g_GlyphIndexCache[i].Face == Face)
+            g_GlyphIndexCache[i].Face = NULL;
+    }
+}
+
 static void SharedMem_Release(PSHARED_MEM Ptr)
 {
     ASSERT_FREETYPE_LOCK_HELD();
@@ -614,6 +641,7 @@ SharedFace_Release(PSHARED_FACE Ptr, BOOL bDoLock)
     {
         DPRINT("Releasing SharedFace for %s\n", Ptr->Face->family_name ? Ptr->Face->family_name : "<NULL>");
         RemoveCacheEntries(Ptr->Face);
+        RemoveGlyphIndices(Ptr->Face);
         FT_Done_Face(Ptr->Face);
         SharedMem_Release(Ptr->Memory);
         SharedFaceCache_Release(&Ptr->EnglishUS);
@@ -5926,19 +5954,29 @@ get_glyph_index_symbol(FT_Face ft_face, UINT glyph)
     return ret;
 }
 
-static inline FT_UInt FASTCALL
+static FT_UInt FASTCALL
 get_glyph_index(FT_Face ft_face, UINT glyph)
 {
-    FT_UInt ret;
+    PGLYPH_INDEX_ENTRY Entry;
+    FT_UInt ret = 0;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(ft_face != NULL);
+
+    Entry = &g_GlyphIndexCache[((ULONG)((ULONG_PTR)ft_face >> 4) * 31 + glyph) % GLYPH_INDEX_CACHE_SIZE];
+    if (Entry->Face == ft_face && Entry->Char == glyph && Entry->CharMap == ft_face->charmap)
+        return Entry->Index;
 
     if (face_has_symbol_charmap(ft_face))
-    {
         ret = get_glyph_index_symbol(ft_face, glyph);
-        if (ret != 0)
-            return ret;
-    }
+    if (ret == 0)
+        ret = FT_Get_Char_Index(ft_face, glyph);
 
-    return FT_Get_Char_Index(ft_face, glyph);
+    Entry->Face = ft_face;
+    Entry->CharMap = ft_face->charmap;
+    Entry->Char = glyph;
+    Entry->Index = ret;
+    return ret;
 }
 
 #define GSUB_NO_COVERAGE MAXULONG
