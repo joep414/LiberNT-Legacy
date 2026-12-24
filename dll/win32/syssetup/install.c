@@ -853,6 +853,8 @@ QueryDeviceInstallProgress(
     return Error == ERROR_NO_MORE_ITEMS;
 }
 
+#define DEVICE_INSTALL_STATUS_INTERVAL 1000
+
 static DWORD
 WaitForDeviceInstall(
     _In_ BOOL ShowStatus,
@@ -876,7 +878,7 @@ WaitForDeviceInstall(
             LastTotal = *TotalDevices;
         }
 
-        WaitResult = CMP_WaitNoPendingInstallEvents(150);
+        WaitResult = CMP_WaitNoPendingInstallEvents(DEVICE_INSTALL_STATUS_INTERVAL);
     } while (WaitResult == WAIT_TIMEOUT);
 
     if (WaitResult == WAIT_OBJECT_0 &&
