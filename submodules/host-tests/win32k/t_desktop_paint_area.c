@@ -8,8 +8,8 @@
 #include "subsystems/win/win32k/user/ntuser/desktop.c"
 #include <hostrt.h>
 
-#define WIDTH 200
-#define HEIGHT 120
+#define WIDTH 800
+#define HEIGHT 480
 #define TARGET ((HDC)(ULONG_PTR)(GDILoObjType_LO_DC_TYPE | 1))
 #define BUFFER ((HDC)(ULONG_PTR)(GDILoObjType_LO_DC_TYPE | 2))
 
@@ -145,17 +145,19 @@ BOOL FASTCALL RECTL_bUnionRect(RECTL *Dest, const RECTL *First, const RECTL *Sec
 
 int main(void)
 {
-    /* The frame of 10,10-190,110 and of 20,20-190,110, one pixel wide */
+    /* The frame of 40,40-760,440 and of 80,80-760,440, one pixel wide */
     RECTL Frames[] =
     {
-        { 1010, 510, 1190, 511 },
-        { 1010, 511, 1011, 520 }, { 1189, 511, 1190, 520 },
-        { 1010, 520, 1011, 521 }, { 1020, 520, 1190, 521 },
-        { 1010, 521, 1011, 609 }, { 1020, 521, 1021, 609 }, { 1189, 521, 1190, 609 },
-        { 1010, 609, 1190, 610 },
+        { 1040, 540, 1760, 541 },
+        { 1040, 541, 1041, 580 }, { 1759, 541, 1760, 580 },
+        { 1040, 580, 1041, 581 }, { 1080, 580, 1760, 581 },
+        { 1040, 581, 1041, 939 }, { 1080, 581, 1081, 939 }, { 1759, 581, 1760, 939 },
+        { 1040, 939, 1760, 940 },
     };
-    RECTL Whole[] = { { 1000, 500, 1200, 620 } };
-    RECTL Corner[] = { { 1000, 500, 1200, 520 }, { 1000, 520, 1190, 620 } };
+    RECTL Whole[] = { { 1000, 500, 1800, 980 } };
+    RECTL Corner[] = { { 1000, 500, 1800, 580 }, { 1000, 580, 1790, 980 } };
+    /* A narrow column in many bands beside one far away from it */
+    RECTL Column[41];
     RECTL Many[60];
     ULONG i;
 
@@ -174,7 +176,7 @@ int main(void)
     HOST_CHECK(Buffers == 1 && Pixels == WIDTH * HEIGHT);
 
     Paint(Frames, RTL_NUMBER_OF(Frames));
-    HOST_CHECK_MSG(Pixels < 1000, "%d pixels were painted for two frames", Pixels);
+    HOST_CHECK_MSG(Pixels < 5000, "%d pixels were painted for two frames", Pixels);
 
     /* Little to save, or too many pieces: one buffer */
     Paint(Corner, RTL_NUMBER_OF(Corner));
@@ -188,6 +190,18 @@ int main(void)
     TargetDc.prgnRao = &Region;
     TargetDc.prgnVis = NULL;
     Paint(Frames, RTL_NUMBER_OF(Frames));
-    HOST_CHECK(Pixels < 1000);
+    HOST_CHECK(Pixels < 5000);
+
+    /* Bands of the same width are painted together */
+    for (i = 0; i < RTL_NUMBER_OF(Column) - 1; i++)
+        RECTL_vSetRect(&Column[i], 1000, 500 + 10 * i, 1010, 510 + 10 * i);
+    RECTL_vSetRect(&Column[i], 1700, 960, 1800, 980);
+    Paint(Column, RTL_NUMBER_OF(Column));
+    HOST_CHECK_MSG(Buffers == 2, "%d buffers for a column and a corner", Buffers);
+
+    /* The places of the rectangles are not known in a mirrored window */
+    Attributes.dwLayout = LAYOUT_RTL;
+    Paint(Frames, RTL_NUMBER_OF(Frames));
+    HOST_CHECK(Buffers == 1);
     return HOST_CHECK_DONE();
 }

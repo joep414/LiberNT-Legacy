@@ -2859,85 +2859,103 @@ IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
 }
 
 #define DESKTOP_PAINT_RECTS 24
+#define DESKTOP_PAINT_RECT_COST (64 * 64)
 
-/* Joins the rectangles of a region that lie on top of each other. Returns 0 when painting
- * them one by one would not save at least half of the area of their bounding box. */
+/* Joins the rectangles of a region that lie on top of each other, and falls back to the
+ * box when painting them one by one would cost more than painting all of it. */
 static ULONG
 IntGetDesktopPaintRects(
-    _In_reads_(Count) const RECTL *Source,
-    _In_ ULONG Count,
-    _In_ const RECTL *Bounds,
-    _Out_writes_(DESKTOP_PAINT_RECTS) RECTL *Rects)
+    _In_ PDC Dc,
+    _In_ const RECTL *prclBox,
+    _Out_writes_(DESKTOP_PAINT_RECTS) RECTL *prclPaint)
 {
-    LONGLONG Area = 0;
+    PREGION prgn = Dc->prgnRao ? Dc->prgnRao : Dc->prgnVis;
+    ULONGLONG Cost = 0;
     ULONG i, j, Used = 0;
+    LONG dx = prclBox->left - prgn->rdh.rcBound.left;
+    LONG dy = prclBox->top - prgn->rdh.rcBound.top;
 
-    for (i = 0; i < Count; i++)
+    /* The offset does not lead to the rectangles of a mirrored DC */
+    if (Dc->pdcattr->dwLayout & LAYOUT_RTL)
+        goto PaintBox;
+
+    for (i = 0; i < prgn->rdh.nCount; i++)
     {
-        ASSERT(Source[i].left < Source[i].right && Source[i].top < Source[i].bottom);
+        RECTL rcl = prgn->Buffer[i];
+
+        ASSERT(!RECTL_bIsEmptyRect(&rcl));
+        RECTL_vOffsetRect(&rcl, dx, dy);
         for (j = 0; j < Used; j++)
         {
-            if (Rects[j].left == Source[i].left && Rects[j].right == Source[i].right &&
-                Rects[j].bottom == Source[i].top)
-            {
+            if (prclPaint[j].left == rcl.left && prclPaint[j].right == rcl.right && prclPaint[j].bottom == rcl.top)
                 break;
-            }
         }
         if (j == DESKTOP_PAINT_RECTS)
-            return 0;
+            goto PaintBox;
         if (j == Used)
-            Rects[Used++] = Source[i];
+        {
+            prclPaint[Used++] = rcl;
+            Cost += DESKTOP_PAINT_RECT_COST;
+        }
         else
-            Rects[j].bottom = Source[i].bottom;
-        Area += (LONGLONG)(Source[i].right - Source[i].left) * (Source[i].bottom - Source[i].top);
+        {
+            prclPaint[j].bottom = rcl.bottom;
+        }
+        Cost += (ULONGLONG)(rcl.right - rcl.left) * (rcl.bottom - rcl.top);
     }
-    if (Area * 2 > (LONGLONG)(Bounds->right - Bounds->left) * (Bounds->bottom - Bounds->top))
-        return 0;
-    return Used;
+    ASSERT(Cost != 0 || Used == 0);
+    if (Cost <= (ULONGLONG)(prclBox->right - prclBox->left) * (prclBox->bottom - prclBox->top))
+        return Used;
+
+PaintBox:
+    prclPaint[0] = *prclBox;
+    return 1;
 }
 
 static BOOL
-IntPaintDesktopRect(HDC hDC, const RECTL *Rect, const POINTL *pptlOrigin)
+IntPaintDesktopRect(
+    _In_ HDC hDC,
+    _In_ HDC BufferDc,
+    _In_ const RECTL *prcl,
+    _In_ const POINTL *pptlOrigin,
+    _Out_ PBOOL Buffered)
 {
-    HDC BufferDc;
     HBITMAP Bitmap, OldBitmap;
+    INT cx = prcl->right - prcl->left;
+    INT cy = prcl->bottom - prcl->top;
     BOOL Result;
 
-    BufferDc = NtGdiCreateCompatibleDC(hDC);
-    if (!BufferDc)
-        return IntPaintDesktopContent(hDC, pptlOrigin);
-
-    Bitmap = NtGdiCreateCompatibleBitmap(hDC, Rect->right - Rect->left, Rect->bottom - Rect->top);
+    Bitmap = NtGdiCreateCompatibleBitmap(hDC, cx, cy);
     OldBitmap = Bitmap ? NtGdiSelectBitmap(BufferDc, Bitmap) : NULL;
+    *Buffered = OldBitmap != NULL;
     if (!OldBitmap)
     {
         if (Bitmap)
             GreDeleteObject(Bitmap);
-        IntGdiDeleteDC(BufferDc, FALSE);
-        return IntPaintDesktopContent(hDC, pptlOrigin);
+        return FALSE;
     }
 
     /* Wallpaper erasure and the individual watermark glyphs must not reach
      * scan-out separately. Render the complete damaged area before copying
      * it to the display, retaining the destination's exact clipping region. */
-    GreSetViewportOrgEx(BufferDc, -Rect->left, -Rect->top, NULL);
+    GreSetViewportOrgEx(BufferDc, -prcl->left, -prcl->top, NULL);
     Result = IntPaintDesktopContent(BufferDc, pptlOrigin);
     if (Result)
-        Result = NtGdiBitBlt(hDC, Rect->left, Rect->top, Rect->right - Rect->left, Rect->bottom - Rect->top, BufferDc, Rect->left, Rect->top, SRCCOPY, 0, 0);
+        Result = NtGdiBitBlt(hDC, prcl->left, prcl->top, cx, cy, BufferDc, prcl->left, prcl->top, SRCCOPY, 0, 0);
 
     NtGdiSelectBitmap(BufferDc, OldBitmap);
     GreDeleteObject(Bitmap);
-    IntGdiDeleteDC(BufferDc, FALSE);
     return Result;
 }
 
 BOOL FASTCALL
 IntPaintDesktop(HDC hDC)
 {
-    RECTL Rect, Rects[DESKTOP_PAINT_RECTS];
+    RECTL Rect;
+    RECTL PaintRects[DESKTOP_PAINT_RECTS];
     PDC Dc;
-    PREGION Region;
-    BOOL BufferDisplay, Result = TRUE;
+    HDC BufferDc;
+    BOOL BufferDisplay, Buffered = TRUE, Result = TRUE;
     INT ClipType;
     FLONG TransformFlags;
     POINTL ptlOrigin;
@@ -2958,15 +2976,8 @@ IntPaintDesktop(HDC hDC)
     TransformFlags = DC_pmxWorldToDevice(Dc)->flAccel;
     BufferDisplay = Dc->dctype == DCTYPE_DIRECT &&
                     (TransformFlags & (XFORM_SCALE | XFORM_UNITY)) == (XFORM_SCALE | XFORM_UNITY);
-    Region = Dc->prgnRao ? Dc->prgnRao : Dc->prgnVis;
-    if (BufferDisplay && ClipType == COMPLEXREGION && !(Dc->pdcattr->dwLayout & LAYOUT_RTL))
-    {
-        const RECTL Bounds = Region->rdh.rcBound;
-
-        Count = IntGetDesktopPaintRects(Region->Buffer, Region->rdh.nCount, &Bounds, Rects);
-        for (i = 0; i < Count; i++)
-            RECTL_vOffsetRect(&Rects[i], Rect.left - Bounds.left, Rect.top - Bounds.top);
-    }
+    if (BufferDisplay)
+        Count = IntGetDesktopPaintRects(Dc, &Rect, PaintRects);
     DC_UnlockDc(Dc);
 
     /* Memory DCs are already buffered. Preserve the caller's mapping for
@@ -2974,14 +2985,17 @@ IntPaintDesktop(HDC hDC)
     if (!BufferDisplay)
         return IntPaintDesktopContent(hDC, &ptlOrigin);
 
-    if (!Count)
-        return IntPaintDesktopRect(hDC, &Rect, &ptlOrigin);
-    for (i = 0; i < Count; i++)
+    BufferDc = NtGdiCreateCompatibleDC(hDC);
+    if (!BufferDc)
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
+
+    for (i = 0; i < Count && Buffered; i++)
     {
-        if (!IntPaintDesktopRect(hDC, &Rects[i], &ptlOrigin))
+        if (!IntPaintDesktopRect(hDC, BufferDc, &PaintRects[i], &ptlOrigin, &Buffered))
             Result = FALSE;
     }
-    return Result;
+    IntGdiDeleteDC(BufferDc, FALSE);
+    return Buffered ? Result : IntPaintDesktopContent(hDC, &ptlOrigin);
 }
 
 static NTSTATUS
