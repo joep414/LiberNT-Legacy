@@ -12,6 +12,7 @@ spec2def(gdiplus.dll gdiplus.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     brush.c
+    coverage.c
     customlinecap.c
     font.c
     gdiplus.c
@@ -24,7 +25,8 @@ list(APPEND SOURCE
     pathiterator.c
     pen.c
     region.c
-    stringformat.c)
+    stringformat.c
+    stroke.c)
 
 list(APPEND PCH_SKIP_SOURCE
     guid.c

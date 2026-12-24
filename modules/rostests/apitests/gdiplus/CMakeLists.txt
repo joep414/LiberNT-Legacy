@@ -1,12 +1,17 @@
 
 list(APPEND SOURCE
+    AntialiasFill.c
     AntialiasPixelOffset.c
     ClearTypeText.c
     EncoderParameters.c
+    FillPixels.c
+    FlattenPath.c
     FontFamilyLookup.c
     FontFamilyName.c
+    PenPixels.c
     PenUnit.c
     SourceCopyLines.c
+    WidenPath.c
     testlist.c)
 
 add_executable(gdiplus_apitest ${SOURCE})

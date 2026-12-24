@@ -31,9 +31,17 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
 
+#ifdef __LIBERNT__
+#define ADJUSTABLE_ARROW_POINTS 4
+#endif
+
 GpStatus WINGDIPAPI GdipCloneCustomLineCap(GpCustomLineCap* from,
     GpCustomLineCap** to)
 {
+#ifdef __LIBERNT__
+    INT count;
+#endif
+
     TRACE("(%p, %p)\n", from, to);
 
     if(!from || !to)
@@ -53,8 +61,15 @@ GpStatus WINGDIPAPI GdipCloneCustomLineCap(GpCustomLineCap* from,
         *(GpAdjustableArrowCap *)*to = *(GpAdjustableArrowCap *)from;
 
     /* Duplicate path data */
+#ifdef __LIBERNT__
+    count = from->type == CustomLineCapTypeDefault ? from->pathdata.Count : ADJUSTABLE_ARROW_POINTS;
+    assert(count >= from->pathdata.Count);
+    (*to)->pathdata.Points = malloc(count * sizeof(PointF));
+    (*to)->pathdata.Types = malloc(count);
+#else
     (*to)->pathdata.Points = malloc(from->pathdata.Count * sizeof(PointF));
     (*to)->pathdata.Types = malloc(from->pathdata.Count);
+#endif
 
     if((!(*to)->pathdata.Types  || !(*to)->pathdata.Points) && (*to)->pathdata.Count){
         free((*to)->pathdata.Points);
@@ -340,16 +355,31 @@ static void arrowcap_update_path(GpAdjustableArrowCap *cap)
         points[2].Y = -cap->height;
         points[3].X = 0.0;
         points[3].Y = -cap->height + cap->middle_inset;
+#ifdef __LIBERNT__
+        if (cap->middle_inset == 0.0f)
+        {
+            cap->cap.pathdata.Types[2] |= PathPointTypeCloseSubpath;
+            cap->cap.pathdata.Count = 3;
+        }
+#endif
     }
     else
     {
         memcpy(cap->cap.pathdata.Types, types_unfilled, sizeof(types_unfilled));
         cap->cap.pathdata.Count = 3;
+#ifdef __LIBERNT__
+        points[0].X = cap->width / 2.0;
+#else
         points[0].X = -cap->width / 2.0;
+#endif
         points[0].Y = -cap->height;
         points[1].X = 0.0;
         points[1].Y = 0.0;
+#ifdef __LIBERNT__
+        points[2].X = -cap->width / 2.0;
+#else
         points[2].X = cap->width / 2.0;
+#endif
         points[2].Y = -cap->height;
     }
 

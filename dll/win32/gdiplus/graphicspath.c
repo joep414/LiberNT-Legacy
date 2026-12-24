@@ -29,6 +29,11 @@
 
 #include "gdiplus.h"
 #include "gdiplus_private.h"
+#ifdef __LIBERNT__
+#include <assert.h>
+#include <limits.h>
+#include "coverage.h"
+#endif
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
@@ -145,6 +150,7 @@ static BOOL path_list_to_path(path_list_node_t *node, GpPath *path)
     return TRUE;
 }
 
+#ifndef __LIBERNT__
 struct flatten_bezier_job
 {
     path_list_node_t *start;
@@ -278,6 +284,104 @@ static BOOL flatten_bezier(path_list_node_t *start, REAL x2, REAL y2, REAL x3, R
 
     return ret;
 }
+#else
+struct flat_path
+{
+    GpPointF *points;
+    BYTE *types;
+    INT count;
+    INT capacity;
+    REAL unit;
+};
+
+static BOOL add_flat_point(struct flat_path *flat, POINT point, BYTE type)
+{
+    if (flat->count == flat->capacity)
+    {
+        INT capacity = max(flat->capacity * 2, 64);
+        GpPointF *points;
+        BYTE *types;
+
+        if (capacity > INT_MAX / 2 / (INT)sizeof(*points))
+            return FALSE;
+        points = realloc(flat->points, capacity * sizeof(*points));
+        if (!points)
+            return FALSE;
+        flat->points = points;
+        types = realloc(flat->types, capacity);
+        if (!types)
+            return FALSE;
+        flat->types = types;
+        flat->capacity = capacity;
+    }
+    assert(flat->count < flat->capacity);
+    flat->points[flat->count].X = (REAL)point.x / CURVE_POINT_SCALE * flat->unit;
+    flat->points[flat->count].Y = (REAL)point.y / CURVE_POINT_SCALE * flat->unit;
+    flat->types[flat->count] = type;
+    flat->count++;
+    return TRUE;
+}
+
+/* Windows 11 puts every point of a path that has a curve on a grid of a quarter of the flatness. */
+static GpStatus flatten_curves(GpPath *path, REAL flatness)
+{
+    const GpPointF *points = path->pathdata.Points;
+    const BYTE *types = path->pathdata.Types;
+    const REAL scale = FlatnessDefault / flatness;
+    struct flat_path flat = { NULL };
+    GpStatus status = OutOfMemory;
+    POINT current = { 0, 0 };
+    INT i, j;
+
+    flat.unit = 1.0f / scale;
+    for (i = 0; i < path->pathdata.Count; i++)
+    {
+        struct curve_stepper curve;
+        POINT control[3];
+
+        if (i == 0 || (types[i] & PathPointTypePathTypeMask) != PathPointTypeBezier)
+        {
+            current = curve_round_point((REAL)(points[i].X * scale), (REAL)(points[i].Y * scale));
+            if (!add_flat_point(&flat, current, types[i]))
+                goto fail;
+            continue;
+        }
+
+        if (path->pathdata.Count - i < 3)
+        {
+            status = InvalidParameter;
+            goto fail;
+        }
+        for (j = 0; j < 3; j++)
+            control[j] = curve_round_point((REAL)(points[i + j].X * scale), (REAL)(points[i + j].Y * scale));
+        i += 2;
+        curve_start(&curve, current, control[0], control[1], control[2]);
+        while (curve_next(&curve, &current))
+        {
+            BYTE type = PathPointTypeLine;
+
+            if (!curve.steps)
+                type |= types[i] & ~PathPointTypePathTypeMask;
+            if (!add_flat_point(&flat, current, type))
+                goto fail;
+        }
+        current = control[2];
+    }
+
+    free(path->pathdata.Points);
+    free(path->pathdata.Types);
+    path->pathdata.Points = flat.points;
+    path->pathdata.Types = flat.types;
+    path->pathdata.Count = flat.count;
+    path->datalen = flat.capacity;
+    return Ok;
+
+fail:
+    free(flat.points);
+    free(flat.types);
+    return status;
+}
+#endif
 
 /* GdipAddPath* helper
  *
@@ -1434,10 +1538,14 @@ GpStatus WINGDIPAPI GdipDeletePath(GpPath *path)
 
 GpStatus WINGDIPAPI GdipFlattenPath(GpPath *path, GpMatrix* matrix, REAL flatness)
 {
+#ifdef __LIBERNT__
+    INT i;
+#else
     path_list_node_t *list, *node;
     GpPointF pt;
     INT i = 1;
     INT startidx = 0;
+#endif
     GpStatus stat;
 
     TRACE("(%p, %p, %.2f)\n", path, matrix, flatness);
@@ -1452,6 +1560,14 @@ GpStatus WINGDIPAPI GdipFlattenPath(GpPath *path, GpMatrix* matrix, REAL flatnes
     if(stat != Ok)
         return stat;
 
+#ifdef __LIBERNT__
+    for (i = 0; i < path->pathdata.Count; i++)
+    {
+        if ((path->pathdata.Types[i] & PathPointTypePathTypeMask) == PathPointTypeBezier)
+            return flatten_curves(path, flatness);
+    }
+    return Ok;
+#else
     pt = path->pathdata.Points[0];
     if(!init_path_list(&list, pt.X, pt.Y))
         return OutOfMemory;
@@ -1515,6 +1631,7 @@ GpStatus WINGDIPAPI GdipFlattenPath(GpPath *path, GpMatrix* matrix, REAL flatnes
 memout:
     free_path_list(list);
     return OutOfMemory;
+#endif
 }
 
 GpStatus WINGDIPAPI GdipGetPathData(GpPath *path, GpPathData* pathData)
@@ -2163,9 +2280,24 @@ static void widen_joint(const GpPointF *p1, const GpPointF *p2, const GpPointF *
             }
             else if (pen->join == LineJoinMiter)
             {
+#ifdef __LIBERNT__
+                float length = hypotf(dx, dy);
+                float bevel = distance * distance / length;
+                float part = (pen->miterlimit * distance - bevel) / (length - bevel);
+
+                if (isfinite(length) && part > 0.0f)
+                {
+                    *last_point = add_path_list_node(*last_point, p2->X + dy0 + (dx - dy0) * part,
+                        p2->Y - dx0 + (dy + dx0) * part, PathPointTypeLine);
+                    *last_point = add_path_list_node(*last_point, p2->X + dy1 + (dx - dy1) * part,
+                        p2->Y - dx1 + (dy + dx1) * part, PathPointTypeLine);
+                    break;
+                }
+#else
                 static int once;
                 if (!once++)
                     FIXME("should add a clipped corner\n");
+#endif
             }
             /* else fall-through */
         }
@@ -2173,6 +2305,11 @@ static void widen_joint(const GpPointF *p1, const GpPointF *p2, const GpPointF *
     default:
     case LineJoinBevel:
         add_bevel_point(p2, p1, pen_width, 1, last_point);
+#ifdef __LIBERNT__
+        if ((p2->X - p1->X) * (p3->Y - p2->Y) == (p2->Y - p1->Y) * (p3->X - p2->X) &&
+            (p2->X - p1->X) * (p3->X - p2->X) + (p2->Y - p1->Y) * (p3->Y - p2->Y) > 0.0f)
+            break;
+#endif
         add_bevel_point(p2, p3, pen_width, 0, last_point);
         break;
     }
@@ -2574,15 +2711,52 @@ static void widen_closed_figure(const GpPointF *points, int start, int end,
     (*last_point)->type |= PathPointTypeCloseSubpath;
 }
 
+#ifdef __LIBERNT__
+static void add_open_figure(const GpPointF *points, int count, path_list_node_t **last_point)
+{
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        path_list_node_t *node = add_path_list_node(*last_point, points[i].X, points[i].Y,
+            i ? PathPointTypeLine : PathPointTypeStart);
+
+        if (!node)
+            return;
+        *last_point = node;
+    }
+}
+
+static GpPointF transform_vector(const GpMatrix *matrix, REAL x, REAL y)
+{
+    GpPointF vector;
+
+    vector.X = x * matrix->matrix[0] + y * matrix->matrix[2];
+    vector.Y = x * matrix->matrix[1] + y * matrix->matrix[3];
+    return vector;
+}
+
+/* Without a pen width the figures are the dashes themselves, not their outlines. */
+static void widen_dashed_figure(const GpPointF *points, int start, int end, int closed,
+    GpPen *pen, REAL pen_width, const GpMatrix *measure, path_list_node_t **last_point)
+#else
 static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
     GpPen *pen, REAL pen_width, path_list_node_t **last_point)
+#endif
 {
+#ifndef __LIBERNT__
+    const GpPointF *points = path->pathdata.Points;
+#endif
     int i, j;
     REAL dash_pos=0.0;
     int dash_index=0;
     const REAL *dash_pattern;
     REAL *dash_pattern_scaled;
+#ifdef __LIBERNT__
+    REAL dash_pattern_scaling = pen->width;
+#else
     REAL dash_pattern_scaling = max(pen->width, 1.0);
+#endif
     int dash_count;
     GpPointF *tmp_points;
     REAL segment_dy;
@@ -2593,8 +2767,13 @@ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
     int draw_start_cap=0;
     static const REAL dash_dot_dot[6] = { 3.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
 
+#ifdef __LIBERNT__
+    if (end <= start)
+        return;
+#else
     if (end <= start || pen_width == 0.0)
         return;
+#endif
 
     switch (pen->dash)
     {
@@ -2648,9 +2827,16 @@ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
         else
             i = j-1;
 
-        segment_dy = path->pathdata.Points[j].Y - path->pathdata.Points[i].Y;
-        segment_dx = path->pathdata.Points[j].X - path->pathdata.Points[i].X;
+        segment_dy = points[j].Y - points[i].Y;
+        segment_dx = points[j].X - points[i].X;
         segment_length = hypotf(segment_dy, segment_dx);
+#ifdef __LIBERNT__
+        if (measure)
+        {
+            GpPointF vector = transform_vector(measure, segment_dx, segment_dy);
+            segment_length = hypotf(vector.Y, vector.X);
+        }
+#endif
         segment_pos = 0.0;
 
         while (1)
@@ -2661,15 +2847,20 @@ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
                 {
                     /* start dash */
                     num_tmp_points = 1;
-                    tmp_points[0].X = path->pathdata.Points[i].X + segment_dx * segment_pos / segment_length;
-                    tmp_points[0].Y = path->pathdata.Points[i].Y + segment_dy * segment_pos / segment_length;
+                    tmp_points[0].X = points[i].X + segment_dx * segment_pos / segment_length;
+                    tmp_points[0].Y = points[i].Y + segment_dy * segment_pos / segment_length;
                 }
                 else
                 {
                     /* end dash */
-                    tmp_points[num_tmp_points].X = path->pathdata.Points[i].X + segment_dx * segment_pos / segment_length;
-                    tmp_points[num_tmp_points].Y = path->pathdata.Points[i].Y + segment_dy * segment_pos / segment_length;
+                    tmp_points[num_tmp_points].X = points[i].X + segment_dx * segment_pos / segment_length;
+                    tmp_points[num_tmp_points].Y = points[i].Y + segment_dy * segment_pos / segment_length;
 
+#ifdef __LIBERNT__
+                    if (pen_width == 0.0)
+                        add_open_figure(tmp_points, num_tmp_points + 1, last_point);
+                    else
+#endif
                     widen_open_figure(tmp_points, 0, num_tmp_points, pen, pen_width,
                         draw_start_cap ? pen->startcap : LineCapFlat, pen->customstart,
                         LineCapFlat, NULL, last_point);
@@ -2683,7 +2874,7 @@ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
                 /* advance to next segment */
                 if ((dash_index % 2) == 0)
                 {
-                    tmp_points[num_tmp_points] = path->pathdata.Points[j];
+                    tmp_points[num_tmp_points] = points[j];
                     num_tmp_points++;
                 }
                 dash_pos += segment_length - segment_pos;
@@ -2701,9 +2892,19 @@ static void widen_dashed_figure(GpPath *path, int start, int end, int closed,
         }
     }
 
+#ifdef __LIBERNT__
+    if (num_tmp_points == 2 && tmp_points[0].X == tmp_points[1].X && tmp_points[0].Y == tmp_points[1].Y)
+        num_tmp_points = 0;
+#endif
+
     if (dash_index % 2 == 0 && num_tmp_points != 0)
     {
         /* last dash overflows last segment */
+#ifdef __LIBERNT__
+        if (pen_width == 0.0)
+            add_open_figure(tmp_points, num_tmp_points, last_point);
+        else
+#endif
         widen_open_figure(tmp_points, 0, num_tmp_points-1, pen, pen_width,
             draw_start_cap ? pen->startcap : LineCapFlat, pen->customstart,
             closed ? LineCapFlat : pen->endcap, pen->customend, last_point);
@@ -2832,6 +3033,473 @@ static void remove_repeated_points(GpPath *path)
     path->pathdata.Count = path_size;
 }
 
+#ifdef __LIBERNT__
+void get_matrix_scales(const GpMatrix *matrix, REAL *largest, REAL *smallest)
+{
+    double a = matrix->matrix[0], b = matrix->matrix[1], c = matrix->matrix[2], d = matrix->matrix[3];
+    double sum = a * a + b * b + c * c + d * d, det = fabs(a * d - b * c);
+    double scale = sqrt((sum + sqrt(fmax(sum * sum - 4 * det * det, 0.0))) / 2);
+
+    *largest = (REAL)scale;
+    *smallest = scale > 0.0 ? (REAL)(det / scale) : 0.0f;
+}
+
+/* The outline is built in world or device coordinates, the caps always in world coordinates; both end up in device
+ * coordinates. */
+struct pen_outline
+{
+    GpPen pen;
+    REAL width;
+    REAL cap_width;
+    REAL pixel;
+    BOOL in_world;
+    BOOL invertible;
+    const GpMatrix *measure;
+    GpMatrix to_device;
+    GpMatrix to_world;
+};
+
+struct outline_figure
+{
+    const GpPointF *device;
+    const GpPointF *world;
+    int count;
+};
+
+struct cap_position
+{
+    GpPointF aim;
+    GpPointF inset;
+    int kept;
+};
+
+static void init_pen_outline(struct pen_outline *outline, const GpPen *pen, const GpMatrix *transform)
+{
+    REAL largest, smallest;
+
+    assert(pen->unit == UnitWorld || pen->unit == UnitPixel);
+    outline->pen = *pen;
+    outline->to_device = outline->to_world = *transform;
+    get_matrix_scales(transform, &largest, &smallest);
+    outline->invertible = smallest > 0.0f && GdipInvertMatrix(&outline->to_world) == Ok;
+    outline->pixel = outline->invertible ? 1.0f / smallest : 0.0f;
+    outline->cap_width = pen->width;
+    outline->measure = NULL;
+    outline->in_world = pen->unit == UnitWorld && outline->invertible && pen->width * smallest >= 1.0f;
+    outline->width = pen->unit == UnitWorld && !outline->in_world ? 1.0f : pen->width;
+    if (!outline->in_world)
+    {
+        if (pen->unit == UnitWorld && outline->invertible && pen->width * largest >= 1.0f)
+            outline->measure = &outline->to_world;
+        else
+            outline->pen.width = fmaxf(pen->width, 1.0f);
+    }
+    if (pen->startcap & LineCapAnchorMask)
+        outline->pen.startcap = LineCapFlat;
+    if (pen->endcap & LineCapAnchorMask)
+        outline->pen.endcap = LineCapFlat;
+}
+
+static void transform_nodes(path_list_node_t *node, const GpMatrix *matrix)
+{
+    for (; node; node = node->next)
+        GdipTransformMatrixPoints((GpMatrix *)matrix, &node->pt, 1);
+}
+
+/* How far behind its tip the outline of a custom cap crosses the line, in pen widths. */
+static REAL custom_cap_length(const GpCustomLineCap *custom)
+{
+    const REAL precision = 256.0f;
+    INT i, start = 0, count = custom->pathdata.Count;
+    REAL length = 0.0f;
+    GpPath *path;
+
+    if (!count || GdipCreatePath2(custom->pathdata.Points, custom->pathdata.Types, count, FillModeWinding, &path) != Ok)
+        return 1.0f;
+    for (i = 0; i < count; i++)
+    {
+        path->pathdata.Points[i].X *= precision;
+        path->pathdata.Points[i].Y *= precision;
+    }
+    if (GdipFlattenPath(path, NULL, FlatnessDefault) == Ok)
+    {
+        const GpPointF *points = path->pathdata.Points;
+        const BYTE *types = path->pathdata.Types;
+
+        for (i = 0; i < path->pathdata.Count; i++)
+        {
+            BOOL last = i == path->pathdata.Count - 1 || (types[i + 1] & PathPointTypePathTypeMask) == PathPointTypeStart;
+            const GpPointF *from = &points[i], *to = last ? &points[start] : &points[i + 1];
+
+            if (!last || custom->fill || (types[i] & PathPointTypeCloseSubpath))
+            {
+                if (from->X == 0.0f)
+                    length = max(length, -from->Y);
+                if (to->X == 0.0f)
+                    length = max(length, -to->Y);
+                if ((from->X < 0.0f && to->X > 0.0f) || (from->X > 0.0f && to->X < 0.0f))
+                {
+                    REAL y = from->Y - (to->Y - from->Y) * from->X / (to->X - from->X);
+                    length = max(length, -y);
+                }
+            }
+            if (last)
+                start = i + 1;
+        }
+    }
+    GdipDeletePath(path);
+    return length > 0.0f ? length / precision : 1.0f;
+}
+
+static REAL cap_length(GpLineCap cap, const GpCustomLineCap *custom)
+{
+    switch (cap)
+    {
+    case LineCapSquareAnchor:
+        return 1.0f / sqrtf(2.0f);
+    case LineCapArrowAnchor:
+        return SQRT3;
+    case LineCapCustom:
+        return custom ? custom_cap_length(custom) : 1.0f;
+    default:
+        return 1.0f;
+    }
+}
+
+/* A cap points away from the first place on the line that is as far from the tip as the cap is long. */
+static BOOL position_cap(const struct pen_outline *outline, const struct outline_figure *figure, BOOL at_end,
+    GpLineCap cap, const GpCustomLineCap *custom, struct cap_position *position)
+{
+    REAL width = outline->cap_width * (cap == LineCapCustom && custom ? custom->scale : 1.0f);
+    REAL size = cap == LineCapCustom && custom && !custom->fill ? width : fmaxf(width, outline->pixel);
+    REAL length = cap_length(cap, custom) * size;
+    REAL inset = cap == LineCapArrowAnchor ? 1.0f : cap == LineCapCustom && custom ? custom->inset : 0.0f;
+    const GpPointF *tip = at_end ? figure->world + figure->count - 1 : figure->world;
+    int i, step = at_end ? -1 : 1;
+    REAL dx, dy, distance;
+
+    assert(figure->count > 1);
+    position->aim = tip[(figure->count - 1) * step];
+    position->inset = *tip;
+    for (i = 1; i < figure->count; i++)
+    {
+        const GpPointF *from = &tip[(i - 1) * step], *to = &tip[i * step];
+
+        if (hypotf(to->X - tip->X, to->Y - tip->Y) <= length)
+            continue;
+        position->aim = *to;
+        if (length > 0.0f)
+        {
+            double x = from->X - tip->X, y = from->Y - tip->Y, sx = to->X - from->X, sy = to->Y - from->Y;
+            double a = sx * sx + sy * sy, b = x * sx + y * sy, c = x * x + y * y - (double)length * length;
+            double part = a > 0.0 ? (sqrt(fmax(b * b - a * c, 0.0)) - b) / a : 1.0;
+
+            position->aim.X = (REAL)(from->X + sx * part);
+            position->aim.Y = (REAL)(from->Y + sy * part);
+        }
+        break;
+    }
+    position->kept = i;
+
+    dx = position->aim.X - tip->X;
+    dy = position->aim.Y - tip->Y;
+    distance = hypotf(dx, dy);
+    if (!(distance > 0.0f))
+        return FALSE;
+    inset *= size;
+    position->inset.X += dx / distance * inset;
+    position->inset.Y += dy / distance * inset;
+    return TRUE;
+}
+
+static void add_body_point(GpPointF *points, int *count, GpPointF point)
+{
+    if (!*count || points[*count - 1].X != point.X || points[*count - 1].Y != point.Y)
+        points[(*count)++] = point;
+}
+
+static BOOL outline_open_body(struct pen_outline *outline, const GpPen *pen, const struct outline_figure *figure,
+    path_list_node_t **last_point)
+{
+    const GpPointF *source = outline->in_world ? figure->world : figure->device;
+    struct cap_position start = {0}, end = {0};
+    int i, first = 0, last = figure->count - 1, count = 0;
+    GpPointF *points;
+
+    if (outline->invertible)
+    {
+        if (pen->startcap & LineCapAnchorMask)
+            position_cap(outline, figure, FALSE, pen->startcap, pen->customstart, &start);
+        if (pen->endcap & LineCapAnchorMask)
+            position_cap(outline, figure, TRUE, pen->endcap, pen->customend, &end);
+    }
+    if (start.kept == figure->count || end.kept == figure->count)
+        return TRUE;
+
+    points = malloc((figure->count + 2) * sizeof(*points));
+    if (!points)
+        return FALSE;
+    if (!outline->in_world)
+    {
+        GdipTransformMatrixPoints(&outline->to_device, &start.inset, 1);
+        GdipTransformMatrixPoints(&outline->to_device, &end.inset, 1);
+    }
+    first += start.kept;
+    last -= end.kept;
+    if (start.kept)
+        add_body_point(points, &count, start.inset);
+    for (i = first; i <= last; i++)
+        add_body_point(points, &count, source[i]);
+    if (end.kept)
+        add_body_point(points, &count, end.inset);
+
+    if (count > 1)
+    {
+        if (pen->dash != DashStyleSolid)
+            widen_dashed_figure(points, 0, count - 1, FALSE, &outline->pen, outline->width, outline->measure, last_point);
+        else
+            widen_open_figure(points, 0, count - 1, &outline->pen, outline->width,
+                outline->pen.startcap, NULL, outline->pen.endcap, NULL, last_point);
+    }
+    free(points);
+    return TRUE;
+}
+
+static GpStatus outline_custom_cap(const struct pen_outline *outline, const GpPointF *tip, const GpPointF *aim,
+    const GpCustomLineCap *custom, path_list_node_t **last_point)
+{
+    REAL dx = aim->X - tip->X, dy = aim->Y - tip->Y, distance = hypotf(dx, dy);
+    REAL width = outline->cap_width * custom->scale, sina, cosa, scale;
+    path_list_node_t *first = *last_point;
+    INT i, start = 0, count = custom->pathdata.Count;
+    GpPen pen = outline->pen;
+    BOOL in_world = custom->fill || (pen.unit == UnitWorld && width >= outline->pixel);
+    GpPath *path;
+    GpStatus status;
+
+    if (!count || (!custom->fill && width == 0.0f))
+        return Ok;
+    status = GdipCreatePath2(custom->pathdata.Points, custom->pathdata.Types, count, FillModeWinding, &path);
+    if (status != Ok)
+        return status;
+
+    scale = custom->fill ? fmaxf(width, 2.0f * outline->pixel) : width;
+    sina = scale * dx / distance;
+    cosa = -scale * dy / distance;
+    for (i = 0; i < count; i++)
+    {
+        GpPointF point = path->pathdata.Points[i];
+
+        path->pathdata.Points[i].X = tip->X + point.X * cosa - point.Y * sina;
+        path->pathdata.Points[i].Y = tip->Y + point.X * sina + point.Y * cosa;
+    }
+
+    if (custom->fill)
+    {
+        for (i = 0; i < count; i++)
+            *last_point = add_path_list_node(*last_point, path->pathdata.Points[i].X, path->pathdata.Points[i].Y,
+                path->pathdata.Types[i]);
+        (*last_point)->type |= PathPointTypeCloseSubpath;
+    }
+    else
+    {
+        if (!in_world)
+        {
+            GdipTransformMatrixPoints((GpMatrix *)&outline->to_device, path->pathdata.Points, count);
+            if (pen.unit == UnitWorld)
+                width = 1.0f;
+        }
+        pen.join = custom->join;
+        status = GdipFlattenPath(path, NULL, FlatnessDefault);
+        for (i = 0; status == Ok && i < path->pathdata.Count; i++)
+        {
+            const BYTE *types = path->pathdata.Types;
+
+            if ((types[i] & PathPointTypePathTypeMask) == PathPointTypeStart)
+                start = i;
+            if (types[i] & PathPointTypeCloseSubpath)
+                widen_closed_figure(path->pathdata.Points, start, i, &pen, width, last_point);
+            else if (i == path->pathdata.Count - 1 || (types[i + 1] & PathPointTypePathTypeMask) == PathPointTypeStart)
+                widen_open_figure(path->pathdata.Points, start, i, &pen, width,
+                    custom->strokeStartCap, NULL, custom->strokeEndCap, NULL, last_point);
+        }
+    }
+    if (in_world)
+        transform_nodes(first->next, &outline->to_device);
+    GdipDeletePath(path);
+    return status;
+}
+
+static GpStatus outline_cap(const struct pen_outline *outline, const struct outline_figure *figure, BOOL at_end,
+    GpLineCap cap, GpCustomLineCap *custom, path_list_node_t **last_point)
+{
+    const GpPointF *tip = at_end ? figure->world + figure->count - 1 : figure->world;
+    path_list_node_t *first = *last_point;
+    struct cap_position position;
+
+    if (!(cap & LineCapAnchorMask) || cap == LineCapNoAnchor || !outline->invertible ||
+        !position_cap(outline, figure, at_end, cap, custom, &position))
+        return Ok;
+    if (cap == LineCapCustom)
+        return custom ? outline_custom_cap(outline, tip, &position.aim, custom, last_point) : Ok;
+    add_anchor(tip, &position.aim, (GpPen *)&outline->pen, fmaxf(outline->cap_width, 2.0f * outline->pixel),
+        cap, NULL, last_point);
+    transform_nodes(first->next, &outline->to_device);
+    return Ok;
+}
+
+static BOOL next_figure(const GpPath *path, int *start, int *end, BOOL *closed)
+{
+    const BYTE *types = path->pathdata.Types;
+    int i = *end + 1;
+
+    if (i >= path->pathdata.Count)
+        return FALSE;
+    *start = i;
+    while (!(types[i] & PathPointTypeCloseSubpath) && i + 1 < path->pathdata.Count &&
+           (types[i + 1] & PathPointTypePathTypeMask) != PathPointTypeStart)
+        i++;
+    *end = i;
+    *closed = (types[i] & PathPointTypeCloseSubpath) != 0;
+    return TRUE;
+}
+
+/* The flat path is in device coordinates. */
+static GpStatus outline_path(const GpPath *flat, const GpPen *pen, const GpMatrix *transform, BOOL dashes_only,
+    GpPath *result)
+{
+    path_list_node_t *points = NULL, *last_point;
+    struct pen_outline outline;
+    struct outline_figure figure;
+    GpPointF *world = NULL;
+    GpStatus status = Ok;
+    int start, end = -1;
+    BOOL closed;
+
+    init_pen_outline(&outline, pen, transform);
+    if (dashes_only)
+        outline.width = 0.0f;
+    if (outline.invertible)
+    {
+        world = malloc(flat->pathdata.Count * sizeof(*world));
+        if (!world)
+            return OutOfMemory;
+        memcpy(world, flat->pathdata.Points, flat->pathdata.Count * sizeof(*world));
+        GdipTransformMatrixPoints(&outline.to_world, world, flat->pathdata.Count);
+    }
+    if (!init_path_list(&points, 314.0, 22.0))
+    {
+        free(world);
+        return OutOfMemory;
+    }
+    last_point = points;
+
+    while (status == Ok && next_figure(flat, &start, &end, &closed))
+    {
+        path_list_node_t *first = last_point;
+
+        figure.device = flat->pathdata.Points + start;
+        figure.world = world ? world + start : NULL;
+        figure.count = end - start + 1;
+        if (figure.count < 2)
+            continue;
+        if (!closed)
+        {
+            if (!outline_open_body(&outline, pen, &figure, &last_point))
+                status = OutOfMemory;
+        }
+        else if (pen->dash != DashStyleSolid)
+            widen_dashed_figure(outline.in_world ? figure.world : figure.device, 0, figure.count - 1, TRUE,
+                &outline.pen, outline.width, outline.measure, &last_point);
+        else
+            widen_closed_figure(outline.in_world ? figure.world : figure.device, 0, figure.count - 1,
+                &outline.pen, outline.width, &last_point);
+        if (outline.in_world)
+            transform_nodes(first->next, &outline.to_device);
+    }
+
+    end = -1;
+    while (status == Ok && !dashes_only && next_figure(flat, &start, &end, &closed))
+    {
+        figure.device = flat->pathdata.Points + start;
+        figure.world = world ? world + start : NULL;
+        figure.count = end - start + 1;
+        if (closed || figure.count < 2)
+            continue;
+        status = outline_cap(&outline, &figure, FALSE, pen->startcap, pen->customstart, &last_point);
+        if (status == Ok)
+            status = outline_cap(&outline, &figure, TRUE, pen->endcap, pen->customend, &last_point);
+    }
+
+    if (status == Ok && !path_list_to_path(points->next, result))
+        status = OutOfMemory;
+    free_path_list(points);
+    free(world);
+    return status;
+}
+
+GpStatus split_dashes(const GpPath *flat, const GpPen *pen, const GpMatrix *transform, GpPath *dashes)
+{
+    GpPath *lines;
+    GpStatus status;
+
+    assert(pen->dash != DashStyleSolid);
+    if (pen->unit != UnitWorld && pen->unit != UnitPixel)
+        return Ok;
+    status = GdipClonePath((GpPath *)flat, &lines);
+    if (status != Ok)
+        return status;
+    remove_repeated_points(lines);
+    status = outline_path(lines, pen, transform, TRUE, dashes);
+    GdipDeletePath(lines);
+    return status;
+}
+
+GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix, REAL flatness)
+{
+    GpMatrix transform;
+    GpPath *flat;
+    GpStatus status;
+
+    TRACE("(%p,%p,%s,%0.2f)\n", path, pen, debugstr_matrix(matrix), flatness);
+
+    if (!path || !pen)
+        return InvalidParameter;
+
+    if (path->pathdata.Count <= 1)
+        return OutOfMemory;
+
+    if (pen->dashcap != DashCapFlat)
+        FIXME("unimplemented dash cap %d\n", pen->dashcap);
+    if (pen->align != PenAlignmentCenter)
+        FIXME("unimplemented pen alignment %d\n", pen->align);
+    if (pen->compound_array_size != 0)
+        FIXME("unimplemented pen compoundline. Solid line will be drawn instead: %d\n", pen->compound_array_size);
+
+    /* Windows 11 widens nothing with a pen in these units. */
+    if (pen->unit != UnitWorld && pen->unit != UnitPixel)
+        return GdipResetPath(path);
+
+    if (matrix)
+        transform = *matrix;
+    else
+        GdipSetMatrixElements(&transform, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+
+    status = GdipClonePath(path, &flat);
+    if (status != Ok)
+        return status;
+    status = GdipFlattenPath(flat, &transform, flatness);
+    if (status == Ok)
+    {
+        remove_repeated_points(flat);
+        status = outline_path(flat, pen, &transform, FALSE, path);
+    }
+    if (status == Ok)
+        path->fill = FillModeWinding;
+    GdipDeletePath(flat);
+    return status;
+}
+#else
 GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
     REAL flatness)
 {
@@ -2868,10 +3536,8 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
         if (pen->dashcap != DashCapFlat)
             FIXME("unimplemented dash cap %d\n", pen->dashcap);
 
-#ifndef __LIBERNT__
         if (pen->join == LineJoinRound)
             FIXME("unimplemented line join %d\n", pen->join);
-#endif
 
         if (pen->align != PenAlignmentCenter)
             FIXME("unimplemented pen alignment %d\n", pen->align);
@@ -2919,6 +3585,7 @@ GpStatus WINGDIPAPI GdipWidenPath(GpPath *path, GpPen *pen, GpMatrix *matrix,
 
     return status;
 }
+#endif
 
 GpStatus WINGDIPAPI GdipAddPathRectangle(GpPath *path, REAL x, REAL y,
     REAL width, REAL height)

@@ -38,6 +38,9 @@
 #include "mlang.h"
 #include "gdiplus.h"
 #include "gdiplus_private.h"
+#ifdef __LIBERNT__
+#include "coverage.h"
+#endif
 #include "wine/debug.h"
 #include "wine/list.h"
 
@@ -531,7 +534,376 @@ static GpStatus get_clip_hrgn(GpGraphics *graphics, HRGN *hrgn)
     return stat;
 }
 
+#ifdef __LIBERNT__
+#define BLEND_BITMAP_KEEP_PIXELS (512 * 1024)
+
+BOOL WINAPI IsThreadDesktopComposited(void);
+
+struct pixel_target
+{
+    GpBitmap *bitmap;
+    BYTE *bits;
+    INT stride;
+    INT width;
+    INT height;
+};
+
+struct clip_rects
+{
+    RECT box;
+    const RECT *rects;
+    INT count;
+    RGNDATA *data;
+};
+
+static BOOL get_dib_target(GpGraphics *graphics, struct pixel_target *target)
+{
+    struct
+    {
+        BITMAPINFOHEADER header;
+        DWORD colors[256];
+    } info;
+    DIBSECTION dib;
+
+    /* Pixel coordinates are DC coordinates only while the transform is neutral. */
+    if (!graphics->hdc || !graphics->dib_bitmap || graphics->gdi_transform_acquire_count <= 0 ||
+        GetObjectType(graphics->dib_bitmap) != OBJ_BITMAP ||
+        GetObjectW(graphics->dib_bitmap, sizeof(dib), &dib) != sizeof(dib) ||
+        dib.dsBmih.biBitCount != 32 || dib.dsBmih.biCompression != BI_RGB || !dib.dsBm.bmBits)
+        return FALSE;
+    if ((GetLayout(graphics->hdc) & LAYOUT_RTL) || (SetBoundsRect(graphics->hdc, NULL, 0) & DCB_ENABLE))
+        return FALSE;
+
+    if (graphics->dib_bits != dib.dsBm.bmBits)
+    {
+        memset(&info, 0, sizeof(info));
+        info.header.biSize = sizeof(info.header);
+        if (!GetDIBits(graphics->hdc, graphics->dib_bitmap, 0, 0, NULL, (BITMAPINFO *)&info, DIB_RGB_COLORS))
+            return FALSE;
+        graphics->dib_topdown = info.header.biHeight < 0;
+        graphics->dib_bits = dib.dsBm.bmBits;
+    }
+
+    target->bitmap = NULL;
+    target->width = dib.dsBm.bmWidth;
+    target->height = dib.dsBm.bmHeight;
+    target->stride = dib.dsBm.bmWidthBytes;
+    target->bits = dib.dsBm.bmBits;
+    if (!graphics->dib_topdown)
+    {
+        target->bits += (SIZE_T)target->stride * (target->height - 1);
+        target->stride = -target->stride;
+    }
+    GdiFlush();
+    return TRUE;
+}
+
+static BOOL get_pixel_target(GpGraphics *graphics, struct pixel_target *target)
+{
+    GpBitmap *bitmap;
+
+    if (!graphics->image)
+        return get_dib_target(graphics, target);
+    if (graphics->image->type != ImageTypeBitmap)
+        return FALSE;
+
+    bitmap = (GpBitmap *)graphics->image;
+    target->bitmap = bitmap;
+    target->bits = bitmap->bits;
+    target->stride = bitmap->stride;
+    target->width = bitmap->width;
+    target->height = bitmap->height;
+    return TRUE;
+}
+
+static ARGB premultiply(ARGB color)
+{
+    UINT alpha = color >> 24;
+
+    if (alpha == 255)
+        return color;
+    if (!alpha)
+        return 0;
+    return (alpha << 24) |
+           (((color >> 16 & 0xff) * alpha + 127) / 255 << 16) |
+           (((color >> 8 & 0xff) * alpha + 127) / 255 << 8) |
+           ((color & 0xff) * alpha + 127) / 255;
+}
+
+/* The rounding GdiAlphaBlend uses */
+static ARGB premultiplied_over(ARGB dst, ARGB src)
+{
+    UINT inverse = 255 - (src >> 24), shift, channel;
+    ARGB result = 0;
+
+    for (shift = 0; shift < 32; shift += 8)
+    {
+        channel = (src >> shift & 0xff) + ((dst >> shift & 0xff) * inverse + 127) / 255;
+        result |= min(channel, 255) << shift;
+    }
+    return result;
+}
+
+static ARGB unpremultiply(ARGB color)
+{
+    UINT alpha = color >> 24, factor;
+
+    if (alpha == 255 || !alpha)
+        return color;
+    factor = (255 << 16) / alpha;
+    return (alpha << 24) |
+           (min((color >> 16 & 0xff) * factor >> 16, 255) << 16) |
+           (min((color >> 8 & 0xff) * factor >> 16, 255) << 8) |
+           min((color & 0xff) * factor >> 16, 255);
+}
+
+static ARGB apply_coverage(ARGB premultiplied, UINT coverage)
+{
+    UINT shift;
+    ARGB result = 0;
+
+    assert(coverage <= COVERAGE_FULL);
+    if (coverage == COVERAGE_FULL)
+        return premultiplied;
+    for (shift = 0; shift < 32; shift += 8)
+        result |= ((premultiplied >> shift & 0xff) * coverage + COVERAGE_FULL / 2) / COVERAGE_FULL << shift;
+    return result;
+}
+
+static void blend_dib_row(ARGB *dst, const ARGB *src, INT width, CompositingMode mode, BOOL premultiplied)
+{
+    INT x;
+
+    for (x = 0; x < width; x++)
+    {
+        ARGB color = premultiplied ? src[x] : premultiply(src[x]);
+
+        if (mode == CompositingModeSourceCopy || color >> 24 == 255)
+            dst[x] = color;
+        else if (color)
+            dst[x] = premultiplied_over(dst[x], color);
+    }
+}
+
+static ARGB *get_bitmap_pixels(const GpBitmap *bitmap, INT x, INT y, ARGB *mask)
+{
+    *mask = bitmap->format == PixelFormat32bppRGB ? 0x00ffffff : 0xffffffff;
+    if (!bitmap->bits || (bitmap->format != PixelFormat32bppARGB &&
+                          bitmap->format != PixelFormat32bppRGB &&
+                          bitmap->format != PixelFormat32bppPARGB))
+        return NULL;
+    return (ARGB *)(bitmap->bits + bitmap->stride * y) + x;
+}
+
+static void blend_bitmap_row(GpBitmap *bitmap, INT x, INT y, const ARGB *src, INT width,
+    CompositingMode mode, BOOL premultiplied)
+{
+    ARGB mask, *dst = get_bitmap_pixels(bitmap, x, y, &mask);
+    BOOL has_alpha = IsAlphaPixelFormat(bitmap->format);
+    INT i;
+
+    for (i = 0; i < width; i++)
+    {
+        ARGB color = premultiplied ? src[i] : premultiply(src[i]), old = 0;
+
+        if (mode != CompositingModeSourceCopy && color >> 24 != 255)
+        {
+            if (!color)
+                continue;
+            if (dst && bitmap->format == PixelFormat32bppPARGB)
+                old = dst[i];
+            else if (dst)
+                old = premultiply(dst[i] | ~mask);
+            else
+            {
+                GdipBitmapGetPixel(bitmap, x + i, y, &old);
+                old = premultiply(old);
+            }
+            color = premultiplied_over(old, color);
+        }
+        if (dst && bitmap->format != PixelFormat32bppARGB)
+            dst[i] = color & mask;
+        else if (dst)
+            dst[i] = unpremultiply(color);
+        else
+            GdipBitmapSetPixel(bitmap, x + i, y, has_alpha ? unpremultiply(color) : color | 0xff000000);
+    }
+}
+
+static void blend_target_row(const struct pixel_target *target, INT x, INT y, const ARGB *src, INT width,
+    CompositingMode mode, BOOL premultiplied)
+{
+    assert(x >= 0 && y >= 0 && width >= 0);
+    assert(y < target->height && width <= target->width - x);
+
+    if (target->bitmap)
+        blend_bitmap_row(target->bitmap, x, y, src, width, mode, premultiplied);
+    else
+        blend_dib_row((ARGB *)(target->bits + (LONG_PTR)target->stride * y) + x, src, width, mode, premultiplied);
+}
+
+static void fill_target_row(const struct pixel_target *target, INT x, INT y, INT width, ARGB premultiplied,
+    CompositingMode mode)
+{
+    ARGB colors[64], mask = 0xffffffff, *dst;
+    INT i, count;
+
+    assert(x >= 0 && y >= 0 && width >= 0);
+    assert(y < target->height && width <= target->width - x);
+
+    if (!premultiplied && mode != CompositingModeSourceCopy)
+        return;
+
+    if (premultiplied >> 24 == 255)
+    {
+        dst = target->bitmap ? get_bitmap_pixels(target->bitmap, x, y, &mask) :
+                               (ARGB *)(target->bits + (LONG_PTR)target->stride * y) + x;
+        if (dst)
+        {
+            premultiplied &= mask;
+            for (i = 0; i < width; i++)
+                dst[i] = premultiplied;
+            return;
+        }
+    }
+
+    count = min(width, (INT)ARRAY_SIZE(colors));
+    for (i = 0; i < count; i++)
+        colors[i] = premultiplied;
+    for (; width > 0; x += count, width -= count)
+    {
+        count = min(width, (INT)ARRAY_SIZE(colors));
+        blend_target_row(target, x, y, colors, count, mode, TRUE);
+    }
+}
+
+static GpStatus get_clip_rects(HRGN region, const RECT *box, struct clip_rects *clip)
+{
+    RECT region_box;
+    DWORD size;
+    INT type;
+
+    memset(clip, 0, sizeof(*clip));
+    clip->box = *box;
+    if (region)
+    {
+        type = GetRgnBox(region, &region_box);
+        if (type == ERROR)
+            return GenericError;
+        if (type == NULLREGION || !IntersectRect(&clip->box, box, &region_box))
+            return Ok;
+        if (type == COMPLEXREGION)
+        {
+            size = GetRegionData(region, 0, NULL);
+            if (!size)
+                return GenericError;
+            clip->data = malloc(size);
+            if (!clip->data)
+                return OutOfMemory;
+            if (!GetRegionData(region, size, clip->data))
+            {
+                free(clip->data);
+                clip->data = NULL;
+                return GenericError;
+            }
+            clip->rects = (const RECT *)clip->data->Buffer;
+            clip->count = clip->data->rdh.nCount;
+            return Ok;
+        }
+    }
+    clip->rects = &clip->box;
+    clip->count = !IsRectEmpty(&clip->box);
+    return Ok;
+}
+
+static void free_clip_rects(struct clip_rects *clip)
+{
+    free(clip->data);
+}
+
+/* Next part of [left, right) on row y that the clip leaves; rows have to come in ascending order. */
+static BOOL next_clipped_part(const struct clip_rects *clip, INT *first, INT *index, INT y,
+    INT left, INT right, INT *part_left, INT *part_right)
+{
+    if (y < clip->box.top || y >= clip->box.bottom)
+        return FALSE;
+    while (*first < clip->count && clip->rects[*first].bottom <= y)
+        (*first)++;
+    *index = max(*index, *first);
+    for (; *index < clip->count && clip->rects[*index].top <= y; (*index)++)
+    {
+        const RECT *rect = &clip->rects[*index];
+
+        *part_left = max(max(rect->left, clip->box.left), left);
+        *part_right = min(min(rect->right, clip->box.right), right);
+        if (y < rect->bottom && *part_left < *part_right)
+        {
+            (*index)++;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void get_target_box(const struct pixel_target *target, INT x, INT y, INT width, INT height, RECT *box)
+{
+    box->left = max(x, 0);
+    box->top = max(y, 0);
+    box->right = min(x + width, target->width);
+    box->bottom = min(y + height, target->height);
+}
+
+static GpStatus blend_target_pixels(const struct pixel_target *target, INT dst_x, INT dst_y, const BYTE *src,
+    INT width, INT height, INT stride, HRGN region, CompositingMode mode, BOOL premultiplied)
+{
+    struct clip_rects clip;
+    INT y, first = 0, index, left, right;
+    RECT box;
+    GpStatus status;
+
+    get_target_box(target, dst_x, dst_y, width, height, &box);
+    if (box.left >= box.right || box.top >= box.bottom)
+        return Ok;
+    status = get_clip_rects(region, &box, &clip);
+    if (status != Ok)
+        return status;
+
+    for (y = clip.box.top; y < clip.box.bottom; y++)
+    {
+        const ARGB *row = (const ARGB *)(src + (LONG_PTR)stride * (y - dst_y));
+
+        index = 0;
+        while (next_clipped_part(&clip, &first, &index, y, box.left, box.right, &left, &right))
+            blend_target_row(target, left, y, row + (left - dst_x), right - left, mode, premultiplied);
+    }
+    free_clip_rects(&clip);
+    return Ok;
+}
+
+static GpStatus fill_target_region(const struct pixel_target *target, HRGN region, ARGB premultiplied,
+    CompositingMode mode)
+{
+    struct clip_rects clip;
+    RECT box = {0, 0, target->width, target->height};
+    INT y, first = 0, index, left, right;
+    GpStatus status;
+
+    status = get_clip_rects(region, &box, &clip);
+    if (status != Ok)
+        return status;
+    for (y = clip.box.top; clip.count && y < clip.box.bottom; y++)
+    {
+        index = 0;
+        while (next_clipped_part(&clip, &first, &index, y, box.left, box.right, &left, &right))
+            fill_target_row(target, left, y, right - left, premultiplied, mode);
+    }
+    free_clip_rects(&clip);
+    return Ok;
+}
+#endif
+
 /* Draw ARGB data to the given graphics object */
+#ifndef __LIBERNT__
 static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
     const BYTE *src, INT src_width, INT src_height, INT src_stride, const PixelFormat fmt)
 {
@@ -569,6 +941,7 @@ static GpStatus alpha_blend_bmp_pixels(GpGraphics *graphics, INT dst_x, INT dst_
 
     return Ok;
 }
+#endif
 
 static void blend_32bppARGB(UINT width, UINT height, BYTE *dst_bits,
     INT dst_stride, const BYTE *src_bits, INT src_stride)
@@ -591,6 +964,92 @@ static void blend_32bppARGB(UINT width, UINT height, BYTE *dst_bits,
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL acquire_blend_bitmap(GpGraphics *graphics, INT width, INT height)
+{
+    BITMAPINFO info;
+
+    assert(width > 0 && height > 0);
+    if (graphics->blend_bitmap && graphics->blend_width >= width && graphics->blend_height >= height)
+    {
+        GdiFlush();
+        return TRUE;
+    }
+
+    width = max(width, graphics->blend_width);
+    height = max(height, graphics->blend_height);
+    if (graphics->blend_bitmap)
+        DeleteObject(graphics->blend_bitmap);
+    graphics->blend_bitmap = NULL;
+    graphics->blend_bits = NULL;
+    graphics->blend_width = graphics->blend_height = 0;
+
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    graphics->blend_bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&graphics->blend_bits, NULL, 0);
+    if (!graphics->blend_bitmap)
+        return FALSE;
+    graphics->blend_width = width;
+    graphics->blend_height = height;
+    return TRUE;
+}
+
+static void release_blend_bitmap(GpGraphics *graphics)
+{
+    if ((LONGLONG)graphics->blend_width * graphics->blend_height <= BLEND_BITMAP_KEEP_PIXELS)
+        return;
+    DeleteObject(graphics->blend_bitmap);
+    graphics->blend_bitmap = NULL;
+    graphics->blend_bits = NULL;
+    graphics->blend_width = graphics->blend_height = 0;
+}
+
+static GpStatus alpha_blend_hdc_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+    const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt)
+{
+    HGDIOBJ old_bitmap;
+    HDC hdc;
+    INT y, stride;
+
+    if (src_width <= 0 || src_height <= 0)
+        return Ok;
+
+    hdc = CreateCompatibleDC(NULL);
+    if (!hdc)
+        return OutOfMemory;
+    if (!acquire_blend_bitmap(graphics, src_width, src_height))
+    {
+        DeleteDC(hdc);
+        return OutOfMemory;
+    }
+    stride = graphics->blend_width * 4;
+
+    if (graphics->hdc &&
+         GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASPRINTER &&
+         GetDeviceCaps(graphics->hdc, SHADEBLENDCAPS) == SB_NONE)
+        blend_32bppARGB(src_width, src_height, graphics->blend_bits, stride, src, src_stride);
+    else if (fmt & PixelFormatPAlpha)
+    {
+        for (y = 0; y < src_height; y++)
+            memcpy(graphics->blend_bits + (SIZE_T)y * stride, src + (LONG_PTR)y * src_stride, src_width * 4);
+    }
+    else
+        convert_32bppARGB_to_32bppPARGB(src_width, src_height, graphics->blend_bits, stride, src, src_stride);
+
+    old_bitmap = SelectObject(hdc, graphics->blend_bitmap);
+    gdi_alpha_blend(graphics, dst_x, dst_y, src_width, src_height,
+                    hdc, 0, 0, src_width, src_height);
+    SelectObject(hdc, old_bitmap);
+    DeleteDC(hdc);
+    release_blend_bitmap(graphics);
+    return Ok;
+}
+#else
 static GpStatus alpha_blend_hdc_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
     const BYTE *src, INT src_width, INT src_height, INT src_stride, PixelFormat fmt)
 {
@@ -641,11 +1100,29 @@ done:
 
     return Ok;
 }
+#endif
 
 static GpStatus alpha_blend_pixels_hrgn(GpGraphics *graphics, INT dst_x, INT dst_y,
     const BYTE *src, INT src_width, INT src_height, INT src_stride, HRGN hregion, PixelFormat fmt)
 {
     GpStatus stat=Ok;
+#ifdef __LIBERNT__
+    struct pixel_target target;
+
+    if (get_pixel_target(graphics, &target))
+    {
+        HRGN clip = NULL;
+
+        if (!hregion)
+            stat = get_clip_hrgn(graphics, &clip);
+        if (stat == Ok)
+            stat = blend_target_pixels(&target, dst_x, dst_y, src, src_width, src_height, src_stride,
+                hregion ? hregion : clip, graphics->compmode, (fmt & PixelFormatPAlpha) != 0);
+        if (clip)
+            DeleteObject(clip);
+        return stat;
+    }
+#else
 
     if (graphics->image && graphics->image->type == ImageTypeBitmap)
     {
@@ -704,6 +1181,7 @@ static GpStatus alpha_blend_pixels_hrgn(GpGraphics *graphics, INT dst_x, INT dst
 
         return stat;
     }
+#endif
     else if (is_metafile_graphics(graphics))
     {
         ERR("This should not be used for metafiles; fix caller\n");
@@ -760,7 +1238,7 @@ static GpStatus alpha_blend_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
 #ifdef __LIBERNT__
 /* Source copy replaces only the pixels a shape covers; the rest of its bounds stays untouched. */
 static GpStatus alpha_blend_covered_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
-    const BYTE *src, INT src_width, INT src_height, INT src_stride, const BYTE *covered)
+    const BYTE *src, INT src_width, INT src_height, INT src_stride, const BYTE *covered, PixelFormat fmt)
 {
     RGNDATA *data;
     RECT *rect;
@@ -832,7 +1310,7 @@ static GpStatus alpha_blend_covered_pixels(GpGraphics *graphics, INT dst_x, INT 
 
     if (stat == Ok)
         stat = alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height,
-            src_stride, region, PixelFormat32bppARGB);
+            src_stride, region, fmt);
 
     DeleteObject(region);
     return stat;
@@ -858,6 +1336,29 @@ static ARGB blend_colors(ARGB start, ARGB end, REAL position)
         ((((start >> 8) & 0xff) * start_a + (((end >> 8) & 0xff) * end_a)) / final_a) << 8 |
         (((start & 0xff) * start_a + ((end & 0xff) * end_a)) / final_a);
 }
+
+#ifdef __LIBERNT__
+static BOOL uses_half_offset(const GpGraphics *graphics)
+{
+    return graphics->pixeloffset == PixelOffsetModeHalf || graphics->pixeloffset == PixelOffsetModeHighQuality;
+}
+
+static ARGB blend_gradient_colors(ARGB start, ARGB end, REAL position)
+{
+    INT end_weight = gdip_round(position * 0xff), shift;
+    INT start_a = (start >> 24) * (end_weight ^ 0xff), end_a = (end >> 24) * end_weight;
+    INT alpha = start_a + end_a;
+    ARGB color = (ARGB)((alpha + 127) / 255) << 24;
+
+    if (!(color >> 24))
+        return 0;
+    for (shift = 0; shift < 24; shift += 8)
+        color |= (ARGB)(((start >> shift & 0xff) * start_a + (end >> shift & 0xff) * end_a + alpha / 2) / alpha) << shift;
+    return color;
+}
+#else
+#define blend_gradient_colors blend_colors
+#endif
 
 static ARGB blend_line_gradient(GpLineGradient* brush, REAL position)
 {
@@ -900,7 +1401,7 @@ static ARGB blend_line_gradient(GpLineGradient* brush, REAL position)
     }
 
     if (brush->pblendcount == 0)
-        return blend_colors(brush->startcolor, brush->endcolor, blendfac);
+        return blend_gradient_colors(brush->startcolor, brush->endcolor, blendfac);
     else
     {
         int i=1;
@@ -917,7 +1418,7 @@ static ARGB blend_line_gradient(GpLineGradient* brush, REAL position)
         right_blendpos = brush->pblendpos[i];
         right_blendcolor = brush->pblendcolor[i];
         blendfac = (blendfac - left_blendpos) / (right_blendpos - left_blendpos);
-        return blend_colors(left_blendcolor, right_blendcolor, blendfac);
+        return blend_gradient_colors(left_blendcolor, right_blendcolor, blendfac);
     }
 }
 
@@ -1630,6 +2131,13 @@ static GpStatus brush_fill_pixels(GpGraphics *graphics, GpBrush *brush,
         draw_points[1].Y = fill_area->Y;
         draw_points[2].X = fill_area->X;
         draw_points[2].Y = fill_area->Y+1;
+#ifdef __LIBERNT__
+        for (x = 0; x < 3 && uses_half_offset(graphics); x++)
+        {
+            draw_points[x].X += 0.5f;
+            draw_points[x].Y += 0.5f;
+        }
+#endif
 
         /* Transform the points to a co-ordinate space where X is the point's
          * position in the gradient, 0.0 being the start point and 1.0 the
@@ -2593,158 +3101,356 @@ static GpStatus get_graphics_bounds(GpGraphics* graphics, GpRectF* rect)
 }
 
 #ifdef __LIBERNT__
-/* SmoothingModeAntiAlias uses an 8-by-4 coverage filter. */
-#define ANTIALIAS_SCALE_X 8
-#define ANTIALIAS_SCALE_Y 4
-#define ANTIALIAS_SAMPLES (ANTIALIAS_SCALE_X * ANTIALIAS_SCALE_Y)
-
-C_ASSERT(ANTIALIAS_SCALE_X == 8);
-
-static UINT mask_byte_coverage(BYTE bits)
-{
-    bits = bits - ((bits >> 1) & 0x55);
-    bits = (bits & 0x33) + ((bits >> 2) & 0x33);
-    return (bits + (bits >> 4)) & 0x0f;
-}
-
-static void apply_pixel_coverage(const BYTE *mask_row, INT mask_stride, ARGB *output, INT x)
-{
-    UINT coverage = 0, alpha;
-    INT sy;
-
-    for (sy = 0; sy < ANTIALIAS_SCALE_Y; sy++)
-        coverage += mask_byte_coverage(mask_row[sy * mask_stride + x]);
-
-    if (!coverage)
-    {
-        output[x] = 0;
-        return;
-    }
-
-    alpha = ((output[x] >> 24) * coverage + ANTIALIAS_SAMPLES / 2) / ANTIALIAS_SAMPLES;
-    output[x] = (output[x] & 0x00ffffff) | (alpha << 24);
-}
-
-/* Each mask byte holds the 8 samples of one pixel row, so one DWORD of a mask
- * row covers 4 pixels; whole groups that are fully set or clear need no count. */
-static void apply_mask_coverage(const BYTE *mask_row, INT mask_stride, ARGB *output, INT width)
-{
-    INT x = 0;
-
-    C_ASSERT(ANTIALIAS_SCALE_Y == 4);
-    assert(((ULONG_PTR)mask_row & 3) == 0 && (mask_stride & 3) == 0);
-
-    while (x + 4 <= width)
-    {
-        DWORD s0 = *(const DWORD *)(mask_row + x);
-        DWORD s1 = *(const DWORD *)(mask_row + mask_stride + x);
-        DWORD s2 = *(const DWORD *)(mask_row + 2 * mask_stride + x);
-        DWORD s3 = *(const DWORD *)(mask_row + 3 * mask_stride + x);
-        INT i;
-
-        if ((s0 & s1 & s2 & s3) == 0xffffffff)
-        {
-            x += 4;
-            continue;
-        }
-        if (!(s0 | s1 | s2 | s3))
-        {
-            output[x] = output[x + 1] = output[x + 2] = output[x + 3] = 0;
-            x += 4;
-            continue;
-        }
-        for (i = 0; i < 4; i++)
-            apply_pixel_coverage(mask_row, mask_stride, output, x + i);
-        x += 4;
-    }
-    for (; x < width; x++)
-        apply_pixel_coverage(mask_row, mask_stride, output, x);
-}
-
-static void mask_covered_pixels(const BYTE *mask_bits, INT mask_stride, BYTE *covered, INT width, INT height)
-{
-    INT x, y, sy;
-
-    for (y = 0; y < height; y++)
-    {
-        const BYTE *mask_row = mask_bits + (SIZE_T)y * ANTIALIAS_SCALE_Y * mask_stride;
-
-        for (x = 0; x < width; x++)
-        {
-            BYTE bits = 0;
-
-            for (sy = 0; sy < ANTIALIAS_SCALE_Y; sy++)
-                bits |= mask_row[sy * mask_stride + x];
-            covered[(SIZE_T)y * width + x] = (bits != 0);
-        }
-    }
-}
-
-/* Bounds of the graphics clip in GDI device space; nothing outside them is drawn. */
-static GpStatus get_clip_gdi_bounds(GpGraphics *graphics, GpRectF *bounds)
-{
-    GpRegion *rgn;
-    GpMatrix transform;
-    GpStatus stat;
-    BOOL identity;
-
-    stat = get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceDevice, &transform);
-    if (stat == Ok)
-        stat = GdipIsMatrixIdentity(&transform, &identity);
-    if (stat == Ok)
-        stat = GdipCloneRegion(graphics->clip, &rgn);
-    if (stat != Ok)
-        return stat;
-    if (!identity)
-        stat = GdipTransformRegion(rgn, &transform);
-    if (stat == Ok)
-        stat = GdipGetRegionBounds(rgn, graphics, bounds);
-    GdipDeleteRegion(rgn);
-    return stat;
-}
-
 static BOOL antialiasing_enabled(const GpGraphics *graphics)
 {
     return graphics->smoothing == SmoothingModeHighQuality ||
            graphics->smoothing == SmoothingModeAntiAlias;
 }
 
-static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath *path)
+static BOOL uses_raster_fill(const GpGraphics *graphics)
 {
-    GpPointF *points = NULL;
-    GpRectF device_bounds, clip_bounds;
-    GpRect fill_area;
-    POINT *mask_points = NULL;
-    BYTE *types = NULL;
-    BYTE *mask_bits = NULL;
-    BYTE *covered = NULL;
-    DWORD *output_bits = NULL;
-    struct
+    return antialiasing_enabled(graphics) || graphics->image || graphics->alpha_hdc ||
+           GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASDISPLAY;
+}
+
+static void apply_row_coverage(ARGB *row, INT width, const struct coverage_span *spans, INT count)
+{
+    INT i, x = 0;
+
+    for (i = 0; i < count; i++)
     {
-        BITMAPINFOHEADER header;
-        RGBQUAD colors[2];
-    } bitmap_info;
-    HDC mask_dc = NULL;
-    HBITMAP mask_bitmap = NULL, old_bitmap = NULL;
-    HGDIOBJ old_brush = NULL, old_pen = NULL;
+        INT end = spans[i].x + spans[i].width;
+
+        assert(spans[i].x >= x && end <= width);
+        memset(row + x, 0, (spans[i].x - x) * sizeof(*row));
+        x = spans[i].x;
+        if (spans[i].coverage != COVERAGE_FULL)
+            for (; x < end; x++)
+                row[x] = apply_coverage(row[x], spans[i].coverage);
+        x = end;
+    }
+    memset(row + x, 0, (width - x) * sizeof(*row));
+}
+
+static void fill_row_spans(ARGB *row, INT width, const struct coverage_span *spans, INT count, ARGB color)
+{
+    INT i, x = 0;
+
+    for (i = 0; i < count; i++)
+    {
+        INT end = spans[i].x + spans[i].width;
+        ARGB covered = apply_coverage(color, spans[i].coverage);
+
+        assert(spans[i].x >= x && end <= width);
+        memset(row + x, 0, (spans[i].x - x) * sizeof(*row));
+        for (x = spans[i].x; x < end; x++)
+            row[x] = covered;
+    }
+    memset(row + x, 0, (width - x) * sizeof(*row));
+}
+
+static GpStatus draw_coverage_to_target(GpGraphics *graphics, const struct pixel_target *target,
+    struct coverage_raster *raster, const GpRect *area, HRGN region, const ARGB *color, ARGB *pixels)
+{
+    const struct coverage_span *spans;
+    struct clip_rects clip;
+    INT i, y, rows, count, first = 0, index, left, right;
+    RECT box;
+    GpStatus status;
+
+    get_target_box(target, area->X, area->Y, area->Width, area->Height, &box);
+    status = get_clip_rects(region, &box, &clip);
+    if (status != Ok)
+        return status;
+
+    for (y = 0; (rows = coverage_next_rows(raster, &spans, &count)) > 0;)
+    {
+        for (; rows > 0; rows--, y++)
+        {
+            for (i = 0; i < count; i++)
+            {
+                INT x = area->X + spans[i].x, end = x + spans[i].width;
+                ARGB *row = pixels ? pixels + (SIZE_T)y * area->Width : NULL;
+
+                if (row && spans[i].coverage != COVERAGE_FULL)
+                {
+                    for (index = spans[i].x; index < spans[i].x + spans[i].width; index++)
+                        row[index] = apply_coverage(row[index], spans[i].coverage);
+                }
+                index = 0;
+                while (next_clipped_part(&clip, &first, &index, area->Y + y, x, end, &left, &right))
+                {
+                    if (row)
+                        blend_target_row(target, left, area->Y + y, row + (left - area->X), right - left,
+                            graphics->compmode, TRUE);
+                    else
+                        fill_target_row(target, left, area->Y + y, right - left,
+                            apply_coverage(*color, spans[i].coverage), graphics->compmode);
+                }
+            }
+        }
+    }
+    free_clip_rects(&clip);
+    return Ok;
+}
+
+/* A GDI fill clears the alpha byte, so it is only for surfaces on which nobody reads that byte. */
+static BOOL gdi_fill_allowed(HDC hdc)
+{
+    DWORD type = GetObjectType(hdc);
+    BITMAP bitmap;
+
+    if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY)
+        return FALSE;
+    if (type == OBJ_MEMDC)
+        return GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(bitmap), &bitmap) &&
+               bitmap.bmPlanes * bitmap.bmBitsPixel != 32;
+    if (type != OBJ_DC)
+        return FALSE;
+    return GetDeviceCaps(hdc, PLANES) * GetDeviceCaps(hdc, BITSPIXEL) != 32 || !IsThreadDesktopComposited();
+}
+
+static BOOL all_covered(const struct coverage_span *spans, INT count)
+{
+    INT i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (spans[i].coverage != COVERAGE_FULL)
+            return FALSE;
+    }
+    return count > 0;
+}
+
+static GpStatus blend_coverage_rows(GpGraphics *graphics, const GpRect *area, HRGN region,
+    ARGB *pixels, BYTE *covered, INT first, INT last)
+{
+    INT stride = area->Width * sizeof(*pixels);
+    const BYTE *src = (const BYTE *)(pixels + (SIZE_T)first * area->Width);
+
+    if (first >= last)
+        return Ok;
+    if (covered)
+        return alpha_blend_covered_pixels(graphics, area->X, area->Y + first, src, area->Width,
+            last - first, stride, covered + (SIZE_T)first * area->Width, PixelFormat32bppPARGB);
+    return alpha_blend_pixels_hrgn(graphics, area->X, area->Y + first, src, area->Width,
+        last - first, stride, region, PixelFormat32bppPARGB);
+}
+
+static GpStatus fill_hdc_region(GpGraphics *graphics, HRGN region, ARGB color)
+{
+    HBRUSH brush = CreateSolidBrush(ARGB2COLORREF(color));
+    GpStatus status;
+    HDC hdc;
+    int save;
+
+    if (!brush)
+        return OutOfMemory;
+    status = gdi_dc_acquire(graphics, &hdc);
+    if (status == Ok)
+    {
+        save = SaveDC(hdc);
+        SelectClipRgn(hdc, NULL);
+        SetROP2(hdc, R2_COPYPEN);
+        if (!FillRgn(hdc, region, brush))
+            status = GenericError;
+        RestoreDC(hdc, save);
+        gdi_dc_release(graphics, hdc);
+    }
+    DeleteObject(brush);
+    return status;
+}
+
+static GpStatus fill_hdc_coverage(GpGraphics *graphics, struct coverage_raster *raster, const GpRect *area,
+    HRGN clip, ARGB color)
+{
+    const struct coverage_span *spans;
+    INT i, y, rows, count, used = 0, size = 256;
+    RGNDATA *data, *larger;
+    GpStatus status = Ok;
+    HRGN region;
+    RECT *rects;
+
+    data = malloc(sizeof(data->rdh) + size * sizeof(*rects));
+    if (!data)
+        return OutOfMemory;
+
+    for (y = 0; (rows = coverage_next_rows(raster, &spans, &count)) > 0; y += rows)
+    {
+        if (count > size - used)
+        {
+            if (size > INT_MAX / (INT)sizeof(*rects) / 4 || count > INT_MAX / (INT)sizeof(*rects) / 4)
+            {
+                status = OutOfMemory;
+                break;
+            }
+            size = 2 * size + count;
+            larger = realloc(data, sizeof(data->rdh) + size * sizeof(*rects));
+            if (!larger)
+            {
+                status = OutOfMemory;
+                break;
+            }
+            data = larger;
+        }
+        rects = (RECT *)data->Buffer + used;
+        for (i = 0; i < count; i++)
+        {
+            assert(spans[i].coverage == COVERAGE_FULL);
+            SetRect(&rects[i], area->X + spans[i].x, area->Y + y,
+                area->X + spans[i].x + spans[i].width, area->Y + y + rows);
+        }
+        used += count;
+        assert(used <= size);
+    }
+
+    if (status == Ok && used)
+    {
+        memset(&data->rdh, 0, sizeof(data->rdh));
+        data->rdh.dwSize = sizeof(data->rdh);
+        data->rdh.iType = RDH_RECTANGLES;
+        data->rdh.nCount = used;
+        data->rdh.nRgnSize = used * sizeof(*rects);
+        region = ExtCreateRegion(NULL, sizeof(data->rdh) + data->rdh.nRgnSize, data);
+        if (!region)
+            status = OutOfMemory;
+        else if (CombineRgn(region, region, clip, RGN_AND) == ERROR)
+            status = GenericError;
+        else
+            status = fill_hdc_region(graphics, region, color);
+        DeleteObject(region);
+    }
+    free(data);
+    return status;
+}
+
+static GpStatus draw_coverage_to_hdc(GpGraphics *graphics, struct coverage_raster *raster, const GpRect *area,
+    HRGN region, const ARGB *color, ARGB *pixels, BOOL antialias)
+{
+    const struct coverage_span *spans;
+    SIZE_T size = (SIZE_T)area->Width * area->Height;
+    ARGB *own_pixels = NULL;
+    BYTE *covered = NULL;
+    GpStatus status;
+    BOOL gdi_fill;
+    HDC hdc;
+    INT i, y, rows, count, first = 0, last = 0, save;
+
+    if (color && *color >> 24 == 255 && !antialias)
+        return fill_hdc_coverage(graphics, raster, area, region, *color);
+
+    status = gdi_dc_acquire(graphics, &hdc);
+    if (status != Ok)
+        return status;
+    save = SaveDC(hdc);
+    gdi_fill = color && *color >> 24 == 255 && gdi_fill_allowed(hdc);
+    if (gdi_fill)
+    {
+        ExtSelectClipRgn(hdc, region, RGN_COPY);
+        SetBkColor(hdc, ARGB2COLORREF(*color));
+    }
+
+    for (y = 0; status == Ok && (rows = coverage_next_rows(raster, &spans, &count)) > 0; y += rows)
+    {
+        BOOL pending = first < last;
+
+        if (!count && (!pending || rows >= 16))
+        {
+            status = blend_coverage_rows(graphics, area, region, pixels, covered, first, last);
+            first = last = y + rows;
+            continue;
+        }
+        if (gdi_fill && all_covered(spans, count) && (!pending || rows >= 4))
+        {
+            status = blend_coverage_rows(graphics, area, region, pixels, covered, first, last);
+            first = last = y + rows;
+            for (i = 0; i < count; i++)
+            {
+                RECT rect;
+
+                SetRect(&rect, area->X + spans[i].x, area->Y + y,
+                    area->X + spans[i].x + spans[i].width, area->Y + y + rows);
+                ExtTextOutW(hdc, 0, 0, ETO_OPAQUE, &rect, NULL, 0, NULL);
+            }
+            continue;
+        }
+
+        if (!pixels)
+            pixels = own_pixels = malloc(size * sizeof(*pixels));
+        if (!covered && graphics->compmode == CompositingModeSourceCopy)
+            covered = calloc(size, 1);
+        if (!pixels || (!covered && graphics->compmode == CompositingModeSourceCopy))
+        {
+            status = OutOfMemory;
+            break;
+        }
+
+        if (!pending)
+            first = y;
+        for (last = y; last < y + rows; last++)
+        {
+            ARGB *row = pixels + (SIZE_T)last * area->Width;
+
+            if (!color)
+                apply_row_coverage(row, area->Width, spans, count);
+            else if (last == y)
+                fill_row_spans(row, area->Width, spans, count, *color);
+            else
+                memcpy(row, row - area->Width, area->Width * sizeof(*row));
+            for (i = 0; covered && i < count; i++)
+                memset(covered + (SIZE_T)last * area->Width + spans[i].x, 1, spans[i].width);
+        }
+    }
+    if (status == Ok)
+        status = blend_coverage_rows(graphics, area, region, pixels, covered, first, last);
+
+    RestoreDC(hdc, save);
+    gdi_dc_release(graphics, hdc);
+    free(covered);
+    free(own_pixels);
+    return status;
+}
+
+static REAL raster_offset(const GpGraphics *graphics)
+{
+    /* Antialiasing samples pixel x over [x, x+1), other fills at x. Pixel centers are integers outside the half
+     * offset modes. */
+    if (antialiasing_enabled(graphics))
+        return uses_half_offset(graphics) ? 0.0f : 0.5f;
+    return uses_half_offset(graphics) ? -0.5f : 0.0f;
+}
+
+static void offset_points(GpPointF *points, INT count, REAL offset)
+{
+    INT i;
+
+    for (i = 0; offset && i < count; i++)
+    {
+        points[i].X += offset;
+        points[i].Y += offset;
+    }
+}
+
+/* The points are in device coordinates and are changed. */
+static GpStatus raster_fill_points(GpGraphics *graphics, GpBrush *brush, GpPointF *points, const BYTE *types,
+    INT count, GpFillMode fill)
+{
+    INT i;
+    struct coverage_raster *raster = NULL;
+    struct pixel_target target;
+    GpRectF device_bounds;
+    GpRect fill_area;
+    ARGB *pixels = NULL;
+    ARGB solid_color;
+    const ARGB *color = NULL;
+    HRGN region = NULL;
+    RECT box;
     GpStatus status;
     REAL min_x, min_y, max_x, max_y;
-    SIZE_T pixel_count, mask_size;
-    INT mask_width, mask_height, mask_stride;
-    INT i, y;
-    BOOL transform_acquired = FALSE;
+    BOOL transform_acquired = FALSE, antialias = antialiasing_enabled(graphics);
 
     if (!brush_can_fill_pixels(brush))
         return NotImplemented;
-
-    points = malloc(path->pathdata.Count * sizeof(*points));
-    mask_points = malloc(path->pathdata.Count * sizeof(*mask_points));
-    types = malloc(path->pathdata.Count * sizeof(*types));
-    if (!points || !mask_points || !types)
-    {
-        status = OutOfMemory;
-        goto done;
-    }
 
     /* Everything below works in GDI device space; neutralize the target DC
      * transform so alpha_blend_pixels lands where the math says. */
@@ -2753,26 +3459,9 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
         goto done;
     transform_acquired = TRUE;
 
-    memcpy(points, path->pathdata.Points, path->pathdata.Count * sizeof(*points));
-    status = gdip_transform_points(graphics, WineCoordinateSpaceGdiDevice,
-        CoordinateSpaceWorld, points, path->pathdata.Count);
-    if (status != Ok)
-        goto done;
-
-    /* The mask samples pixel x over [x, x+1); outside the half offset modes pixel centers are integers. */
-    if (graphics->pixeloffset != PixelOffsetModeHalf &&
-        graphics->pixeloffset != PixelOffsetModeHighQuality)
-    {
-        for (i = 0; i < path->pathdata.Count; i++)
-        {
-            points[i].X += 0.5f;
-            points[i].Y += 0.5f;
-        }
-    }
-
     min_x = max_x = points[0].X;
     min_y = max_y = points[0].Y;
-    for (i = 1; i < path->pathdata.Count; i++)
+    for (i = 1; i < count; i++)
     {
         min_x = fminf(min_x, points[i].X);
         min_y = fminf(min_y, points[i].Y);
@@ -2781,6 +3470,8 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
     }
 
     status = get_graphics_device_bounds(graphics, &device_bounds);
+    if (status == Ok)
+        status = get_clip_hrgn(graphics, &region);
     if (status != Ok)
         goto done;
 
@@ -2788,153 +3479,280 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
     min_y = fmaxf(floorf(min_y), floorf(device_bounds.Y));
     max_x = fminf(ceilf(max_x), ceilf(device_bounds.X + device_bounds.Width));
     max_y = fminf(ceilf(max_y), ceilf(device_bounds.Y + device_bounds.Height));
-    if (get_clip_gdi_bounds(graphics, &clip_bounds) == Ok)
-    {
-        min_x = fmaxf(min_x, floorf(clip_bounds.X));
-        min_y = fmaxf(min_y, floorf(clip_bounds.Y));
-        max_x = fminf(max_x, ceilf(clip_bounds.X + clip_bounds.Width));
-        max_y = fminf(max_y, ceilf(clip_bounds.Y + clip_bounds.Height));
-    }
-    if (min_x >= max_x || min_y >= max_y)
-    {
-        status = Ok;
+    if (!(min_x < max_x && min_y < max_y))
         goto done;
-    }
-
-    fill_area.X = (INT)min_x;
-    fill_area.Y = (INT)min_y;
-    fill_area.Width = (INT)(max_x - min_x);
-    fill_area.Height = (INT)(max_y - min_y);
-    if (fill_area.Width > INT_MAX / ANTIALIAS_SCALE_X ||
-        fill_area.Height > INT_MAX / ANTIALIAS_SCALE_Y)
+    SetRect(&box, (INT)min_x, (INT)min_y, (INT)max_x, (INT)max_y);
+    if (region)
     {
-        status = OutOfMemory;
-        goto done;
-    }
+        RECT region_box;
 
-    if ((SIZE_T)fill_area.Width > ~(SIZE_T)0 / fill_area.Height)
-    {
-        status = OutOfMemory;
-        goto done;
-    }
-    pixel_count = (SIZE_T)fill_area.Width * fill_area.Height;
-    if (pixel_count > ~(SIZE_T)0 / sizeof(*output_bits))
-    {
-        status = OutOfMemory;
-        goto done;
-    }
-
-    /* Resolve a high-resolution monochrome path mask into per-pixel alpha. */
-    mask_width = fill_area.Width * ANTIALIAS_SCALE_X;
-    mask_height = fill_area.Height * ANTIALIAS_SCALE_Y;
-    mask_stride = (((UINT)mask_width + 31) / 32) * 4;
-    if ((SIZE_T)mask_stride > ~(SIZE_T)0 / mask_height)
-    {
-        status = OutOfMemory;
-        goto done;
-    }
-    mask_size = (SIZE_T)mask_stride * mask_height;
-    memset(&bitmap_info, 0, sizeof(bitmap_info));
-    bitmap_info.header.biSize = sizeof(bitmap_info.header);
-    bitmap_info.header.biWidth = mask_width;
-    bitmap_info.header.biHeight = -mask_height;
-    bitmap_info.header.biPlanes = 1;
-    bitmap_info.header.biBitCount = 1;
-    bitmap_info.header.biCompression = BI_RGB;
-    bitmap_info.colors[1].rgbBlue = 0xff;
-    bitmap_info.colors[1].rgbGreen = 0xff;
-    bitmap_info.colors[1].rgbRed = 0xff;
-
-    mask_dc = CreateCompatibleDC(NULL);
-    if (!mask_dc)
-    {
-        status = OutOfMemory;
-        goto done;
-    }
-
-    mask_bitmap = CreateDIBSection(mask_dc, (BITMAPINFO *)&bitmap_info, DIB_RGB_COLORS,
-        (void **)&mask_bits, NULL, 0);
-    if (!mask_bitmap || !mask_bits)
-    {
-        status = OutOfMemory;
-        goto done;
-    }
-
-    memset(mask_bits, 0, mask_size);
-    for (i = 0; i < path->pathdata.Count; i++)
-    {
-        REAL scaled_x = (points[i].X - fill_area.X) * ANTIALIAS_SCALE_X;
-        REAL scaled_y = (points[i].Y - fill_area.Y) * ANTIALIAS_SCALE_Y;
-
-        if (scaled_x < INT_MIN || scaled_x >= -(REAL)INT_MIN ||
-            scaled_y < INT_MIN || scaled_y >= -(REAL)INT_MIN)
-        {
-            status = NotImplemented;
+        if (GetRgnBox(region, &region_box) == NULLREGION || !IntersectRect(&box, &box, &region_box))
             goto done;
-        }
-        mask_points[i].x = gdip_round(scaled_x);
-        mask_points[i].y = gdip_round(scaled_y);
-        types[i] = convert_path_point_type(path->pathdata.Types[i]);
     }
-
-    old_bitmap = SelectObject(mask_dc, mask_bitmap);
-    old_brush = SelectObject(mask_dc, GetStockObject(WHITE_BRUSH));
-    old_pen = SelectObject(mask_dc, GetStockObject(NULL_PEN));
-    SetPolyFillMode(mask_dc, path->fill == FillModeAlternate ? ALTERNATE : WINDING);
-    BeginPath(mask_dc);
-    if (!PolyDraw(mask_dc, mask_points, types, path->pathdata.Count) ||
-        !EndPath(mask_dc) || !FillPath(mask_dc))
-    {
-        status = GenericError;
-        goto done;
-    }
-
-    output_bits = malloc(pixel_count * sizeof(*output_bits));
-    if (!output_bits)
+    else if (!(region = CreateRectRgnIndirect(&box)))
     {
         status = OutOfMemory;
         goto done;
     }
 
-    status = brush_fill_pixels(graphics, brush, output_bits, &fill_area, fill_area.Width);
+    fill_area.X = box.left;
+    fill_area.Y = box.top;
+    fill_area.Width = box.right - box.left;
+    fill_area.Height = box.bottom - box.top;
+    if ((SIZE_T)fill_area.Width > ~(SIZE_T)0 / sizeof(*pixels) / fill_area.Height)
+    {
+        status = OutOfMemory;
+        goto done;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        points[i].X -= fill_area.X;
+        points[i].Y -= fill_area.Y;
+    }
+    status = coverage_create(points, types, count, fill, antialias,
+        fill_area.Width, fill_area.Height, &raster);
     if (status != Ok)
         goto done;
 
-    for (y = 0; y < fill_area.Height; y++)
-        apply_mask_coverage(mask_bits + (SIZE_T)y * ANTIALIAS_SCALE_Y * mask_stride, mask_stride,
-            output_bits + (SIZE_T)y * fill_area.Width, fill_area.Width);
-
-    if (graphics->compmode != CompositingModeSourceCopy)
-        status = alpha_blend_pixels(graphics, fill_area.X, fill_area.Y,
-            (BYTE *)output_bits, fill_area.Width, fill_area.Height,
-            fill_area.Width * sizeof(*output_bits), PixelFormat32bppARGB);
+    if (brush->bt == BrushTypeSolidColor)
+    {
+        solid_color = premultiply(((GpSolidFill *)brush)->color);
+        color = &solid_color;
+    }
     else
     {
-        covered = malloc(pixel_count);
-        if (!covered)
-            status = OutOfMemory;
-        else
-        {
-            mask_covered_pixels(mask_bits, mask_stride, covered, fill_area.Width, fill_area.Height);
-            status = alpha_blend_covered_pixels(graphics, fill_area.X, fill_area.Y,
-                (BYTE *)output_bits, fill_area.Width, fill_area.Height,
-                fill_area.Width * sizeof(*output_bits), covered);
-        }
+        SIZE_T pixel, pixel_count = (SIZE_T)fill_area.Width * fill_area.Height;
+
+        pixels = malloc(pixel_count * sizeof(*pixels));
+        status = pixels ? brush_fill_pixels(graphics, brush, pixels, &fill_area, fill_area.Width) : OutOfMemory;
+        if (status != Ok)
+            goto done;
+        for (pixel = 0; pixel < pixel_count; pixel++)
+            pixels[pixel] = premultiply(pixels[pixel]);
     }
+
+    if (get_pixel_target(graphics, &target))
+        status = draw_coverage_to_target(graphics, &target, raster, &fill_area, region, color, pixels);
+    else
+        status = draw_coverage_to_hdc(graphics, raster, &fill_area, region, color, pixels, antialias);
 
 done:
     if (transform_acquired)
         gdi_transform_release(graphics);
-    if (old_pen) SelectObject(mask_dc, old_pen);
-    if (old_brush) SelectObject(mask_dc, old_brush);
-    if (old_bitmap) SelectObject(mask_dc, old_bitmap);
-    if (mask_bitmap) DeleteObject(mask_bitmap);
-    if (mask_dc) DeleteDC(mask_dc);
-    free(covered);
-    free(output_bits);
-    free(types);
-    free(mask_points);
+    coverage_destroy(raster);
+    if (region)
+        DeleteObject(region);
+    free(pixels);
+    return status;
+}
+
+static GpStatus raster_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath *path)
+{
+    INT count = path->pathdata.Count;
+    GpPointF *points;
+    GpStatus status;
+
+    if (!brush_can_fill_pixels(brush))
+        return NotImplemented;
+
+    points = malloc(count * sizeof(*points));
+    if (!points)
+        return OutOfMemory;
+    memcpy(points, path->pathdata.Points, count * sizeof(*points));
+
+    status = gdi_transform_acquire(graphics);
+    if (status == Ok)
+    {
+        status = gdip_transform_points(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceWorld, points, count);
+        if (status == Ok)
+        {
+            offset_points(points, count, raster_offset(graphics));
+            status = raster_fill_points(graphics, brush, points, path->pathdata.Types, count, path->fill);
+        }
+        gdi_transform_release(graphics);
+    }
     free(points);
+    return status;
+}
+
+/* Windows 11 draws pens up to this many pixels wide as thin lines. */
+#define THIN_PEN_WIDTH 1.5f
+
+static BOOL is_plain_cap(GpLineCap cap)
+{
+    return cap == LineCapFlat || cap == LineCapSquare || cap == LineCapRound || cap == LineCapTriangle ||
+           cap == LineCapNoAnchor;
+}
+
+static BOOL has_curve(const GpPath *path)
+{
+    INT i;
+
+    for (i = 0; i < path->pathdata.Count; i++)
+    {
+        if ((path->pathdata.Types[i] & PathPointTypePathTypeMask) == PathPointTypeBezier)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Each four points are the corners of a box of whole pixels. */
+static GpStatus fill_opaque_boxes(GpGraphics *graphics, const GpPath *boxes, ARGB color)
+{
+    struct pixel_target target;
+    struct clip_rects clip = {{0}};
+    BOOL direct = get_pixel_target(graphics, &target);
+    HRGN region = NULL;
+    HBRUSH brush = NULL;
+    HDC hdc = NULL;
+    GpStatus status;
+    INT i, j, y, save = 0;
+
+    assert(color >> 24 == 255 && boxes->pathdata.Count % 4 == 0);
+
+    status = get_clip_hrgn(graphics, &region);
+    if (status == Ok && direct)
+    {
+        RECT all = {0, 0, target.width, target.height};
+
+        status = get_clip_rects(region, &all, &clip);
+    }
+    else if (status == Ok)
+    {
+        brush = CreateSolidBrush(ARGB2COLORREF(color));
+        status = brush ? gdi_dc_acquire(graphics, &hdc) : OutOfMemory;
+        if (status == Ok)
+        {
+            save = SaveDC(hdc);
+            ExtSelectClipRgn(hdc, region, RGN_COPY);
+            SelectObject(hdc, brush);
+        }
+    }
+
+    for (i = 0; status == Ok && i < boxes->pathdata.Count; i += 4)
+    {
+        const GpPointF *corner = &boxes->pathdata.Points[i];
+        RECT box, part;
+
+        SetRect(&box, min(corner[0].X, corner[2].X), min(corner[0].Y, corner[2].Y),
+            max(corner[0].X, corner[2].X), max(corner[0].Y, corner[2].Y));
+        assert(box.left < box.right && box.top < box.bottom);
+        if (!direct)
+            PatBlt(hdc, box.left, box.top, box.right - box.left, box.bottom - box.top, PATCOPY);
+        for (j = 0; j < clip.count; j++)
+        {
+            if (!IntersectRect(&part, &clip.box, &clip.rects[j]) || !IntersectRect(&part, &part, &box))
+                continue;
+            for (y = part.top; y < part.bottom; y++)
+                fill_target_row(&target, part.left, y, part.right - part.left, color, graphics->compmode);
+        }
+    }
+
+    if (hdc)
+    {
+        RestoreDC(hdc, save);
+        gdi_dc_release(graphics, hdc);
+    }
+    free_clip_rects(&clip);
+    DeleteObject(brush);
+    DeleteObject(region);
+    return status;
+}
+
+/* The flat path is in device coordinates. */
+static GpStatus raster_draw_thin_path(GpGraphics *graphics, enum thin_stroke kind, GpPath *flat, GpPath *stroke)
+{
+    REAL offset = raster_offset(graphics);
+    GpRectF bounds;
+    GpStatus status;
+    RECT clip;
+
+    status = get_graphics_device_bounds(graphics, &bounds);
+    if (status != Ok)
+        return status;
+    SetRect(&clip, (INT)floorf(bounds.X) - 1, (INT)floorf(bounds.Y) - 1,
+        (INT)ceilf(bounds.X + bounds.Width) + 1, (INT)ceilf(bounds.Y + bounds.Height) + 1);
+    offset_points(flat->pathdata.Points, flat->pathdata.Count, offset);
+    return stroke_thin_lines(flat, kind, &clip, stroke);
+}
+
+static GpStatus raster_draw_path(GpGraphics *graphics, GpPen *pen, GpPath *path)
+{
+    GpPath *flat = NULL, *stroke = NULL;
+    GpMatrix transform;
+    REAL width = pen->width;
+    GpStatus status;
+    BOOL solid = pen->dash == DashStyleSolid, antialias = antialiasing_enabled(graphics);
+
+    if (!brush_can_fill_pixels(pen->brush))
+        return NotImplemented;
+
+    status = gdi_transform_acquire(graphics);
+    if (status != Ok)
+        return status;
+    status = get_graphics_transform(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceWorld, &transform);
+    if (status != Ok)
+        goto done;
+
+    if (pen->unit == UnitWorld)
+    {
+        REAL largest, smallest;
+
+        get_matrix_scales(&transform, &largest, &smallest);
+        width *= largest;
+    }
+    else if (pen->unit != UnitPixel)
+        width = units_to_pixels(pen->width, pen->unit, graphics->yres, graphics->printer_display);
+
+    status = GdipClonePath(path, &flat);
+    if (status != Ok)
+        goto done;
+    if (width <= THIN_PEN_WIDTH && is_plain_cap(pen->startcap) && is_plain_cap(pen->endcap) && (solid || !antialias))
+    {
+        enum thin_stroke kind = THIN_STROKE_DASHES;
+
+        status = GdipFlattenPath(flat, &transform, FlatnessDefault);
+        if (status == Ok)
+            status = GdipCreatePath(FillModeWinding, &stroke);
+        if (status == Ok && !solid)
+        {
+            GpPath *lines = flat;
+
+            status = split_dashes(lines, pen, &transform, stroke);
+            flat = stroke;
+            stroke = NULL;
+            GdipDeletePath(lines);
+            if (status == Ok)
+                status = GdipCreatePath(FillModeWinding, &stroke);
+        }
+        else if (solid)
+            kind = antialias || has_curve(path) ? THIN_STROKE_HULL : THIN_STROKE_PIXELS;
+        if (status == Ok)
+            status = raster_draw_thin_path(graphics, kind, flat, stroke);
+        if (status == Ok && kind != THIN_STROKE_HULL && pen->brush->bt == BrushTypeSolidColor &&
+            ((GpSolidFill *)pen->brush)->color >> 24 == 255)
+        {
+            status = fill_opaque_boxes(graphics, stroke, ((GpSolidFill *)pen->brush)->color);
+            goto done;
+        }
+    }
+    else if (flat->pathdata.Count > 1)
+    {
+        stroke = flat;
+        flat = NULL;
+        status = GdipWidenPath(stroke, pen, &transform, FlatnessDefault);
+        if (status == Ok)
+            offset_points(stroke->pathdata.Points, stroke->pathdata.Count, raster_offset(graphics));
+    }
+    if (status == Ok && stroke && stroke->pathdata.Count)
+        status = raster_fill_points(graphics, pen->brush, stroke->pathdata.Points, stroke->pathdata.Types,
+            stroke->pathdata.Count, FillModeWinding);
+
+done:
+    GdipDeletePath(flat);
+    GdipDeletePath(stroke);
+    gdi_transform_release(graphics);
     return status;
 }
 #endif
@@ -3281,6 +4099,10 @@ GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics)
     GdipDeleteRegion(graphics->clip);
 
     DeleteObject(graphics->gdi_clip);
+#ifdef __LIBERNT__
+    if (graphics->blend_bitmap)
+        DeleteObject(graphics->blend_bitmap);
+#endif
 
     /* Native returns ObjectBusy on the second free, instead of crashing as we'd
      * do otherwise, but we can't have that in the test suite because it means
@@ -4999,7 +5821,7 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
 #ifdef __LIBERNT__
             if (covered)
                 stat = alpha_blend_covered_pixels(graphics, output_area.left, output_area.top,
-                    (BYTE*)output_bits, output_width, output_height, output_width * 4, covered);
+                    (BYTE*)output_bits, output_width, output_height, output_width * 4, covered, PixelFormat32bppARGB);
             else
 #endif
             stat = alpha_blend_pixels(graphics, output_area.left, output_area.top,
@@ -5134,6 +5956,15 @@ GpStatus WINGDIPAPI GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *path)
     if (path->pathdata.Count == 0)
         return Ok;
 
+#ifdef __LIBERNT__
+    if (!is_metafile_graphics(graphics) && uses_raster_fill(graphics))
+    {
+        retval = raster_draw_path(graphics, pen, path);
+        if (retval != NotImplemented)
+            return retval;
+    }
+
+#endif
     if (is_metafile_graphics(graphics))
         retval = METAFILE_DrawPath((GpMetafile*)graphics->image, pen, path);
 #ifdef __LIBERNT__
@@ -5427,6 +6258,12 @@ end:
 static void bitmap_scanline_span_fill(GpBitmap *dst_bitmap, const DWORD *src_row, int row_x,
     int start_x, int end_x, int y, CompositingMode comp_mode)
 {
+#ifdef __LIBERNT__
+    start_x = max(start_x, 0);
+    end_x = min(end_x, (int)dst_bitmap->width);
+    if (start_x < end_x && y >= 0 && y < dst_bitmap->height)
+        blend_bitmap_row(dst_bitmap, start_x, y, src_row + (start_x - row_x), end_x - start_x, comp_mode, FALSE);
+#else
     int x;
 
     if (dst_bitmap->format == PixelFormat32bppARGB && dst_bitmap->bits &&
@@ -5468,6 +6305,7 @@ static void bitmap_scanline_span_fill(GpBitmap *dst_bitmap, const DWORD *src_row
             GdipBitmapSetPixel(dst_bitmap, x, y, color_over(dst_color, src_color));
         }
     }
+#endif
 }
 
 static GpStatus SOFTWARE_GdipFillPath(GpGraphics *graphics, GpBrush *brush, GpPath *path)
@@ -5511,8 +6349,8 @@ GpStatus WINGDIPAPI GdipFillPath(GpGraphics *graphics, GpBrush *brush, GpPath *p
         return METAFILE_FillPath((GpMetafile*)graphics->image, brush, path);
 
 #ifdef __LIBERNT__
-    if (antialiasing_enabled(graphics))
-        stat = antialias_fill_path(graphics, brush, path);
+    if (uses_raster_fill(graphics))
+        stat = raster_fill_path(graphics, brush, path);
     else
 #endif
     if (!graphics->image && !graphics->alpha_hdc)
@@ -5901,6 +6739,33 @@ static GpStatus alpha_blend_pixels_gpregion(GpGraphics *graphics, INT dst_x, INT
     return stat;
 }
 
+#ifdef __LIBERNT__
+static GpStatus fill_target_gpregion(const struct pixel_target *target, GpRegion *region, const GpRect *bounds,
+    ARGB premultiplied, CompositingMode mode)
+{
+    struct span_list spans = {0};
+    GpStatus status;
+    RECT box;
+    size_t i;
+
+    get_target_box(target, bounds->X, bounds->Y, bounds->Width, bounds->Height, &box);
+    if (box.left >= box.right || box.top >= box.bottom)
+        return Ok;
+    status = region_element_to_spans(&region->node, &box, &spans);
+    for (i = 0; status == Ok && i < spans.length; i++)
+    {
+        const struct span *span = &spans.spans[i];
+        INT left = max(span->x[0], box.left), right = min(span->x[1], box.right);
+
+        assert(span->y >= box.top && span->y < box.bottom);
+        if (left < right)
+            fill_target_row(target, left, span->y, right - left, premultiplied, mode);
+    }
+    free(spans.spans);
+    return status;
+}
+#endif
+
 static GpStatus SOFTWARE_GdipFillRegion(GpGraphics *graphics, GpBrush *brush,
     GpRegion* region)
 {
@@ -5909,6 +6774,9 @@ static GpStatus SOFTWARE_GdipFillRegion(GpGraphics *graphics, GpBrush *brush,
     HRGN hregion = NULL;
     GpRegion* device_region = NULL;
     GpRect gp_bound_rect;
+#ifdef __LIBERNT__
+    struct pixel_target target;
+#endif
 
     if (!brush_can_fill_pixels(brush))
         return NotImplemented;
@@ -5953,6 +6821,31 @@ static GpStatus SOFTWARE_GdipFillRegion(GpGraphics *graphics, GpBrush *brush,
             }
         }
     }
+
+#ifdef __LIBERNT__
+    if (stat == Ok && brush->bt == BrushTypeSolidColor && get_pixel_target(graphics, &target))
+    {
+        ARGB color = premultiply(((GpSolidFill *)brush)->color);
+
+        assert(hregion || device_region);
+        if (hregion)
+            stat = fill_target_region(&target, hregion, color, graphics->compmode);
+        else
+            stat = fill_target_gpregion(&target, device_region, &gp_bound_rect, color, graphics->compmode);
+        DeleteObject(hregion);
+        GdipDeleteRegion(device_region);
+        gdi_transform_release(graphics);
+        return stat;
+    }
+    if (stat == Ok && hregion && !graphics->alpha_hdc && brush->bt == BrushTypeSolidColor &&
+        ((GpSolidFill *)brush)->color >> 24 == 255)
+    {
+        stat = fill_hdc_region(graphics, hregion, ((GpSolidFill *)brush)->color);
+        DeleteObject(hregion);
+        gdi_transform_release(graphics);
+        return stat;
+    }
+#endif
 
     if (stat == Ok)
     {
@@ -6010,7 +6903,11 @@ GpStatus WINGDIPAPI GdipFillRegion(GpGraphics* graphics, GpBrush* brush,
         stat = METAFILE_FillRegion((GpMetafile*)graphics->image, brush, region);
     else
     {
+#ifdef __LIBERNT__
+        if (!uses_raster_fill(graphics))
+#else
         if (!graphics->image && !graphics->alpha_hdc)
+#endif
             stat = GDI32_GdipFillRegion(graphics, brush, region);
 
         if (stat == NotImplemented)

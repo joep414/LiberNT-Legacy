@@ -155,6 +155,10 @@ extern void free_installed_fonts(void);
 extern BOOL lengthen_path(GpPath *path, INT len);
 
 extern GpStatus widen_flat_path_anchors(GpPath *flat_path, GpPen *pen, REAL pen_width, GpPath **anchors);
+#ifdef __LIBERNT__
+extern GpStatus split_dashes(const GpPath *flat, const GpPen *pen, const GpMatrix *transform, GpPath *dashes);
+extern void get_matrix_scales(const GpMatrix *matrix, REAL *largest, REAL *smallest);
+#endif
 
 extern DWORD write_region_data(const GpRegion *region, void *data);
 extern DWORD write_path_data(GpPath *path, void *data);
@@ -277,6 +281,12 @@ struct GpGraphics{
 #ifdef __LIBERNT__
     HBITMAP dib_bitmap;  /* DIB section selected when the graphics was made from the DC */
     HGDIOBJ dib_restore; /* bitmap of the DC while dib_bitmap is selected back for drawing */
+    BYTE *dib_bits;      /* bits whose row order dib_topdown describes */
+    BOOL dib_topdown;
+    HBITMAP blend_bitmap; /* 32 bpp source of alpha blends, kept between them */
+    BYTE *blend_bits;
+    INT blend_width;
+    INT blend_height;
 #endif
     BOOL owndc;
     BOOL alpha_hdc;
