@@ -498,6 +498,7 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->Gsub = NULL;
         Ptr->GsubSize = 0;
         Ptr->VertFeature = 0;
+        Ptr->SecondFamilyCached = FALSE;
         SharedFaceCache_Init(&Ptr->EnglishUS);
         SharedFaceCache_Init(&Ptr->UserLanguage);
 
@@ -4566,16 +4567,23 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
     Info->NewTextMetricEx.ntmFontSig = fs;
 }
 
-static BOOL
-IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR pszFamily)
+static VOID
+IntCacheSecondFamilyName(PSHARED_FACE SharedFace)
 {
     FT_Face Face = SharedFace->Face;
     FT_SfntName Name;
     FT_UShort EnglishLangID = MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT);
     INT i, Count, FamilyIndex = -1, SecondIndex = -1;
-    BOOL bPrimarySeen = FALSE, bEnglishSeen = FALSE, bMatch = FALSE;
-    UNICODE_STRING SecondW, NameW, FamilyW;
-    WCHAR SecondName[LF_FACESIZE - 1];
+    BOOL bPrimarySeen = FALSE, bEnglishSeen = FALSE;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    if (SharedFace->SecondFamilyCached && SharedFace->SecondFamilyLangID == gusLanguageID)
+        return;
+
+    SharedFace->SecondFamilyCached = TRUE;
+    SharedFace->SecondFamilyLangID = gusLanguageID;
+    SharedFace->SecondFamilyLength = 0;
 
     Count = FT_Get_Sfnt_Name_Count(Face);
     for (i = 0; i < Count; ++i)
@@ -4619,20 +4627,80 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     }
 
     if (SecondIndex < 0 || FT_Get_Sfnt_Name(Face, SecondIndex, &Name))
+        return;
+
+    SharedFace->SecondFamilyLength = (USHORT)min(Name.string_len & ~1, sizeof(SharedFace->SecondFamily));
+    RtlCopyMemory(SharedFace->SecondFamily, Name.string, SharedFace->SecondFamilyLength);
+    IntSwapEndian(SharedFace->SecondFamily, SharedFace->SecondFamilyLength);
+}
+
+static BOOL
+IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR pszFamily)
+{
+    UNICODE_STRING SecondW, NameW, FamilyW;
+
+    IntCacheSecondFamilyName(SharedFace);
+    if (SharedFace->SecondFamilyLength == 0)
         return FALSE;
 
-    SecondW.Buffer = SecondName;
-    SecondW.MaximumLength = sizeof(SecondName);
-    SecondW.Length = (USHORT)min(Name.string_len & ~1, sizeof(SecondName));
-    RtlCopyMemory(SecondW.Buffer, Name.string, SecondW.Length);
-    IntSwapEndian(SecondW.Buffer, SecondW.Length);
-
+    SecondW.Buffer = SharedFace->SecondFamily;
+    SecondW.Length = SecondW.MaximumLength = SharedFace->SecondFamilyLength;
     RtlInitUnicodeString(&FamilyW, pszFamily);
     RtlInitUnicodeString(&NameW, pszName);
-    if (!RtlEqualUnicodeString(&SecondW, &FamilyW, TRUE))
-        bMatch = RtlEqualUnicodeString(&SecondW, &NameW, TRUE);
+    return !RtlEqualUnicodeString(&SecondW, &FamilyW, TRUE) && RtlEqualUnicodeString(&SecondW, &NameW, TRUE);
+}
 
-    return bMatch;
+/* The start of the family or full name as the font is enumerated, empty when the font has none */
+static VOID
+IntGetFontNameStart(PFONTGDI FontGDI, FT_UShort NameID, WCHAR szName[LF_FACESIZE])
+{
+    PSHARED_FACE SharedFace = FontGDI->SharedFace;
+    PSHARED_FACE_CACHE Cache;
+    PUNICODE_STRING pNameW;
+    UNICODE_STRING NameW;
+    ULONG Mark = FontGDI->IsVertical ? 1 : 0, Length;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(NameID == TT_NAME_ID_FONT_FAMILY || NameID == TT_NAME_ID_FULL_NAME);
+
+    Cache = (PRIMARYLANGID(gusLanguageID) == LANG_ENGLISH) ? &SharedFace->EnglishUS : &SharedFace->UserLanguage;
+    pNameW = (NameID == TT_NAME_ID_FONT_FAMILY) ? &Cache->FontFamily : &Cache->FullName;
+    if (!pNameW->Buffer)
+    {
+        RtlInitUnicodeString(&NameW, NULL);
+        IntGetFontLocalizedName(&NameW, SharedFace, NameID, gusLanguageID);
+        RtlFreeUnicodeString(&NameW);
+    }
+
+    szName[0] = UNICODE_NULL;
+    if (!pNameW->Buffer)
+        return;
+
+    Length = min(pNameW->Length / sizeof(WCHAR), LF_FACESIZE - 1 - Mark);
+    if (Mark)
+        szName[0] = L'@';
+    RtlCopyMemory(&szName[Mark], pNameW->Buffer, Length * sizeof(WCHAR));
+    szName[Mark + Length] = UNICODE_NULL;
+}
+
+/* Whether an enumeration of the fonts named pszName lists the font */
+static BOOL
+IntFontHasName(PFONTGDI FontGDI, PCWSTR pszName)
+{
+    WCHAR szFamily[LF_FACESIZE], szFull[LF_FACESIZE];
+    BOOL Vertical;
+
+    IntGetFontNameStart(FontGDI, TT_NAME_ID_FONT_FAMILY, szFamily);
+    if (_wcsnicmp(pszName, szFamily, LF_FACESIZE - 1) == 0)
+        return TRUE;
+
+    IntGetFontNameStart(FontGDI, TT_NAME_ID_FULL_NAME, szFull);
+    if (_wcsnicmp(pszName, szFull, LF_FACESIZE - 1) == 0)
+        return TRUE;
+
+    Vertical = (szFamily[0] == L'@');
+    return (pszName[0] == L'@') == Vertical &&
+           IntFontMatchesSecondFamilyName(FontGDI->SharedFace, pszName + Vertical, szFamily + Vertical);
 }
 
 static BOOLEAN FASTCALL
@@ -4664,6 +4732,9 @@ GetFontFamilyInfoForList(const LOGFONTW *LogFont,
             continue;   /* charset mismatch */
         }
 
+        if (LogFont->lfFaceName[0] != UNICODE_NULL && !IntFontHasName(FontGDI, LogFont->lfFaceName))
+            continue;
+
         /* get one info entry */
         FontFamilyFillInfo(&InfoEntry, NULL, NULL, FontGDI);
 
@@ -4674,24 +4745,10 @@ GetFontFamilyInfoForList(const LOGFONTW *LogFont,
             continue;
         }
 
-        if (LogFont->lfFaceName[0] != UNICODE_NULL)
+        if (LogFont->lfFaceName[0] != UNICODE_NULL &&
+            InfoEntry.EnumLogFontEx.elfLogFont.lfFaceName[0] == UNICODE_NULL)
         {
-            BOOL Vertical = (InfoEntry.EnumLogFontEx.elfLogFont.lfFaceName[0] == L'@');
-
-            /* check name */
-            if (_wcsnicmp(LogFont->lfFaceName,
-                          InfoEntry.EnumLogFontEx.elfLogFont.lfFaceName,
-                          RTL_NUMBER_OF(LogFont->lfFaceName) - 1) != 0 &&
-                _wcsnicmp(LogFont->lfFaceName,
-                          InfoEntry.EnumLogFontEx.elfFullName,
-                          RTL_NUMBER_OF(LogFont->lfFaceName) - 1) != 0 &&
-                ((LogFont->lfFaceName[0] == L'@') != Vertical ||
-                 !IntFontMatchesSecondFamilyName(FontGDI->SharedFace,
-                                                 LogFont->lfFaceName + Vertical,
-                                                 InfoEntry.EnumLogFontEx.elfLogFont.lfFaceName + Vertical)))
-            {
-                continue;
-            }
+            continue;
         }
 
         if (NominalName)

@@ -143,6 +143,11 @@ typedef struct _SHARED_FACE {
   PBYTE         Gsub;
   ULONG         GsubSize;
   ULONG         VertFeature;
+  /* Family name in the other language, cached lazily for one user language */
+  BOOL          SecondFamilyCached;
+  USHORT        SecondFamilyLangID;
+  USHORT        SecondFamilyLength;
+  WCHAR         SecondFamily[LF_FACESIZE - 1];
 } SHARED_FACE, *PSHARED_FACE;
 
 typedef struct _FONTGDI {
