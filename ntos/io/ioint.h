@@ -455,6 +455,14 @@ PCWSTR IopGetInterfaceTypeString(_In_ INTERFACE_TYPE InterfaceType);
 
 extern INTERFACE_TYPE PnpDefaultInterfaceType;
 
+/* pnprootbus.c */
+
+BOOLEAN PnpRootIsFirmwareDevice(_In_ HANDLE InstanceKey);
+
+/* pnpfirmware.c */
+
+VOID PiMapFirmwareDevices(_In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+
 /* pnpnode.c */
 
 extern ULONG IopNumberDeviceNodes;

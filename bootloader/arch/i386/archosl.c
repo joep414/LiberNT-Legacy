@@ -18,6 +18,7 @@
 #define I386_APIC_MSR        0x1B
 #define I386_APIC_DEFAULT    0xFEE00000
 #define I386_FAMILY_P6       6
+#define I386_FADT_SIGNATURE  0x50434146
 #define I386_COM1            0x3F8
 #define I386_COM_STATUS      5
 #define I386_COM_READY       0x20
@@ -199,7 +200,9 @@ VOID
 OslArchAddConfiguration(
     _In_ PCONFIGURATION_COMPONENT_DATA System)
 {
-    UNREFERENCED_PARAMETER(System);
+    /* The HAL runs without ACPI on the same condition, and the devices have to come from here then */
+    if (!OslFindAcpiTable(I386_FADT_SIGNATURE))
+        FwAddLegacyDevices(System);
 }
 
 BOOLEAN

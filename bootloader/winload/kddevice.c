@@ -54,7 +54,6 @@ OslAcpiAddress(
     return (Address != 0 && Address == (ULONG_PTR)Address) ? (PVOID)(ULONG_PTR)Address : NULL;
 }
 
-static
 const UCHAR *
 OslFindAcpiTable(
     _In_ ULONG Signature)

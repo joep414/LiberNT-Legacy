@@ -322,6 +322,9 @@ IopInitializePlugPlayServices(VOID)
     if (IopRootDeviceNode == NULL) return STATUS_UNSUCCESSFUL;
 
     PiInitFirmwareResources(KeLoaderBlock);
+#ifdef _M_IX86
+    PiMapFirmwareDevices(KeLoaderBlock);
+#endif
 
     Status = IopCreateRegistryKeyEx(&ControlKey,
                                     NULL,

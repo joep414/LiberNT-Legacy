@@ -452,10 +452,15 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
         set_property(TARGET bootmgrpcat PROPERTY C_STANDARD 11)
     endif()
 
+    if(ARCH STREQUAL "i386")
+        list(APPEND WINLOAD_PCAT_SOURCE bios/detect.c)
+    endif()
+
     add_executable(winloadpcat
         ${winload_asm}
         ${WINLOAD_ARCH_SOURCE}
         ${WINLOAD_COMMON_SOURCE}
+        ${WINLOAD_PCAT_SOURCE}
         bios/osl.c)
     set_target_properties(winloadpcat PROPERTIES OUTPUT_NAME winload PDB_NAME winloadpcat)
     bootloader_pcat_application(winloadpcat 0x01000000)

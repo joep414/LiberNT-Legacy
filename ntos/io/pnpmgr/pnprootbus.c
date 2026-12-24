@@ -391,6 +391,68 @@ PnpRootOpenInstanceKey(
     return Status;
 }
 
+/* The resources the firmware left a device with, which the instance keeps under LogConf */
+static
+PCM_RESOURCE_LIST
+PnpRootReadBootConfig(
+    _In_ PCUNICODE_STRING DeviceName,
+    _In_ PCUNICODE_STRING InstanceName)
+{
+    UNICODE_STRING LogConfName = RTL_CONSTANT_STRING(L"LogConf");
+    const ULONG Header = FIELD_OFFSET(CM_RESOURCE_LIST,
+                                      List[0].PartialResourceList.PartialDescriptors);
+    PKEY_VALUE_FULL_INFORMATION Information;
+    PCM_RESOURCE_LIST Source;
+    PCM_RESOURCE_LIST List = NULL;
+    HANDLE InstanceKey;
+    HANDLE LogConfKey;
+    NTSTATUS Status;
+    ULONG Count;
+    ULONG Size;
+    ULONG i;
+
+    PAGED_CODE();
+
+    Status = PnpRootOpenInstanceKey(DeviceName, InstanceName, &InstanceKey);
+    if (!NT_SUCCESS(Status)) return NULL;
+
+    Status = IopOpenRegistryKeyEx(&LogConfKey, InstanceKey, &LogConfName, KEY_READ);
+    ZwClose(InstanceKey);
+    if (!NT_SUCCESS(Status)) return NULL;
+
+    Status = IopGetRegistryValue(LogConfKey, L"BootConfig", &Information);
+    ZwClose(LogConfKey);
+    if (!NT_SUCCESS(Status)) return NULL;
+
+    /* A device of this bus sits on one bus only, so one descriptor list is all there can be */
+    Source = (PCM_RESOURCE_LIST)((PUCHAR)Information + Information->DataOffset);
+    if (Information->Type == REG_RESOURCE_LIST &&
+        Information->DataLength >= Header &&
+        Source->Count == 1)
+    {
+        Count = Source->List[0].PartialResourceList.Count;
+        if (Count != 0 &&
+            Count <= (Information->DataLength - Header) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+        {
+            for (i = 0; i < Count; i++)
+            {
+                if (Source->List[0].PartialResourceList.PartialDescriptors[i].Type ==
+                    CmResourceTypeDeviceSpecific)
+                {
+                    break;
+                }
+            }
+
+            Size = Header + Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+            if (i == Count) List = ExAllocatePoolZero(PagedPool, Size, TAG_PNP_ROOT);
+            if (List != NULL) RtlCopyMemory(List, Source, Size);
+        }
+    }
+
+    ExFreePool(Information);
+    return List;
+}
+
 /* A device the registry records under the enumerator's key gets its device object */
 static
 NTSTATUS
@@ -436,7 +498,7 @@ PnpRootCreateRegistryDevice(
         return Status;
     }
 
-    /* TODO: the boot configuration the instance records under LogConf is not handed out */
+    Device->ResourceList = PnpRootReadBootConfig(DeviceName, InstanceName);
     Device->FromRegistry = TRUE;
 
     Status = IoCreateDevice(PnpRootDriverObject,
@@ -448,9 +510,7 @@ PnpRootCreateRegistryDevice(
                             &Pdo);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Device->InstanceId.Buffer, TAG_PNP_ROOT);
-        ExFreePoolWithTag(Buffer, TAG_PNP_ROOT);
-        ExFreePoolWithTag(Device, TAG_PNP_ROOT);
+        PnpRootFreeRecord(Device);
         return Status;
     }
 
@@ -493,6 +553,14 @@ PnpRootIsValueSet(
     ExFreePool(Information);
 
     return Set;
+}
+
+/* The firmware mapper found the device, as opposed to a driver or an installer that made it up */
+BOOLEAN
+PnpRootIsFirmwareDevice(
+    _In_ HANDLE InstanceKey)
+{
+    return PnpRootIsValueSet(InstanceKey, L"FirmwareIdentified");
 }
 
 static

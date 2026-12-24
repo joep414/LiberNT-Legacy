@@ -7,7 +7,7 @@
 
 #include "winload.h"
 
-#define OSL_MAX_COMPONENTS      16
+#define OSL_MAX_COMPONENTS      32
 #define OSL_IDENTIFIER_CHARS    128
 #define OSL_AFFINITY_ALL        0xFFFFFFFF
 #define OSL_FRAMEBUFFER_VERSION 1

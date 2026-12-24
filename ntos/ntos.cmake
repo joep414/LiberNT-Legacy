@@ -461,6 +461,7 @@ if(ARCH STREQUAL "i386")
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/i386/zeropage.c
         ${REACTOS_SOURCE_DIR}/ntos/ex/i386/interlck.c
+        ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpfirmware.c
         ${REACTOS_SOURCE_DIR}/ntos/kd64/i386/kdx86.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/i386/abios.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/i386/cpu.c

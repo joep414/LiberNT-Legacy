@@ -89,6 +89,12 @@ VOID
 OslArchAddConfiguration(
     _In_ PCONFIGURATION_COMPONENT_DATA System);
 
+#ifdef _M_IX86
+VOID
+FwAddLegacyDevices(
+    _In_ PCONFIGURATION_COMPONENT_DATA System);
+#endif
+
 PCONFIGURATION_COMPONENT_DATA
 OslBuildConfigurationTree(
     _Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock);
@@ -223,6 +229,10 @@ OslArchMapDebugDevice(
     _In_ ULONGLONG PhysicalStart,
     _In_ ULONGLONG PageCount,
     _Out_ PULONGLONG VirtualStart);
+
+const UCHAR *
+OslFindAcpiTable(
+    _In_ ULONG Signature);
 
 VOID
 OslPrepareDebugDevice(
