@@ -1554,6 +1554,16 @@ HWND FASTCALL IntGetCurrentThreadDesktopWindow(VOID)
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
+#define DESKTOP_PAINT_STACK (KERNEL_LARGE_STACK_COMMIT + 4 * PAGE_SIZE)
+C_ASSERT(DESKTOP_PAINT_STACK <= MAXIMUM_EXPANSION_SIZE);
+
+static VOID NTAPI
+IntPaintDesktopCallout(_In_ PVOID Parameter)
+{
+    ASSERT(Parameter != NULL);
+    IntPaintDesktop((HDC)Parameter);
+}
+
 BOOL FASTCALL
 DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lResult)
 {
@@ -1579,9 +1589,9 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
             return TRUE;
 
         case WM_ERASEBKGND:
-            if (!IntCompositionTakeDesktopErase((HDC)wParam))
-                IntPaintDesktop((HDC)wParam);
             *lResult = (LRESULT)TRUE;
+            if (!IntCompositionTakeDesktopErase((HDC)wParam) && wParam != 0)
+                *lResult = NT_SUCCESS(KeExpandKernelStackAndCallout(IntPaintDesktopCallout, (PVOID)wParam, DESKTOP_PAINT_STACK));
             return TRUE;
 
         case WM_PAINT:
