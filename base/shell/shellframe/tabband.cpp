@@ -460,7 +460,7 @@ void
 TabBand::Paint(HDC dc)
 {
     BandPalette palette;
-    RECT client;
+    RECT client, clip, shown;
     BITMAPINFO info = { };
     void *bits = NULL;
     HBITMAP bitmap;
@@ -468,9 +468,14 @@ TabBand::Paint(HDC dc)
     BOOL opaque = m_Background != CLR_INVALID;
     BOOL composed = FALSE;
     COLORREF strip, selectedInk, selectedGlyph;
+    ULONG pixel = 0;
     int width, height;
 
     GetClientRect(m_hwnd, &client);
+    if (GetClipBox(dc, &clip) == ERROR)
+        clip = client;
+    if (!IntersectRect(&clip, &clip, &client))
+        return;
     width = max(1, (int)client.right);
     height = max(1, (int)client.bottom);
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
@@ -482,7 +487,6 @@ TabBand::Paint(HDC dc)
     bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!bitmap)
         return;
-    ZeroMemory(bits, width * height * 4);
     GetBandPalette(&palette);
     composed = !opaque && IsAppThemed() && SUCCEEDED(DwmIsCompositionEnabled(&composed)) && composed;
     strip = palette.Text;
@@ -498,12 +502,15 @@ TabBand::Paint(HDC dc)
     if (!composed)
     {
         COLORREF face = opaque ? m_Background : GetSysColor(COLOR_3DFACE);
-        ULONG pixel = 0xFF000000 | (GetRValue(face) << 16) | (GetGValue(face) << 8) | GetBValue(face);
 
-        for (int i = 0; i < width * height; i++)
-            ((ULONG *)bits)[i] = pixel;
+        pixel = 0xFF000000 | (GetRValue(face) << 16) | (GetGValue(face) << 8) | GetBValue(face);
         if (opaque)
             strip = IsDarkColor(m_Background) ? RGB(255, 255, 255) : RGB(0, 0, 0);
+    }
+    for (int y = clip.top; y < clip.bottom; y++)
+    {
+        for (int x = clip.left; x < clip.right; x++)
+            ((ULONG *)bits)[y * width + x] = pixel;
     }
     if (m_ActiveFill != CLR_INVALID)
         selectedInk = selectedGlyph = IsDarkColor(m_ActiveFill) ? RGB(0xF2, 0xF2, 0xF2) : RGB(0x1A, 0x1A, 0x1A);
@@ -522,8 +529,7 @@ TabBand::Paint(HDC dc)
         format.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
         format.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
         format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        GetObjectW(m_Font ? m_Font : GetStockObject(DEFAULT_GUI_FONT), sizeof(logFont), &logFont);
-        Gdiplus::Font font(dc, &logFont);
+        Gdiplus::Font *font = NULL;
 
         for (int i = 0; i <= m_Count; i++)
         {
@@ -541,15 +547,16 @@ TabBand::Paint(HDC dc)
             }
         }
         {
-            RECT add = NewRect();
+            RECT add = NewRect(), menu = MenuRect();
 
-            if (m_HotNew)
-                FillButton(graphics, add, m_PressedNew ? 0x50 : 0x38, palette.Band, Scale(4));
-            FillGlyph(graphics, L"add_16_regular", add, Scale(16), strip);
-            if (m_ShowMenu)
+            if (IntersectRect(&shown, &add, &clip))
             {
-                RECT menu = MenuRect();
-
+                if (m_HotNew)
+                    FillButton(graphics, add, m_PressedNew ? 0x50 : 0x38, palette.Band, Scale(4));
+                FillGlyph(graphics, L"add_16_regular", add, Scale(16), strip);
+            }
+            if (m_ShowMenu && IntersectRect(&shown, &menu, &clip))
+            {
                 if (m_HotMenu)
                     FillButton(graphics, menu, m_PressedMenu ? 0x50 : 0x38, palette.Band, Scale(4));
                 FillGlyph(graphics, L"chevron_down_12_regular", menu, Scale(12), strip);
@@ -559,19 +566,31 @@ TabBand::Paint(HDC dc)
         {
             int i = order < 0 ? m_Active : order;
             RECT rc, close;
-            BOOL selected, hot;
+            BOOL selected, hot, visible;
             float left, top, right, bottom;
 
             if (i < 0 || i >= m_Count || (order >= 0 && i == m_Active))
                 continue;
             rc = TabRect(i);
             close = CloseRect(i);
+            shown = rc;
+            InflateRect(&shown, (int)foot + 1, 1);
+            visible = IntersectRect(&shown, &shown, &clip);
             selected = i == m_Active;
             hot = i == m_HotTab;
             left = (float)rc.left;
             top = (float)rc.top;
             right = (float)rc.right;
             bottom = (float)rc.bottom;
+            if (selected && !visible)
+            {
+                Gdiplus::Pen border(GlassColor(255, palette.TabBorder), 1.0f);
+
+                graphics.DrawLine(&border, 0.0f, (float)height - 0.5f, left - foot / 2.0f, (float)height - 0.5f);
+                graphics.DrawLine(&border, right + foot / 2.0f, (float)height - 0.5f, (float)width, (float)height - 0.5f);
+            }
+            if (!visible)
+                continue;
             if (selected)
             {
                 Gdiplus::GraphicsPath fillPath(Gdiplus::FillModeAlternate);
@@ -618,7 +637,13 @@ TabBand::Paint(HDC dc)
                 if (textRight > textLeft)
                 {
                     Gdiplus::RectF text(textLeft, top, textRight - textLeft, bottom - top);
-                    graphics.DrawString(m_Tabs[i].Title, -1, &font, text, &format, &brush);
+
+                    if (!font)
+                    {
+                        GetObjectW(m_Font ? m_Font : GetStockObject(DEFAULT_GUI_FONT), sizeof(logFont), &logFont);
+                        font = new Gdiplus::Font(dc, &logFont);
+                    }
+                    graphics.DrawString(m_Tabs[i].Title, -1, font, text, &format, &brush);
                 }
             }
             if (ShowsClose(i))
@@ -636,11 +661,12 @@ TabBand::Paint(HDC dc)
                 FillGlyph(graphics, L"dismiss_16_regular", glyph, Scale(16), selected ? selectedGlyph : strip);
             }
         }
+        delete font;
     }
     {
         HDC memory = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(memory, bitmap);
-        BitBlt(dc, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+        BitBlt(dc, clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top, memory, clip.left, clip.top, SRCCOPY);
         SelectObject(memory, old);
         DeleteDC(memory);
     }
