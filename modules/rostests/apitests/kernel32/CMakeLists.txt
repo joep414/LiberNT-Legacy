@@ -309,6 +309,7 @@ list(APPEND SOURCE
     YieldStealSwitch.c
     ThreadPowerThrottling.c
     ThreadPreferredUILanguages.c
+    ProcessMachineType.c
     ProcessPowerThrottling.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
