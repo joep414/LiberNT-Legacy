@@ -1560,6 +1560,7 @@ LibIP6Timer(void *arg)
     }
     LibIP6ScheduleAdvertisements();
     LibIP6ExpirePaths();
+    LibIP6SignalRouteChanges();
     sys_timeout(LIB_IP6_TIMER_INTERVAL, LibIP6Timer, NULL);
 }
 

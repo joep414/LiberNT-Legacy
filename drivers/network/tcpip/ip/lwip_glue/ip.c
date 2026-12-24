@@ -535,6 +535,16 @@ LibIP6Emit(struct lib_ip6_query *Query, const VOID *Row, ULONG Size)
 {
     ULONG Offset = sizeof(IP6_TABLE_HEADER) + Query->Needed;
 
+    if (Query->RouteDigest)
+    {
+        IP6_ROUTE_ROW Route = *(const IP6_ROUTE_ROW *)Row;
+        ULONG i;
+
+        Route.ValidLifetime = Route.PreferredLifetime = 0;
+        for (i = 0; i < sizeof(Route); i++)
+            *Query->RouteDigest = (*Query->RouteDigest ^ ((const UCHAR *)&Route)[i]) * 16777619;
+    }
+
     if (Query->Buffer && Offset + Size <= Query->Length)
         RtlCopyMemory(Query->Buffer + Offset, Row, Size);
 
@@ -632,6 +642,27 @@ LibIP6QueryRoutes(struct lib_ip6_query *Query, struct netif *netif)
 
     IP6_ADDR(&Prefix, PP_HTONL(0xff000000UL), 0, 0, 0);
     LibIP6EmitRoute(Query, netif, &Prefix, 8, NULL, MIB_IPPROTO_LOCAL, NlroWellKnown, 0xFFFFFFFF, FALSE);
+}
+
+VOID
+LibIP6SignalRouteChanges(VOID)
+{
+    static ULONG LastDigest;
+    struct lib_ip6_query Query;
+    struct netif *netif;
+    ULONG Digest = 2166136261;
+
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.RouteDigest = &Digest;
+    NETIF_FOREACH(netif)
+    {
+        if (netif->state)
+            LibIP6QueryRoutes(&Query, netif);
+    }
+    if (Digest == LastDigest)
+        return;
+    LastDigest = Digest;
+    TiSignalChange();
 }
 
 #define LIB_IP6_MCAST_NEIGHBORS 32

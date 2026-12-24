@@ -55,6 +55,17 @@ target_include_directories(tcpip_media_signal PRIVATE "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(tcpip_media_signal PRIVATE c_std_11)
 add_test(NAME tcpip.media_signal COMMAND tcpip_media_signal)
 
+set(routes "${CMAKE_CURRENT_BINARY_DIR}/ip6-route-signal.h")
+host_extract("${routes}" SOURCE "${tcpip}/ip/lwip_glue/ip.c"
+    FUNCTIONS LibIP6Emit LibIP6NetifIsLoopback LibIP6EmitRoute LibIP6QueryRoutes LibIP6SignalRouteChanges)
+add_executable(tcpip_ip6_route_signal ip6-route-signal.c "${routes}")
+target_include_directories(tcpip_ip6_route_signal PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_ip6_route_signal PRIVATE
+    NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0 LWIP_IPV6=1 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_compile_features(tcpip_ip6_route_signal PRIVATE c_std_11)
+add_test(NAME tcpip.ip6_route_signal COMMAND tcpip_ip6_route_signal)
+
 set(destination "${CMAKE_CURRENT_BINARY_DIR}/loopback-destination.h")
 host_extract("${destination}" SOURCE "${tcpip}/ip/network/interface.c" FUNCTIONS IPv4AcceptDestination)
 add_executable(tcpip_loopback_destination loopback-destination.c "${destination}")

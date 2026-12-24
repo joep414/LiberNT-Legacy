@@ -169,6 +169,7 @@ struct lib_ip6_query
     ULONG Count;
     ULONG Needed;
     struct _IP6_STATISTICS *Statistics;
+    PULONG RouteDigest;
 };
 
 struct _IP6_INTERFACE_ROW;
@@ -188,6 +189,7 @@ void LibIPInitialize(void);
 VOID LibIP6Emit(struct lib_ip6_query *Query, const VOID *Row, ULONG Size);
 BOOLEAN LibIP6NetifIsLoopback(struct netif *netif);
 VOID LibIP6ConfigInit(VOID);
+VOID LibIP6SignalRouteChanges(VOID);
 VOID LibIP6ConfigForgetNetif(struct netif *Netif);
 VOID LibIP6QueryConfigRoutes(struct lib_ip6_query *Query, struct netif *Netif);
 VOID LibIP6QueryDns(struct lib_ip6_query *Query);
