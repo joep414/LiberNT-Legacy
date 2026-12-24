@@ -16,6 +16,9 @@
 #define BIOS_E820_NVS           4
 #define BIOS_E820_BAD           5
 #define BIOS_E820_ENABLED       0x1
+#define BIOS_LEGACY_LOW         0x9F000
+#define BIOS_LEGACY_HIGH        0x1000000
+#define BIOS_E801_LOW_LIMIT     0x3C00
 #define BIOS_HEAP_CHUNK         0x100000
 #define BIOS_HEAP_SPLIT         64
 #define BIOS_MAX_USABLE         (BIOS_MAX_MEMORY_RANGES * 2)
@@ -31,6 +34,72 @@ static BIOS_PAGE_RUN BiosUsable[BIOS_MAX_USABLE];
 static ULONG BiosUsableCount;
 static FW_MEMORY_DESCRIPTOR BiosMap[BIOS_MAX_DESCRIPTORS + 1];
 static ULONG BiosMapCount;
+
+static
+VOID
+BiosAddRam(
+    _In_ ULONGLONG Base,
+    _In_ ULONGLONG Length)
+{
+    PBIOS_MEMORY_RANGE Range;
+
+    if (Length == 0)
+        return;
+
+    ASSERT(BiosShared->RangeCount < BIOS_MAX_MEMORY_RANGES);
+    Range = &BiosShared->Ranges[BiosShared->RangeCount++];
+    Range->Base = Base;
+    Range->Length = Length;
+    Range->Type = BIOS_E820_RAM;
+    Range->Attributes = BIOS_E820_ENABLED;
+}
+
+/* Firmware of 1995 and earlier has no E820 memory map: ask for the memory sizes instead */
+static
+VOID
+BiosReadLegacySizes(VOID)
+{
+    BIOS_REGISTERS Registers;
+    ULONG Low, High;
+
+    /* INT 12h: KB of conventional memory. The part above it holds the extended BIOS data area. */
+    RtlZeroMemory(&Registers, sizeof(Registers));
+    BiosCall(0x12, &Registers);
+    Low = (Registers.Eax & 0xFFFF) * 1024;
+    BiosAddRam(0, Low != 0 ? min(Low, BIOS_LEGACY_LOW) : BIOS_LEGACY_LOW);
+
+    /* E801h: KB between 1 MB and 16 MB, then 64 KB blocks above 16 MB. Some firmware answers in CX and DX only. */
+    RtlZeroMemory(&Registers, sizeof(Registers));
+    Registers.Eax = 0xE801;
+    BiosCall(0x15, &Registers);
+    if (!(Registers.Eflags & BIOS_CARRY_FLAG))
+    {
+        Low = Registers.Eax & 0xFFFF;
+        High = Registers.Ebx & 0xFFFF;
+        if (Low == 0 && High == 0)
+        {
+            Low = Registers.Ecx & 0xFFFF;
+            High = Registers.Edx & 0xFFFF;
+        }
+
+        /* Firmware that ignores the call without setting the carry flag leaves E801h in AX, which is over the limit */
+        if (Low != 0 && Low <= BIOS_E801_LOW_LIMIT)
+        {
+            /* The two parts do not touch when the machine has an ISA memory hole below 16 MB */
+            BiosAddRam(BIOS_ROM_LIMIT, (ULONGLONG)Low * 1024);
+            BiosAddRam(BIOS_LEGACY_HIGH, (ULONGLONG)High * 0x10000);
+            return;
+        }
+    }
+
+    /* 88h: KB above 1 MB, never more than 64 MB. An unchanged AX means that the firmware ignored the call. */
+    RtlZeroMemory(&Registers, sizeof(Registers));
+    Registers.Eax = 0x8800;
+    BiosCall(0x15, &Registers);
+    Low = Registers.Eax & 0xFFFF;
+    if (!(Registers.Eflags & BIOS_CARRY_FLAG) && Low != 0x8800)
+        BiosAddRam(BIOS_ROM_LIMIT, (ULONGLONG)Low * 1024);
+}
 
 static
 VOID
@@ -74,13 +143,7 @@ BiosReadE820(VOID)
     } while (Continuation != 0);
 
     if (BiosShared->RangeCount == 0)
-    {
-        /* TODO: fall back to INT 15h E801/88h on firmware without the E820 memory map */
-        Range = &BiosShared->Ranges[BiosShared->RangeCount++];
-        Range->Base = 0;
-        Range->Length = 0x9F000;
-        Range->Type = BIOS_E820_RAM;
-    }
+        BiosReadLegacySizes();
 }
 
 static
