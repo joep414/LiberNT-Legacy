@@ -202,6 +202,22 @@ void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r)
         FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
 }
 
+/* A bar reaches one pixel into the corner between two bars, which only a frame paint draws again */
+void ThemeExcludeScrollBarCorner(PDRAW_CONTEXT pcontext)
+{
+    RECT r = pcontext->wi.rcClient;
+
+    if (pcontext->hDC == NULL || (pcontext->wi.dwStyle & (WS_HSCROLL | WS_VSCROLL)) != (WS_HSCROLL | WS_VSCROLL))
+        return;
+
+    OffsetRect(&r, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    if (pcontext->wi.dwExStyle & WS_EX_LEFTSCROLLBAR)
+        r.right = r.left;
+    else
+        r.right += GetSystemMetrics(SM_CXVSCROLL);
+    ExcludeClipRect(pcontext->hDC, r.right - GetSystemMetrics(SM_CXVSCROLL), r.bottom, r.right, r.bottom + GetSystemMetrics(SM_CYHSCROLL));
+}
+
 static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateId,  SCROLLBARINFO* psbi, int htCurrent, int htDown, int htHot, RECT* r)
 {
     if (r->right <= r->left || r->bottom <= r->top)
@@ -233,6 +249,32 @@ static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateI
     DrawThemeBackground(pcontext->scrolltheme, pcontext->hDC, iPartId, iStateId, r, NULL);
 }
 
+static void SCROLL_GetDrawn(PDRAW_CONTEXT pcontext, const SCROLLBARINFO *psbi, int htHot, PSCROLL_DRAWN Drawn)
+{
+    UINT i;
+
+    ZeroMemory(Drawn, sizeof(*Drawn));
+    Drawn->Bar = psbi->rcScrollBar;
+    Drawn->LineButton = psbi->dxyLineButton;
+    Drawn->ThumbTop = psbi->xyThumbTop;
+    Drawn->ThumbBottom = psbi->xyThumbBottom;
+    for (i = 0; i < ARRAYSIZE(psbi->rgstate); i++)
+    {
+        if (psbi->rgstate[i] & STATE_SYSTEM_UNAVAILABLE)
+            Drawn->Unavailable |= 1u << i;
+    }
+    Drawn->Theme = pcontext->scrolltheme;
+    Drawn->Hot = htHot;
+}
+
+static void SCROLL_ForgetDrawn(PDRAW_CONTEXT pcontext, BOOL vertical)
+{
+    PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
+
+    if (pwndData)
+        pwndData->ScrollDrawnValid[!!vertical] = FALSE;
+}
+
 /***********************************************************************
  *           SCROLL_DrawArrows
  *
@@ -244,6 +286,7 @@ static void SCROLL_DrawArrows( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     RECT r;
     int iStateId;
 
+    SCROLL_ForgetDrawn(pcontext, vertical);
     if (psbi->dxyLineButton == 0)
         return;
     r = psbi->rcScrollBar;
@@ -282,20 +325,20 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     RECT r, rcPart;
     BOOL thumb = psbi->xyThumbBottom > psbi->xyThumbTop;
 
+    SCROLL_ForgetDrawn(pcontext, vertical);
+
     /* thumbPos is relative to the edge of the scrollbar */
 
     r = psbi->rcScrollBar;
     if (vertical)
     {
-        if (thumb)
-            thumbPos += pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+        thumbPos += r.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
-        if (thumb)
-            thumbPos += pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+        thumbPos += r.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
     }
@@ -369,13 +412,15 @@ static void SCROLL_DrawMovingThumb(PWND_DATA pwndData, PDRAW_CONTEXT pcontext, S
 }
 
 
-void 
-ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt)
+static void
+SCROLL_DrawBar(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt, BOOL value)
 {
     SCROLLINFO si;
     BOOL vertical;
     enum SCROLL_HITTEST htHot = SCROLL_NOWHERE;
     PWND_DATA pwndData;
+    SCROLL_DRAWN Drawn, Last;
+    BOOL known;
 
     if (!(pwndData = ThemeGetWndData(pcontext->hWnd)))
         return;
@@ -407,8 +452,30 @@ ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POIN
     if(IsRectEmpty(&psbi->rcScrollBar)) return;
 
     /* Draw the scrollbar */
-    SCROLL_DrawArrows( pcontext, psbi, vertical, 0, htHot );
-	SCROLL_DrawInterior( pcontext, psbi, psbi->xyThumbTop, vertical, 0, htHot );
+    SCROLL_GetDrawn(pcontext, psbi, htHot, &Drawn);
+    Last = pwndData->ScrollDrawn[!!vertical];
+    known = pwndData->ScrollDrawnValid[!!vertical];
+    if (value && known && !memcmp(&Last, &Drawn, sizeof(Drawn)))
+        return;
+
+    Last.ThumbTop = Drawn.ThumbTop;
+    Last.ThumbBottom = Drawn.ThumbBottom;
+    if (!value || !known || memcmp(&Last, &Drawn, sizeof(Drawn)))
+        SCROLL_DrawArrows( pcontext, psbi, vertical, 0, htHot );
+    SCROLL_DrawInterior( pcontext, psbi, psbi->xyThumbTop, vertical, 0, htHot );
+
+    /* A frame paint may be clipped: it keeps what is known to be drawn, only a new value establishes it */
+    if (value || (known && !memcmp(&pwndData->ScrollDrawn[!!vertical], &Drawn, sizeof(Drawn))))
+    {
+        pwndData->ScrollDrawn[!!vertical] = Drawn;
+        pwndData->ScrollDrawnValid[!!vertical] = TRUE;
+    }
+}
+
+void
+ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt)
+{
+    SCROLL_DrawBar(pcontext, nBar, psbi, pt, FALSE);
 }
 
 void 
@@ -425,6 +492,23 @@ ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT nBar, POINT* pt)
     sbi.cbSize = sizeof(sbi);
     GetScrollBarInfo(pcontext->hWnd, SCROLL_getObjectId(nBar), &sbi);
     ThemeDrawScrollBarEx(pcontext, nBar, &sbi, pt);
+}
+
+void
+ThemeDrawScrollBarValue(PDRAW_CONTEXT pcontext, INT nBar)
+{
+    SCROLLBARINFO sbi;
+
+    if (((nBar == SB_VERT) && !(pcontext->wi.dwStyle & WS_VSCROLL)) ||
+        ((nBar == SB_HORZ) && !(pcontext->wi.dwStyle & WS_HSCROLL)))
+    {
+        return;
+    }
+
+    ThemeExcludeScrollBarCorner(pcontext);
+    sbi.cbSize = sizeof(sbi);
+    if (GetScrollBarInfo(pcontext->hWnd, SCROLL_getObjectId(nBar), &sbi))
+        SCROLL_DrawBar(pcontext, nBar, &sbi, NULL, TRUE);
 }
 
 
@@ -515,6 +599,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
 		  return;
     
     ThemeInitDrawContext(&context, hwnd, 0);
+    ThemeExcludeScrollBarCorner(&context);
 
     /* The scrollbar rect is in screen coordinates */
     OffsetRect(&sbi.rcScrollBar, -context.wi.rcWindow.left, -context.wi.rcWindow.top);

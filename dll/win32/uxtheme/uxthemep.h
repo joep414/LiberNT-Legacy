@@ -48,6 +48,17 @@ HRESULT UXTHEME_LoadImage(HTHEME hTheme, int part_id, int state_id, const RECT *
                           BOOL *has_default_transparent_colour, int *image_dpi);
 
 /* The window context stores data for the window needed through the life of the window */
+typedef struct _SCROLL_DRAWN
+{
+    RECT Bar;
+    INT LineButton;
+    INT ThumbTop;
+    INT ThumbBottom;
+    UINT Unavailable;
+    HTHEME Theme;
+    INT Hot;
+} SCROLL_DRAWN, *PSCROLL_DRAWN;
+
 typedef struct _WND_DATA
 {
     HTHEME hthemeWindow;
@@ -74,6 +85,8 @@ typedef struct _WND_DATA
     INT  SCROLL_TrackingPos;
     INT  SCROLL_TrackingVal;
     BOOL ScrollBarPainted[2];
+    BOOL ScrollDrawnValid[2];
+    SCROLL_DRAWN ScrollDrawn[2];
 } WND_DATA, *PWND_DATA;
 
 /* The draw context stores data that are needed by the drawing operations in the non client area of the window */
@@ -159,6 +172,8 @@ void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
+void ThemeDrawScrollBarValue(PDRAW_CONTEXT pcontext, INT nBar);
+void ThemeExcludeScrollBarCorner(PDRAW_CONTEXT pcontext);
 void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r);
 VOID NC_TrackScrollBar(HWND Wnd, WPARAM wParam, POINT Pt);
 VOID ThemeTrackScrollBarCtl(HWND Wnd, POINT Pt);

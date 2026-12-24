@@ -1085,7 +1085,10 @@ INT WINAPI ThemeSetScrollInfo(HWND hWnd, int fnBar, LPCSCROLLINFO lpsi, BOOL bRe
         DRAW_CONTEXT context;
 
         ThemeInitDrawContext(&context, hWnd, 0);
-        ThemeDrawScrollBar(&context, fnBar, NULL);
+        if (fnBar == SB_CTL)
+            ThemeDrawScrollBar(&context, fnBar, NULL);
+        else
+            ThemeDrawScrollBarValue(&context, fnBar);
         ThemeCleanupDrawContext(&context);
     }
 
