@@ -1400,7 +1400,7 @@ BuildProxy(PageBuilder &page)
                                on ? (flags | PROXY_TYPE_AUTO_PROXY_URL) : (flags & ~PROXY_TYPE_AUTO_PROXY_URL), server,
                                bypass, address);
                 });
-    page.Button(Str(IDS_PROXY_SCRIPT_ADDRESS), script, NULL, Str(IDS_EDIT),
+    page.Button(Str(IDS_PROXY_SCRIPT_ADDRESS), script.empty() ? Str(IDS_NOT_SET) : script, NULL, Str(IDS_EDIT),
                 [host, flags, server, bypass, script](int)
                 {
                     std::wstring address = script;
