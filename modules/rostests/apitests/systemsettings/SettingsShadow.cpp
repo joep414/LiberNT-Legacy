@@ -6,7 +6,15 @@
  */
 
 #include <apitest.h>
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+static UINT Blurred;
+#define lround(Value) (Blurred++, lround(Value))
 #include <shadow.h>
+#undef lround
 
 static std::vector<double>
 Convolve(const std::vector<double> &First, const std::vector<double> &Second)
@@ -91,6 +99,24 @@ CheckShadow(UINT Dpi, float Width, float Height, float Radius, float Offset, flo
        (int)(Blur * 1000), Wrong, (UINT)Shadow.Levels.size());
 }
 
+static void
+CheckRepeatedShadow(void)
+{
+    ShadowMask First, Second;
+
+    First = MakeShadow(20.0f, 100.0f, 700.0f, 60.0f, 8.0f, 2.0f, 4.0f);
+    Blurred = 0;
+    Second = MakeShadow(20.0f, 40.0f, 700.0f, 60.0f, 8.0f, 2.0f, 4.0f);
+    ok(Blurred == 0, "a scrolled card blurs %u pixels again\n", Blurred);
+    ok(Second.Left == First.Left && Second.Top == First.Top - 60, "the scrolled shadow is at %d,%d\n", Second.Left,
+       Second.Top);
+    ok(Second.Width == First.Width && Second.Height == First.Height && Second.Levels == First.Levels,
+       "the scrolled shadow differs\n");
+    Blurred = 0;
+    Second = MakeShadow(20.0f, 40.0f, 900.0f, 300.0f, 8.0f, 2.0f, 4.0f);
+    ok(Blurred == 0, "a larger card blurs %u pixels again\n", Blurred);
+}
+
 START_TEST(SettingsShadow)
 {
     static const UINT Dpis[] = { 96, 120, 144, 168, 192, 216, 240, 288, 384 };
@@ -105,6 +131,10 @@ START_TEST(SettingsShadow)
         CheckShadow(Dpis[i], 40.0f * Scale, 20.0f * Scale, 10.0f * Scale, Scale, 3.0f * Scale);
         CheckShadow(Dpis[i], 60.0f * Scale, 40.0f * Scale, 8.0f * Scale, 4.0f * Scale, 12.0f * Scale);
     }
+    CheckRepeatedShadow();
+    CheckShadow(96, 700.0f, 60.0f, 8.0f, 2.0f, 4.0f);
+    CheckShadow(96, 300.0f, 260.0f, 8.0f, 8.0f, 16.0f);
+    CheckShadow(120, 437.5f, 96.25f, 10.0f, 2.5f, 5.0f);
     CheckShadow(96, 60.0f, 40.0f, 8.0f, 18.0f, 48.0f);
     CheckShadow(216, 135.0f, 90.0f, 18.0f, 40.5f, 108.0f);
     for (UINT i = 0; i < _countof(Edges); i++)

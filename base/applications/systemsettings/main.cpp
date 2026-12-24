@@ -193,25 +193,54 @@ ShiftLightness(COLORREF color, double delta)
 }
 
 static void
-FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float offset, float blur, BYTE alpha)
+DrawShadowPart(Gdiplus::Graphics &graphics, const ShadowMask &shadow, const UINT32 (&ink)[256], const RECT &part)
 {
-    ShadowMask shadow = MakeShadow(box.X, box.Y, box.Width, box.Height, radius, offset, blur);
-    int left = shadow.Left, top = shadow.Top, width = shadow.Width, height = shadow.Height;
-    Gdiplus::Bitmap layer(width, height, PixelFormat32bppARGB);
+    int width = part.right - part.left, height = part.bottom - part.top;
+
+    if (width <= 0 || height <= 0)
+        return;
+
+    Gdiplus::Bitmap layer(width, height, PixelFormat32bppPARGB);
     Gdiplus::Rect area(0, 0, width, height);
     Gdiplus::BitmapData data;
 
-    if (layer.LockBits(&area, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
+    if (layer.LockBits(&area, Gdiplus::ImageLockModeWrite, PixelFormat32bppPARGB, &data) != Gdiplus::Ok)
         return;
     for (int y = 0; y < height; y++)
     {
         UINT32 *row = (UINT32 *)((BYTE *)data.Scan0 + (INT_PTR)y * data.Stride);
+        const BYTE *levels = &shadow.Levels[(size_t)(part.top + y) * shadow.Width + part.left];
 
         for (int x = 0; x < width; x++)
-            row[x] = (UINT32)(shadow.Levels[(size_t)y * width + x] * alpha / 255) << 24;
+            row[x] = ink[levels[x]];
     }
     layer.UnlockBits(&data);
-    graphics.DrawImage(&layer, Gdiplus::Rect(left, top, width, height), 0, 0, width, height, Gdiplus::UnitPixel);
+    graphics.DrawImage(&layer, Gdiplus::Rect(shadow.Left + part.left, shadow.Top + part.top, width, height), 0, 0, width,
+                       height, Gdiplus::UnitPixel);
+}
+
+/* An opaque box hides the shadow inside its corners, so only the frame around that is drawn */
+static void
+FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float offset, float blur, BYTE alpha,
+           bool opaque = false)
+{
+    ShadowMask shadow = MakeShadow(box.X, box.Y, box.Width, box.Height, radius, offset, blur);
+    RECT all = { 0, 0, shadow.Width, shadow.Height }, hidden;
+    UINT32 ink[256];
+
+    for (UINT i = 0; i < _countof(ink); i++)
+        ink[i] = (UINT32)(i * alpha / 255) << 24;
+    SetRect(&hidden, (int)ceilf(box.X + radius) - shadow.Left, (int)ceilf(box.Y + radius) - shadow.Top,
+            (int)floorf(box.GetRight() - radius) - shadow.Left, (int)floorf(box.GetBottom() - radius) - shadow.Top);
+    if (!opaque || !IntersectRect(&hidden, &hidden, &all))
+    {
+        DrawShadowPart(graphics, shadow, ink, all);
+        return;
+    }
+    DrawShadowPart(graphics, shadow, ink, { 0, 0, all.right, hidden.top });
+    DrawShadowPart(graphics, shadow, ink, { 0, hidden.bottom, all.right, all.bottom });
+    DrawShadowPart(graphics, shadow, ink, { 0, hidden.top, hidden.left, hidden.bottom });
+    DrawShadowPart(graphics, shadow, ink, { hidden.right, hidden.top, all.right, hidden.bottom });
 }
 
 struct SearchEntry
@@ -2901,8 +2930,8 @@ private:
             bool dark = m_Theme.IsDark() != FALSE;
 
             top = bottom = m_Theme.ScaleF(8.0f);
-            FillShadow(graphics, box, top, s, 2.0f * s, dark ? 0x38 : 0x12);
-            FillShadow(graphics, box, top, 0.0f, s, dark ? 0x33 : 0x12);
+            FillShadow(graphics, box, top, s, 2.0f * s, dark ? 0x38 : 0x12, true);
+            FillShadow(graphics, box, top, 0.0f, s, dark ? 0x33 : 0x12, true);
         }
         RoundPath(edge, box, top, bottom);
         RoundPath(inside, Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s), top - s,

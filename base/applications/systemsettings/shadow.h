@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 struct ShadowMask
@@ -125,8 +126,19 @@ BoxCoverage(double x, double y, double width, double height, double radius)
     return hits / 64.0;
 }
 
+static int
+ShadowReach(double blur)
+{
+    int boxes[3];
+
+    if (blur < 4.0)
+        return (int)ShadowKernel(blur).size() / 2 + 1;
+    ShadowBoxes(blur, boxes);
+    return (boxes[0] + boxes[1] + boxes[2] - 2) / 2 + 1;
+}
+
 static ShadowMask
-MakeShadow(float x, float y, float boxWidth, float boxHeight, float radius, float offset, float blur)
+BlurShadow(float x, float y, float boxWidth, float boxHeight, float radius, float offset, float blur)
 {
     bool wide = blur >= 4.0f;
     int boxes[3] = { 1, 1, 1 };
@@ -138,7 +150,7 @@ MakeShadow(float x, float y, float boxWidth, float boxHeight, float radius, floa
     else
         kernel = ShadowKernel(blur);
 
-    int reach = (wide ? boxes[0] + boxes[1] + boxes[2] - 2 : (int)kernel.size()) / 2 + 1;
+    int reach = ShadowReach(blur);
     double corner = std::min<double>((double)radius, std::min<double>(boxWidth, boxHeight) / 2.0);
 
     shadow.Left = (int)floor(x) - reach;
@@ -172,6 +184,65 @@ MakeShadow(float x, float y, float boxWidth, float boxHeight, float radius, floa
         for (int row = 0; row < shadow.Height; row++)
             shadow.Levels[(size_t)row * shadow.Width + column] =
                 (BYTE)lround(std::min<double>(1.0, std::max<double>(0.0, line[row])) * 255.0);
+    }
+    return shadow;
+}
+
+struct ShadowShape
+{
+    float X, Y, Width, Height, Radius, Offset, Blur;
+
+    bool operator==(const ShadowShape &other) const
+    {
+        return X == other.X && Y == other.Y && Width == other.Width && Height == other.Height &&
+               Radius == other.Radius && Offset == other.Offset && Blur == other.Blur;
+    }
+};
+
+/* Not thread safe: only the window's thread paints */
+static const ShadowMask &
+CachedShadow(const ShadowShape &shape)
+{
+    static std::vector<std::pair<ShadowShape, ShadowMask>> cache;
+
+    for (const auto &entry : cache)
+    {
+        if (entry.first == shape)
+            return entry.second;
+    }
+    if (cache.size() >= 16)
+        cache.clear();
+    cache.push_back(std::make_pair(shape, BlurShadow(shape.X, shape.Y, shape.Width, shape.Height, shape.Radius,
+                                                     shape.Offset, shape.Blur)));
+    return cache.back().second;
+}
+
+/* The middle of a large box is flat, so only a box reduced to its edges is blurred and the middle is repeated */
+static ShadowMask
+MakeShadow(float x, float y, float boxWidth, float boxHeight, float radius, float offset, float blur)
+{
+    float left = floorf(x), top = floorf(y);
+    float limit = 2.0f * (ceilf(std::min<float>(radius, std::min<float>(boxWidth, boxHeight) / 2.0f)) +
+                          2.0f * ShadowReach(blur)) + 2.0f;
+    int cutX = (int)std::max<float>(0.0f, floorf(boxWidth - limit));
+    int cutY = (int)std::max<float>(0.0f, floorf(boxHeight - limit));
+    const ShadowMask &edge = CachedShadow({ x - left, y - top, boxWidth - cutX, boxHeight - cutY, radius, offset, blur });
+    int middleX = edge.Width / 2, middleY = edge.Height / 2;
+    ShadowMask shadow;
+
+    shadow.Left = edge.Left + (int)left;
+    shadow.Top = edge.Top + (int)top;
+    shadow.Width = edge.Width + cutX;
+    shadow.Height = edge.Height + cutY;
+    shadow.Levels.reserve((size_t)shadow.Width * shadow.Height);
+    for (int row = 0; row < shadow.Height; row++)
+    {
+        int from = row < middleY ? row : std::max<int>(middleY, row - cutY);
+        auto line = edge.Levels.begin() + (size_t)from * edge.Width;
+
+        shadow.Levels.insert(shadow.Levels.end(), line, line + middleX);
+        shadow.Levels.insert(shadow.Levels.end(), (size_t)cutX, line[middleX]);
+        shadow.Levels.insert(shadow.Levels.end(), line + middleX, line + edge.Width);
     }
     return shadow;
 }
