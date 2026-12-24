@@ -2376,6 +2376,21 @@ REGION_LockRgn(
     return prgn;
 }
 
+PREGION
+FASTCALL
+REGION_LockRgnAnyOwner(
+    _In_ HRGN hrgn)
+{
+    PREGION prgn;
+
+    prgn = GDIOBJ_LockObjectAnyOwner(hrgn, GDIObjType_RGN_TYPE);
+    if (prgn == NULL)
+        return NULL;
+
+    REGION_vSyncRegion(prgn);
+    return prgn;
+}
+
 VOID
 FASTCALL
 REGION_UnlockRgn(

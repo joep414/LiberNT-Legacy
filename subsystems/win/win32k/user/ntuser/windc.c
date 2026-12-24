@@ -343,7 +343,7 @@ noparent:
       PREGION RgnClip = NULL;
 
       if (Dce->hrgnClip != NULL)
-          RgnClip = REGION_LockRgn(Dce->hrgnClip);
+          RgnClip = REGION_LockRgnAnyOwner(Dce->hrgnClip);
 
       if (RgnClip)
       {
@@ -361,9 +361,12 @@ noparent:
    }
    else if ((Flags & DCX_EXCLUDERGN) && Dce->hrgnClip != NULL)
    {
-       PREGION RgnClip = REGION_LockRgn(Dce->hrgnClip);
-       IntGdiCombineRgn(RgnVisible, RgnVisible, RgnClip, RGN_DIFF);
-       REGION_UnlockRgn(RgnClip);
+       PREGION RgnClip = REGION_LockRgnAnyOwner(Dce->hrgnClip);
+       if (RgnClip)
+       {
+          IntGdiCombineRgn(RgnVisible, RgnVisible, RgnClip, RGN_DIFF);
+          REGION_UnlockRgn(RgnClip);
+       }
    }
 
    Dce->DCXFlags &= ~DCX_DCEDIRTY;
@@ -1211,12 +1214,6 @@ DceResetActiveDCEs(PWND Window)
             bForeign = TRUE;
          }
          bRedirected = !!(dc->fs & DC_REDIRECTION);
-         if (!bRedirected && bForeign)
-         {
-            /* TODO: move the origin and clip of a direct DC owned by another process */
-            DC_UnlockDc(dc);
-            continue;
-         }
          if (bRedirected)
          {
             RECTL rcOld = dc->erclWindow;
@@ -1263,13 +1260,20 @@ DceResetActiveDCEs(PWND Window)
             }
             if (NULL != pDCE->hrgnClip)
             {
-               NtGdiOffsetRgn(pDCE->hrgnClip, DeltaX, DeltaY);
+               PREGION RgnClip = REGION_LockRgnAnyOwner(pDCE->hrgnClip);
+
+               if (RgnClip)
+               {
+                  REGION_bOffsetRgn(RgnClip, DeltaX, DeltaY);
+                  REGION_UnlockRgn(RgnClip);
+               }
             }
          }
          DC_UnlockDc(dc);
 
          DceUpdateVisRgn(pDCE, CurrentWindow, pDCE->DCXFlags);
-         IntGdiSetHookFlags(pDCE->hDC, DCHF_VALIDATEVISRGN);
+         if (!bForeign)
+            IntGdiSetHookFlags(pDCE->hDC, DCHF_VALIDATEVISRGN);
       }
    }
 }
