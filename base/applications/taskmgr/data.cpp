@@ -9,6 +9,7 @@
 #include "app.h"
 #include "process_arch.h"
 #include "process_cache.h"
+#include "volume_size.h"
 
 #include <initguid.h>
 #include <acpiioct.h>
@@ -2406,8 +2407,8 @@ static void DetectDisks(void)
                 continue;
             }
 
-            ULARGE_INTEGER available, total, freeBytes;
-            if (!GetDiskFreeSpaceExW(root, &available, &total, &freeBytes))
+            ULONGLONG total;
+            if (!TmVolumeSize(root, &total))
                 continue;
 
             DWORD number;
@@ -2421,7 +2422,7 @@ static void DetectDisks(void)
 
             disk->present = TRUE;
             AppendDiskVolume(disk, root);
-            disk->formatted += total.QuadPart;
+            disk->formatted += total;
             if (s_winDir[0] && SameDriveLetter(root[0], s_winDir[0]))
                 disk->system = TRUE;
         }

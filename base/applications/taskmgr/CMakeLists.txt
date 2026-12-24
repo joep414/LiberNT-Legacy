@@ -27,6 +27,7 @@ list(APPEND SOURCE
     process_arch.h
     process_cache.h
     small_layout.h
+    volume_size.h
     wheel_scroll.h
     app.h)
 

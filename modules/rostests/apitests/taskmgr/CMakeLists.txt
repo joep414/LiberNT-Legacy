@@ -17,6 +17,7 @@ add_executable(taskmgr_apitest
     small_layout.c
     small_screen.c
     testlist.c
+    volume_size.c
     wheel_scroll.c
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/controls.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/icons.cpp

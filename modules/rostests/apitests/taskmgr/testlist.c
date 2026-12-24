@@ -19,6 +19,7 @@ extern void func_process_data(void);
 extern void func_shortcuts(void);
 extern void func_small_layout(void);
 extern void func_small_screen(void);
+extern void func_volume_size(void);
 extern void func_wheel_scroll(void);
 
 const struct test winetest_testlist[] =
@@ -34,6 +35,7 @@ const struct test winetest_testlist[] =
     { "shortcuts", func_shortcuts },
     { "small_layout", func_small_layout },
     { "small_screen", func_small_screen },
+    { "volume_size", func_volume_size },
     { "wheel_scroll", func_wheel_scroll },
     { 0, 0 }
 };
