@@ -83,7 +83,7 @@ ESTROBJ_bInit(
     pestro->cGlyphsMax = cGlyphsMax;
     pestro->dwCodePage = dwCodePage;
     pestro->StrObj.pgp = pestro->pgp;
-    pestro->FontObj.flFontType = flFontType;
+    pestro->FontObj.flFontType = flFontType | FO_TYPE_RASTER;
     pestro->FontObj.sizLogResPpi = sizLogResPpi;
     pestro->FontObj.pvProducer = pestro;
     return TRUE;

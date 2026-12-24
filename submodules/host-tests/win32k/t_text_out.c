@@ -229,6 +229,8 @@ static VOID TestMonochromeString(VOID)
     HOST_CHECK_MSG(estro.FontObj.cxMax == 10, "cxMax is the widest glyph");
     HOST_CHECK_MSG(estro.FontObj.iUniq == 0, "the FONTOBJ is not cacheable across calls");
     HOST_CHECK_MSG(!(estro.FontObj.flFontType & FO_GRAY16), "the FONTOBJ reports monochrome glyphs");
+    HOST_CHECK_MSG((estro.FontObj.flFontType & (FO_TYPE_RASTER | FO_TYPE_TRUETYPE)) == (FO_TYPE_RASTER | FO_TYPE_TRUETYPE),
+                   "font type %#lx does not say that the glyphs are bitmaps", (unsigned long)estro.FontObj.flFontType);
     HOST_CHECK_MSG(STROBJ_dwGetCodePage(&estro.StrObj) == 1252, "the code page is kept");
 
     STROBJ_vEnumStart(&estro.StrObj);
@@ -331,6 +333,8 @@ static VOID TestGray16(VOID)
     FONTINFO fi;
 
     HOST_CHECK_MSG(ESTROBJ_bInit(&estro, 1, FO_TYPE_TRUETYPE | FO_GRAY16, 0, Ppi), "ESTROBJ_bInit gray");
+    HOST_CHECK_MSG((estro.FontObj.flFontType & (FO_TYPE_RASTER | FO_GRAY16)) == (FO_TYPE_RASTER | FO_GRAY16),
+                   "font type %#lx does not say that the gray glyphs are bitmaps", (unsigned long)estro.FontObj.flFontType);
     HOST_CHECK_MSG(ESTROBJ_bAddGlyph(&estro, Coverage, 4, 3, 2, Pt(0, 0), Pt(0, 0), Adv(0)), "gray glyph");
     ESTROBJ_vFinalize(&estro);
     pgb = estro.pgp[0].pgdf->pgb;
