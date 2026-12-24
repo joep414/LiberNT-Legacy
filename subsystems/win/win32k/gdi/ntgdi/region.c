@@ -3820,6 +3820,64 @@ exit:
     return bRet;
 }
 
+/* Fails if the rects are not in the order of a region: from top to bottom in bands, and from left to right in each. */
+static
+BOOL
+REGION_bSetSortedRects(
+    _Inout_ PREGION prgn,
+    _In_reads_(cRects) const RECTL *prcl,
+    _In_ ULONG cRects)
+{
+    ULONG i, cUsed = 0;
+    INT iPrevBand = 0, iBand = 0;
+    RECTL rcl, *prclLast;
+
+    ASSERT(prgn->rdh.nRgnSize / sizeof(RECTL) >= cRects);
+    ASSERT(cRects <= 1 || prgn->Buffer != &prgn->rdh.rcBound);
+
+    /* The caller can change its memory at any time. */
+    RtlCopyMemory(prgn->Buffer, prcl, cRects * sizeof(RECTL));
+
+    for (i = 0; i < cRects; i++)
+    {
+        rcl = prgn->Buffer[i];
+        if ((rcl.left >= rcl.right) || (rcl.top >= rcl.bottom))
+            return FALSE;
+
+        if (cUsed != 0)
+        {
+            prclLast = &prgn->Buffer[cUsed - 1];
+            if (rcl.top == prclLast->top)
+            {
+                if ((rcl.bottom != prclLast->bottom) || (rcl.left < prclLast->right))
+                    return FALSE;
+                if (rcl.left == prclLast->right)
+                {
+                    prclLast->right = rcl.right;
+                    continue;
+                }
+            }
+            else
+            {
+                if (rcl.top < prclLast->bottom)
+                    return FALSE;
+                prgn->rdh.nCount = cUsed;
+                iPrevBand = REGION_Coalesce(prgn, iPrevBand, iBand);
+                cUsed = iBand = prgn->rdh.nCount;
+            }
+        }
+
+        ASSERT(cUsed <= i);
+        prgn->Buffer[cUsed++] = rcl;
+    }
+
+    prgn->rdh.nCount = cUsed;
+    if (cUsed != 0)
+        REGION_Coalesce(prgn, iPrevBand, iBand);
+    REGION_SetExtents(prgn);
+    return TRUE;
+}
+
 HRGN
 APIENTRY
 NtGdiExtCreateRegion(
@@ -3879,17 +3937,22 @@ NtGdiExtCreateRegion(
 
     _SEH2_TRY
     {
-        /* Insert the rectangles one by one */
-        for(i=0; i<nCount; i++)
+        if (!REGION_bSetSortedRects(Region, rects, nCount))
         {
-            if ( rects[i].left < rects[i].right && rects[i].top < rects[i].bottom )
+            EMPTY_REGION(Region);
+
+            /* Insert the rectangles one by one */
+            for(i=0; i<nCount; i++)
             {
-                if (!REGION_UnionRectWithRgn(Region, &rects[i]))
+                if ( rects[i].left < rects[i].right && rects[i].top < rects[i].bottom )
                 {
-                   REGION_UnlockRgn(Region);
-                   GreDeleteObject(hRgn);
-                   hRgn = NULL;
-                   _SEH2_LEAVE;
+                    if (!REGION_UnionRectWithRgn(Region, &rects[i]))
+                    {
+                       REGION_UnlockRgn(Region);
+                       GreDeleteObject(hRgn);
+                       hRgn = NULL;
+                       _SEH2_LEAVE;
+                    }
                 }
             }
         }
