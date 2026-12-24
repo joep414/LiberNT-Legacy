@@ -87,234 +87,150 @@ UhciFixDataToggle(IN PUHCI_EXTENSION UhciExtension,
     UhciEndpoint->DataToggle = DataToggle;
 }
 
+/* A frame that is further ahead than the frame list reaches belongs to a count from before the controller was reset */
 static
 BOOLEAN
-NTAPI
-UhciFrameHasPassed(IN ULONG CurrentFrame,
+UhciIsIsoFrameOver(IN ULONG CurrentFrame,
                    IN ULONG ScheduledFrame)
 {
-    return (LONG)(CurrentFrame - ScheduledFrame) > 0;
+    return ScheduledFrame - CurrentFrame > UHCI_FRAME_LIST_MAX_ENTRIES;
 }
 
-static
-PUHCI_HCD_TD
-NTAPI
-UhciGetFrameListTD(IN PUHCI_EXTENSION UhciExtension,
-                   IN PUHCI_ENDPOINT UhciEndpoint,
-                   IN ULONG Link)
-{
-    if (Link & (UHCI_TD_LINK_PTR_TERMINATE | UHCI_TD_LINK_PTR_QH))
-        return NULL;
-
-    return RegPacket.UsbPortGetMappedVirtualAddress(Link & UHCI_TD_LINK_POINTER_MASK,
-                                                    UhciExtension,
-                                                    UhciEndpoint);
-}
-
+/* The descriptors of a frame come before its interrupt queues */
 static
 VOID
-NTAPI
-UhciUnlinkIsoTDFromFrameList(IN PUHCI_EXTENSION UhciExtension,
-                             IN PUHCI_ENDPOINT UhciEndpoint,
-                             IN PUHCI_HCD_TD TargetTD)
+UhciLinkFrameTD(IN PUHCI_EXTENSION UhciExtension,
+                IN ULONG Frame,
+                IN PUHCI_HCD_TD TD)
 {
-    PUHCI_HC_RESOURCES UhciResources;
-    ULONG Frame;
+    PULONG FrameLink = &UhciExtension->HcResourcesVA->FrameList[Frame & UHCI_FRAME_LIST_INDEX_MASK];
+    PUHCI_HCD_TD *FrameTD = &UhciExtension->FrameTD[Frame & UHCI_FRAME_LIST_INDEX_MASK];
 
-    UhciResources = UhciExtension->HcResourcesVA;
+    ASSERT(!(TD->Flags & UHCI_HCD_TD_FLAG_IN_FRAME_LIST));
+    ASSERT((TD->PhysicalAddress & ~UHCI_TD_LINK_POINTER_MASK) == 0);
 
-    for (Frame = 0; Frame < UHCI_FRAME_LIST_MAX_ENTRIES; Frame++)
-    {
-        PULONG Link;
-        ULONG LinkValue;
-        PUHCI_HCD_TD TD;
+    TD->HwTD.NextElement = *FrameLink;
+    TD->NextFrameTD = *FrameTD;
 
-        Link = &UhciResources->FrameList[Frame];
-        LinkValue = *Link;
+    KeMemoryBarrier();
+    *(volatile ULONG *)FrameLink = TD->PhysicalAddress | UHCI_FRAME_LIST_POINTER_TD;
 
-        while ((TD = UhciGetFrameListTD(UhciExtension, UhciEndpoint, LinkValue)) != NULL)
-        {
-            if (TD == TargetTD)
-            {
-                *Link = TD->HwTD.NextElement;
-                LinkValue = *Link;
-                continue;
-            }
-
-            Link = &TD->HwTD.NextElement;
-            LinkValue = *Link;
-        }
-    }
+    *FrameTD = TD;
+    TD->Flags |= UHCI_HCD_TD_FLAG_IN_FRAME_LIST;
 }
 
+/* The link of the descriptor itself stays, for a controller that is on it now */
+static
+VOID
+UhciUnlinkFrameTD(IN PUHCI_EXTENSION UhciExtension,
+                  IN ULONG Frame,
+                  IN PUHCI_HCD_TD TD)
+{
+    ULONG Index = Frame & UHCI_FRAME_LIST_INDEX_MASK;
+    PUHCI_HCD_TD PrevTD;
+
+    if (!(TD->Flags & UHCI_HCD_TD_FLAG_IN_FRAME_LIST))
+        return;
+
+    TD->Flags &= ~UHCI_HCD_TD_FLAG_IN_FRAME_LIST;
+
+    if (UhciExtension->FrameTD[Index] == TD)
+    {
+        UhciExtension->FrameTD[Index] = TD->NextFrameTD;
+        *(volatile ULONG *)&UhciExtension->HcResourcesVA->FrameList[Index] = TD->HwTD.NextElement;
+    }
+    else
+    {
+        for (PrevTD = UhciExtension->FrameTD[Index];
+             PrevTD && PrevTD->NextFrameTD != TD;
+             PrevTD = PrevTD->NextFrameTD);
+
+        /* A controller that was reset has new and empty lists */
+        if (PrevTD)
+        {
+            PrevTD->NextFrameTD = TD->NextFrameTD;
+            *(volatile ULONG *)&PrevTD->HwTD.NextElement = TD->HwTD.NextElement;
+        }
+    }
+
+    TD->NextFrameTD = NULL;
+    KeMemoryBarrier();
+}
+
+static
+ULONG
+UhciGetIsoFrame(IN PUHCI_HCD_TD TD)
+{
+    ASSERT(TD->UhciTransfer != NULL);
+    ASSERT(TD->SetupPacket.wIndex.W < TD->UhciTransfer->IsoBlock->NumberOfPackets);
+
+    return TD->UhciTransfer->IsoBlock->StartFrame + TD->SetupPacket.wIndex.W;
+}
+
+static
+ULONG
+UhciGetIsoAddress(IN PUSBPORT_SCATTER_GATHER_LIST SgList,
+                  IN ULONG Offset)
+{
+    PUSBPORT_SCATTER_GATHER_ELEMENT SgElement;
+    ULONG ix;
+
+    for (ix = 0; ix < SgList->SgElementCount; ix++)
+    {
+        SgElement = &SgList->SgElement[ix];
+
+        if (Offset >= SgElement->SgOffset &&
+            Offset - SgElement->SgOffset < SgElement->SgTransferLength)
+        {
+            ASSERT(SgElement->SgPhysicalAddress.HighPart == 0);
+            return SgElement->SgPhysicalAddress.LowPart + Offset - SgElement->SgOffset;
+        }
+    }
+
+    ASSERT(FALSE);
+    return 0;
+}
+
+/* A descriptor has one address, so a packet in two pages that are apart goes through a buffer of the endpoint */
 static
 BOOLEAN
-NTAPI
-UhciGetIsoPacketPhysicalAddress(IN PUSBPORT_SCATTER_GATHER_LIST SgList,
-                                IN ULONG Offset,
-                                IN ULONG RemainingLength,
-                                OUT PULONG PhysicalAddress,
-                                OUT PULONG ChunkLength)
+UhciIsIsoPacketApart(IN PUSBPORT_SCATTER_GATHER_LIST SgList,
+                     IN PUSBPORT_ISO_BLOCK_PACKET Packet)
 {
-    ULONG Index;
+    ULONG Address;
 
-    if (RemainingLength == 0)
-    {
-        *PhysicalAddress = 0;
-        *ChunkLength = 0;
-        return TRUE;
-    }
-
-    if (!SgList)
+    if (Packet->Length == 0)
         return FALSE;
 
-    for (Index = 0; Index < SgList->SgElementCount; Index++)
-    {
-        PUSBPORT_SCATTER_GATHER_ELEMENT SgElement;
-        ULONG ElementStart;
-        ULONG ElementEnd;
-        ULONG ElementOffset;
-
-        SgElement = &SgList->SgElement[Index];
-        ElementStart = SgElement->SgOffset;
-        ElementEnd = ElementStart + SgElement->SgTransferLength;
-
-        if (ElementEnd < ElementStart)
-            return FALSE;
-
-        if (Offset >= ElementStart && Offset < ElementEnd)
-        {
-            ElementOffset = Offset - ElementStart;
-            *PhysicalAddress = SgElement->SgPhysicalAddress.LowPart + ElementOffset;
-            *ChunkLength = ElementEnd - Offset;
-            if (*ChunkLength > RemainingLength)
-                *ChunkLength = RemainingLength;
-            return TRUE;
-        }
-    }
-
-    return FALSE;
-}
-
-static
-MPSTATUS
-NTAPI
-UhciMpStatusFromUsbdStatus(IN USBD_STATUS UsbdStatus)
-{
-    switch (UsbdStatus)
-    {
-        case USBD_STATUS_SUCCESS:
-            return MP_STATUS_SUCCESS;
-
-        case USBD_STATUS_INSUFFICIENT_RESOURCES:
-            return MP_STATUS_NO_RESOURCES;
-
-        case USBD_STATUS_NOT_SUPPORTED:
-            return MP_STATUS_NOT_SUPPORTED;
-
-        default:
-            return MP_STATUS_FAILURE;
-    }
+    Address = UhciGetIsoAddress(SgList, Packet->Offset);
+    return UhciGetIsoAddress(SgList, Packet->Offset + Packet->Length - 1) != Address + Packet->Length - 1;
 }
 
 static
 VOID
-NTAPI
-UhciReleaseIsoTransferTDs(IN PUHCI_EXTENSION UhciExtension,
-                          IN PUHCI_ENDPOINT UhciEndpoint,
-                          IN PUHCI_TRANSFER UhciTransfer,
-                          IN USBD_STATUS PacketStatus)
+UhciFreeIsoTD(IN PUHCI_ENDPOINT UhciEndpoint,
+              IN PUHCI_HCD_TD TD)
 {
-    PUHCI_HCD_TD TD;
-    PUHCI_HCD_TD PrevTD = NULL;
-    ULONG Index;
+    ULONG Bounce = TD->SetupPacket.wValue.W;
 
-    TD = UhciEndpoint->HeadTD;
+    ASSERT(!(TD->Flags & UHCI_HCD_TD_FLAG_IN_FRAME_LIST));
+    ASSERT(TD->Flags & UHCI_HCD_TD_FLAG_ALLOCATED);
+    ASSERT(TD->UhciTransfer->PendingTds != 0);
+    ASSERT(UhciEndpoint->AllocatedTDs != 0);
 
-    while (TD)
+    if (TD->Flags & UHCI_HCD_TD_FLAG_DATA_BUFFER)
     {
-        PUHCI_HCD_TD NextTD = TD->NextHcdTD;
-
-        if (TD->UhciTransfer == UhciTransfer)
-        {
-            ULONG PacketIndex;
-
-            UhciUnlinkIsoTDFromFrameList(UhciExtension, UhciEndpoint, TD);
-
-            PacketIndex = TD->SetupPacket.wIndex.W;
-            if (UhciTransfer->IsoBlock &&
-                PacketIndex < UhciTransfer->IsoBlock->NumberOfPackets &&
-                UhciTransfer->IsoBlock->Packets[PacketIndex].Status ==
-                USBD_STATUS_ISO_NOT_ACCESSED_BY_HW)
-            {
-                UhciTransfer->IsoBlock->Packets[PacketIndex].Status = PacketStatus;
-                UhciTransfer->IsoBlock->Packets[PacketIndex].ActualLength = 0;
-            }
-
-            if (PrevTD)
-                PrevTD->NextHcdTD = NextTD;
-            else
-                UhciEndpoint->HeadTD = NextTD;
-
-            if (UhciEndpoint->TailTD == TD)
-                UhciEndpoint->TailTD = PrevTD;
-
-            if (UhciEndpoint->AllocatedTDs)
-                UhciEndpoint->AllocatedTDs--;
-
-            if (UhciTransfer->PendingTds)
-                UhciTransfer->PendingTds--;
-
-            TD->HwTD.NextElement = 0;
-            TD->HwTD.ControlStatus.AsULONG = 0;
-            TD->HwTD.Token.AsULONG = 0;
-            TD->HwTD.Buffer = 0;
-            TD->NextHcdTD = NULL;
-            TD->UhciTransfer = NULL;
-            TD->Flags = 0;
-        }
-        else
-        {
-            PrevTD = TD;
-        }
-
-        TD = NextTD;
+        ASSERT(UhciEndpoint->IsoBounceInUse & (1 << Bounce));
+        UhciEndpoint->IsoBounceInUse &= ~(1 << Bounce);
     }
 
-    for (Index = 0; Index < UhciEndpoint->MaxTDs; Index++)
-    {
-        ULONG PacketIndex;
+    TD->UhciTransfer->PendingTds--;
+    UhciEndpoint->AllocatedTDs--;
 
-        TD = &UhciEndpoint->FirstTD[Index];
-        if (TD->UhciTransfer != UhciTransfer)
-            continue;
-
-        UhciUnlinkIsoTDFromFrameList(UhciExtension, UhciEndpoint, TD);
-
-        PacketIndex = TD->SetupPacket.wIndex.W;
-        if (UhciTransfer->IsoBlock &&
-            PacketIndex < UhciTransfer->IsoBlock->NumberOfPackets &&
-            UhciTransfer->IsoBlock->Packets[PacketIndex].Status ==
-            USBD_STATUS_ISO_NOT_ACCESSED_BY_HW)
-        {
-            UhciTransfer->IsoBlock->Packets[PacketIndex].Status = PacketStatus;
-            UhciTransfer->IsoBlock->Packets[PacketIndex].ActualLength = 0;
-        }
-
-        if (UhciEndpoint->AllocatedTDs)
-            UhciEndpoint->AllocatedTDs--;
-
-        if (UhciTransfer->PendingTds)
-            UhciTransfer->PendingTds--;
-
-        TD->HwTD.NextElement = 0;
-        TD->HwTD.ControlStatus.AsULONG = 0;
-        TD->HwTD.Token.AsULONG = 0;
-        TD->HwTD.Buffer = 0;
-        TD->NextHcdTD = NULL;
-        TD->UhciTransfer = NULL;
-        TD->Flags = 0;
-    }
+    TD->HwTD.ControlStatus.AsULONG = 0;
+    TD->NextHcdTD = NULL;
+    TD->UhciTransfer = NULL;
+    TD->Flags = 0;
 }
 
 VOID
@@ -349,40 +265,16 @@ UhciCleanupFrameListEntry(IN PUHCI_EXTENSION UhciExtension,
 
 VOID
 NTAPI
-UhciCleanupFrameList(IN PUHCI_EXTENSION UhciExtension,
-                     IN BOOLEAN IsAllEntries)
+UhciCleanupFrameList(IN PUHCI_EXTENSION UhciExtension)
 {
-    ULONG NewFrameNumber;
-    ULONG OldFrameNumber;
     ULONG ix;
 
-    DPRINT_UHCI("UhciCleanupFrameList: [%p] All - %x\n",
-                UhciExtension, IsAllEntries);
+    DPRINT_UHCI("UhciCleanupFrameList: [%p]\n", UhciExtension);
 
-    // LockFrameList with ISO support note.
-
-    NewFrameNumber = UhciGet32BitFrameNumber(UhciExtension);
-    OldFrameNumber = UhciExtension->FrameNumber;
-
-    if ((NewFrameNumber - OldFrameNumber) < UHCI_FRAME_LIST_MAX_ENTRIES &&
-        IsAllEntries == FALSE)
+    for (ix = 0; ix < UHCI_FRAME_LIST_MAX_ENTRIES; ++ix)
     {
-        for (ix = OldFrameNumber & UHCI_FRAME_LIST_INDEX_MASK;
-             ix != (NewFrameNumber & UHCI_FRAME_LIST_INDEX_MASK);
-             ix = (ix + 1) & UHCI_FRAME_LIST_INDEX_MASK)
-        {
-            UhciCleanupFrameListEntry(UhciExtension, ix);
-        }
+        UhciCleanupFrameListEntry(UhciExtension, ix);
     }
-    else
-    {
-        for (ix = 0; ix < UHCI_FRAME_LIST_MAX_ENTRIES; ++ix)
-        {
-            UhciCleanupFrameListEntry(UhciExtension, ix);
-        }
-    }
-
-    UhciExtension->FrameNumber = NewFrameNumber;
 }
 
 VOID
@@ -481,6 +373,17 @@ UhciOpenEndpoint(IN PVOID uhciExtension,
         BufferLength -= sizeof(UHCI_HCD_QH);
     }
 
+    else
+    {
+        ASSERT(BufferLength > UHCI_ISO_BOUNCE_COUNT * UHCI_ISO_BOUNCE_SIZE);
+
+        BufferLength -= UHCI_ISO_BOUNCE_COUNT * UHCI_ISO_BOUNCE_SIZE;
+
+        UhciEndpoint->IsoBounceVA = (PUCHAR)BufferVA + BufferLength;
+        UhciEndpoint->IsoBouncePA = BufferPA + BufferLength;
+        UhciEndpoint->IsoBounceInUse = 0;
+    }
+
     /* Initialize HCD Transfer Descriptors */
     TdCount = BufferLength / sizeof(UHCI_HCD_TD);
     UhciEndpoint->MaxTDs = TdCount;
@@ -550,7 +453,8 @@ UhciQueryEndpointRequirements(IN PVOID uhciExtension,
             TdCount = 2 * UHCI_MAX_ISO_TD_COUNT;
 
             EndpointRequirements->HeaderBufferSize = 0 + // Iso queue is have not Queue Heads
-                                                     TdCount * sizeof(UHCI_HCD_TD);
+                                                     TdCount * sizeof(UHCI_HCD_TD) +
+                                                     UHCI_ISO_BOUNCE_COUNT * UHCI_ISO_BOUNCE_SIZE;
 
             EndpointRequirements->MaxTransferSize = UHCI_MAX_ISO_TRANSFER_SIZE;
             break;
@@ -624,12 +528,10 @@ UhciCloseEndpoint(IN PVOID uhciExtension,
     if (UhciEndpoint->EndpointProperties.TransferType ==
         USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        for (Index = 0; Index < UhciEndpoint->MaxTDs; Index++)
-        {
-            TD = &UhciEndpoint->FirstTD[Index];
-            if (TD->Flags & UHCI_HCD_TD_FLAG_ALLOCATED)
-                UhciUnlinkIsoTDFromFrameList(UhciExtension, UhciEndpoint, TD);
-        }
+        for (TD = UhciEndpoint->HeadTD; TD; TD = TD->NextHcdTD)
+            UhciUnlinkFrameTD(UhciExtension, UhciGetIsoFrame(TD), TD);
+
+        UhciEndpoint->IsoBounceInUse = 0;
     }
 
     for (Index = 0; Index < UhciEndpoint->MaxTDs; Index++)
@@ -902,6 +804,8 @@ UhciInitializeSchedule(IN PUHCI_EXTENSION UhciExtension,
 
     PhysicalAddress = StaticBulkTdPA | UHCI_QH_ELEMENT_LINK_PTR_TD;
     UhciExtension->BulkQH->HwQH.NextElement = PhysicalAddress;
+
+    RtlZeroMemory(UhciExtension->FrameTD, sizeof(UhciExtension->FrameTD));
 
     /* Set Frame List pointers */
     for (Idx = 0; Idx < UHCI_FRAME_LIST_MAX_ENTRIES; Idx++)
@@ -1248,7 +1152,7 @@ NextProcess:
 
     if (HcStatus.HcProcessError)
     {
-        UhciCleanupFrameList(UhciExtension, TRUE);
+        UhciCleanupFrameList(UhciExtension);
 
         ScheduleError = UhciExtension->HcScheduleError;
         UhciExtension->HcScheduleError = ScheduleError + 1;
@@ -1263,14 +1167,6 @@ NextProcess:
             Command.Run = 1;
             WRITE_PORT_USHORT(CommandReg, Command.AsUSHORT);
         }
-    }
-    else if (HcStatus.Interrupt && UhciExtension->ExtensionLock)
-    {
-        DPRINT1("UhciInterruptService: [%p] HcStatus %X\n",
-                UhciExtension,
-                HcStatus.AsUSHORT);
-
-        UhciCleanupFrameList(UhciExtension, FALSE);
     }
 
     return Result;
@@ -1600,12 +1496,6 @@ UhciControlTransfer(IN PUHCI_EXTENSION UhciExtension,
     {
         InterlockedDecrement(&UhciEndpoint->EndpointLock);
 
-        if (UhciEndpoint->EndpointProperties.TransferType ==
-            USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-        {
-            InterlockedDecrement(&UhciExtension->ExtensionLock);
-        }
-
         DPRINT("UhciControlTransfer: end MP_STATUS_FAILURE\n");
         return MP_STATUS_FAILURE;
     }
@@ -1829,12 +1719,6 @@ UhciSubmitTransfer(IN PVOID uhciExtension,
 
     TransferType = UhciEndpoint->EndpointProperties.TransferType;
 
-    if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS &&
-        InterlockedIncrement(&UhciExtension->ExtensionLock) == 1)
-    {
-        UhciExtension->FrameNumber = UhciGet32BitFrameNumber(UhciExtension);
-    }
-
     RtlZeroMemory(UhciTransfer, sizeof(UHCI_TRANSFER));
 
     UhciTransfer->TransferParameters = TransferParameters;
@@ -1863,9 +1747,6 @@ UhciSubmitTransfer(IN PVOID uhciExtension,
     DPRINT1("UhciSubmitTransfer: Error TransferType - %x\n", TransferType);
 
     InterlockedDecrement(&UhciEndpoint->EndpointLock);
-
-    if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-        InterlockedDecrement(&UhciExtension->ExtensionLock);
 
     return MP_STATUS_NOT_SUPPORTED;
 }
@@ -1996,17 +1877,64 @@ UhciProcessDoneNonIsoTD(IN PUHCI_EXTENSION UhciExtension,
     {
         InterlockedDecrement(&UhciEndpoint->EndpointLock);
 
-        if (UhciEndpoint->EndpointProperties.TransferType ==
-            USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-        {
-            InterlockedDecrement(&UhciExtension->ExtensionLock);
-        }
-
         RegPacket.UsbPortCompleteTransfer(UhciExtension,
                                           UhciEndpoint,
                                           TransferParameters,
                                           UhciTransfer->USBDStatus,
                                           UhciTransfer->TransferLen);
+    }
+}
+
+static
+VOID
+UhciFillIsoTD(IN PUHCI_ENDPOINT UhciEndpoint,
+              IN PUHCI_HCD_TD TD,
+              IN PUSBPORT_ISO_BLOCK IsoBlock)
+{
+    PUSBPORT_ENDPOINT_PROPERTIES Properties = &UhciEndpoint->EndpointProperties;
+    PUSBPORT_ISO_BLOCK_PACKET Packet = &IsoBlock->Packets[TD->SetupPacket.wIndex.W];
+    BOOLEAN IsInput = Properties->Direction != USBPORT_TRANSFER_DIRECTION_OUT;
+    ULONG Bounce;
+
+    ASSERT(Packet->Length <= UHCI_ISO_BOUNCE_SIZE);
+
+    TD->HwTD.ControlStatus.AsULONG = 0;
+    TD->HwTD.ControlStatus.Status = UHCI_TD_STS_ACTIVE;
+    TD->HwTD.ControlStatus.IsochronousType = 1;
+    TD->HwTD.ControlStatus.ActualLength = UHCI_TD_LENGTH_NULL;
+
+    TD->HwTD.Token.AsULONG = 0;
+    TD->HwTD.Token.Endpoint = Properties->EndpointAddress;
+    TD->HwTD.Token.DeviceAddress = Properties->DeviceAddress;
+    TD->HwTD.Token.PIDCode = IsInput ? UHCI_TD_PID_IN : UHCI_TD_PID_OUT;
+    TD->HwTD.Token.DataToggle = UHCI_TD_PID_DATA0;
+    TD->HwTD.Token.MaximumLength = Packet->Length ? Packet->Length - 1 : UHCI_TD_LENGTH_NULL;
+
+    if (Packet->Length == 0)
+    {
+        TD->HwTD.Buffer = UhciEndpoint->IsoBouncePA;
+        return;
+    }
+
+    if (!UhciIsIsoPacketApart(IsoBlock->SgList, Packet))
+    {
+        TD->HwTD.Buffer = UhciGetIsoAddress(IsoBlock->SgList, Packet->Offset);
+        return;
+    }
+
+    for (Bounce = 0; UhciEndpoint->IsoBounceInUse & (1 << Bounce); Bounce++);
+    ASSERT(Bounce < UHCI_ISO_BOUNCE_COUNT);
+
+    UhciEndpoint->IsoBounceInUse |= 1 << Bounce;
+    TD->SetupPacket.wValue.W = (USHORT)Bounce;
+    TD->Flags |= UHCI_HCD_TD_FLAG_DATA_BUFFER;
+    TD->HwTD.Buffer = UhciEndpoint->IsoBouncePA + Bounce * UHCI_ISO_BOUNCE_SIZE;
+
+    if (!IsInput)
+    {
+        RtlCopyMemory(UhciEndpoint->IsoBounceVA + Bounce * UHCI_ISO_BOUNCE_SIZE,
+                      (PUCHAR)IsoBlock->SgList->MappedSystemVa + Packet->Offset,
+                      Packet->Length);
     }
 }
 
@@ -2021,177 +1949,120 @@ UhciIsochTransfer(IN PVOID ehciExtension,
     PUHCI_EXTENSION UhciExtension = ehciExtension;
     PUHCI_ENDPOINT UhciEndpoint = ehciEndpoint;
     PUHCI_TRANSFER UhciTransfer = ehciTransfer;
-    PUSBPORT_SCATTER_GATHER_LIST SgList;
     PUHCI_HCD_TD FirstTD = NULL;
     PUHCI_HCD_TD LastTD = NULL;
-    ULONG PacketIndex;
+    PUHCI_HCD_TD TD;
+    ULONG BounceCount = 0;
     ULONG CurrentFrame;
     ULONG StartFrame;
-    ULONG MaxIsoPacketSize;
-    UCHAR PIDCode;
-    USHORT DeviceSpeed;
-    USHORT EndpointAddress;
-    USHORT DeviceAddress;
+    ULONG ix;
+    BOOLEAN IsQueued;
 
-    if (!UhciExtension || !UhciEndpoint || !TransferParameters ||
-        !UhciTransfer || !IsoBlock || IsoBlock->NumberOfPackets == 0)
+    ASSERT(UhciEndpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS);
+    ASSERT(IsoBlock->NumberOfPackets != 0);
+    ASSERT((UhciEndpoint->HeadTD == NULL) == (UhciEndpoint->TailTD == NULL));
+
+    IsQueued = UhciEndpoint->HeadTD != NULL;
+
+    if (IsoBlock->NumberOfPackets > UHCI_MAX_ISO_TD_COUNT)
     {
-        return MP_STATUS_ERROR;
+        DPRINT1("UhciIsochTransfer: %lu packets are too many\n", IsoBlock->NumberOfPackets);
+        return MP_STATUS_FAILURE;
     }
 
-    if (IsoBlock->NumberOfPackets > UHCI_MAX_ISO_TD_COUNT ||
-        (UhciEndpoint->MaxTDs - UhciEndpoint->AllocatedTDs) <
-        IsoBlock->NumberOfPackets)
+    for (ix = 0; ix < IsoBlock->NumberOfPackets; ix++)
     {
-        return MP_STATUS_NO_RESOURCES;
+        if (IsoBlock->Packets[ix].Length > min(UhciEndpoint->EndpointProperties.TotalMaxPacketSize, UHCI_ISO_BOUNCE_SIZE))
+        {
+            DPRINT1("UhciIsochTransfer: packet %lu has %lu bytes\n", ix, IsoBlock->Packets[ix].Length);
+            return MP_STATUS_FAILURE;
+        }
+
+        if (UhciIsIsoPacketApart(IsoBlock->SgList, &IsoBlock->Packets[ix]))
+            BounceCount++;
     }
 
-    RtlZeroMemory(UhciTransfer, sizeof(UHCI_TRANSFER));
-    UhciTransfer->TransferParameters = TransferParameters;
-    UhciTransfer->UhciEndpoint = UhciEndpoint;
-    UhciTransfer->USBDStatus = USBD_STATUS_SUCCESS;
-    UhciTransfer->IsoBlock = IsoBlock;
-
-    SgList = IsoBlock->SgList;
-    EndpointAddress = UhciEndpoint->EndpointProperties.EndpointAddress;
-    DeviceAddress = UhciEndpoint->EndpointProperties.DeviceAddress;
-    DeviceSpeed = UhciEndpoint->EndpointProperties.DeviceSpeed;
-    MaxIsoPacketSize = UhciEndpoint->EndpointProperties.TotalMaxPacketSize;
-    if (MaxIsoPacketSize == 0 ||
-        MaxIsoPacketSize > (UHCI_TD_VALID_LENGTH + 1))
+    if (BounceCount > UHCI_ISO_BOUNCE_COUNT ||
+        (BounceCount != 0 && !IsoBlock->SgList->MappedSystemVa))
     {
-        MaxIsoPacketSize = UHCI_TD_VALID_LENGTH + 1;
+        DPRINT1("UhciIsochTransfer: %lu packets are in two pages\n", BounceCount);
+        return MP_STATUS_FAILURE;
     }
 
-    PIDCode = (TransferParameters->TransferFlags & USBD_TRANSFER_DIRECTION_IN) ?
-              UHCI_TD_PID_IN : UHCI_TD_PID_OUT;
+    for (ix = 0; ix < UHCI_ISO_BOUNCE_COUNT; ix++)
+    {
+        if (UhciEndpoint->IsoBounceInUse & (1 << ix))
+            BounceCount++;
+    }
 
-    InterlockedIncrement(&UhciEndpoint->EndpointLock);
-    if (InterlockedIncrement(&UhciExtension->ExtensionLock) == 1)
-        UhciExtension->FrameNumber = UhciGet32BitFrameNumber(UhciExtension);
+    if (BounceCount > UHCI_ISO_BOUNCE_COUNT ||
+        IsoBlock->NumberOfPackets > UhciEndpoint->MaxTDs - UhciEndpoint->AllocatedTDs)
+    {
+        return IsQueued ? MP_STATUS_NO_RESOURCES : MP_STATUS_FAILURE;
+    }
 
     CurrentFrame = UhciGet32BitFrameNumber(UhciExtension);
+
     if (IsoBlock->TransferFlags & USBD_START_ISO_TRANSFER_ASAP)
     {
         StartFrame = CurrentFrame + 2;
-        IsoBlock->StartFrame = StartFrame;
+
+        if (IsQueued && !UhciIsIsoFrameOver(StartFrame, UhciEndpoint->NextIsoFrame))
+            StartFrame = UhciEndpoint->NextIsoFrame;
     }
     else
     {
         StartFrame = IsoBlock->StartFrame;
-        if (UhciFrameHasPassed(CurrentFrame, StartFrame) &&
-            StartFrame != CurrentFrame)
+
+        if (StartFrame - CurrentFrame - 1 >= UHCI_FRAME_LIST_MAX_ENTRIES ||
+            (IsQueued && StartFrame != UhciEndpoint->NextIsoFrame && !UhciIsIsoFrameOver(StartFrame, UhciEndpoint->NextIsoFrame)))
         {
-            /* Caller supplied a frame in the past. */
-            UhciTransfer->USBDStatus = USBD_STATUS_BAD_START_FRAME;
-            goto Failure;
+            DPRINT1("UhciIsochTransfer: start frame %lx is out of reach at %lx\n", StartFrame, CurrentFrame);
+            return MP_STATUS_FAILURE;
         }
     }
 
-    if ((StartFrame - CurrentFrame) >= UHCI_FRAME_LIST_MAX_ENTRIES)
+    if (StartFrame + IsoBlock->NumberOfPackets - CurrentFrame >= UHCI_FRAME_LIST_MAX_ENTRIES)
+        return IsQueued ? MP_STATUS_NO_RESOURCES : MP_STATUS_FAILURE;
+
+    IsoBlock->StartFrame = StartFrame;
+    UhciEndpoint->NextIsoFrame = StartFrame + IsoBlock->NumberOfPackets;
+
+    RtlZeroMemory(UhciTransfer, sizeof(UHCI_TRANSFER));
+
+    UhciTransfer->TransferParameters = TransferParameters;
+    UhciTransfer->UhciEndpoint = UhciEndpoint;
+    UhciTransfer->USBDStatus = USBD_STATUS_SUCCESS;
+    UhciTransfer->IsoBlock = IsoBlock;
+    UhciTransfer->PendingTds = IsoBlock->NumberOfPackets;
+
+    InterlockedIncrement(&UhciEndpoint->EndpointLock);
+
+    for (ix = 0; ix < IsoBlock->NumberOfPackets; ix++)
     {
-        UhciTransfer->USBDStatus = USBD_STATUS_BAD_START_FRAME;
-        goto Failure;
+        TD = UhciAllocateTD(UhciExtension, UhciEndpoint);
+        ASSERT(TD != NULL);
+        ASSERT(TD->UhciTransfer == NULL);
+
+        TD->Flags |= UHCI_HCD_TD_FLAG_PROCESSED;
+        TD->UhciTransfer = UhciTransfer;
+        TD->SetupPacket.wIndex.W = (USHORT)ix;
+        TD->NextHcdTD = NULL;
+
+        UhciFillIsoTD(UhciEndpoint, TD, IsoBlock);
+
+        if (LastTD)
+            LastTD->NextHcdTD = TD;
+        else
+            FirstTD = TD;
+
+        LastTD = TD;
     }
 
-    for (PacketIndex = 0; PacketIndex < IsoBlock->NumberOfPackets; PacketIndex++)
-    {
-        PUSBPORT_ISO_BLOCK_PACKET Packet;
-        PUHCI_HCD_TD PacketFirstTD = NULL;
-        PUHCI_HCD_TD PacketLastTD = NULL;
-        ULONG PacketOffset;
-        ULONG PacketRemaining;
-        ULONG FrameIndex;
+    LastTD->HwTD.ControlStatus.InterruptOnComplete = 1;
 
-        Packet = &IsoBlock->Packets[PacketIndex];
-        PacketOffset = Packet->Offset;
-        PacketRemaining = Packet->Length;
-
-        do
-        {
-            ULONG PhysicalAddress;
-            ULONG ChunkLength;
-            PUHCI_HCD_TD TD;
-
-            if (!UhciGetIsoPacketPhysicalAddress(SgList,
-                                                 PacketOffset,
-                                                 PacketRemaining,
-                                                 &PhysicalAddress,
-                                                 &ChunkLength))
-            {
-                UhciTransfer->USBDStatus = USBD_STATUS_INVALID_PARAMETER;
-                goto Failure;
-            }
-
-            if (ChunkLength > MaxIsoPacketSize)
-                ChunkLength = MaxIsoPacketSize;
-
-            TD = UhciAllocateTD(UhciExtension, UhciEndpoint);
-            if (!TD)
-            {
-                UhciTransfer->USBDStatus = USBD_STATUS_INSUFFICIENT_RESOURCES;
-                goto Failure;
-            }
-
-            UhciTransfer->PendingTds++;
-
-            TD->HwTD.NextElement = UHCI_TD_LINK_PTR_TERMINATE;
-            TD->HwTD.Buffer = PhysicalAddress;
-            TD->HwTD.ControlStatus.AsULONG = 0;
-            TD->HwTD.ControlStatus.Status = UHCI_TD_STS_ACTIVE;
-            TD->HwTD.ControlStatus.IsochronousType = 1;
-            TD->HwTD.ControlStatus.LowSpeedDevice = (DeviceSpeed == UsbLowSpeed);
-            TD->HwTD.ControlStatus.ActualLength = UHCI_TD_LENGTH_NULL;
-
-            TD->HwTD.Token.AsULONG = 0;
-            TD->HwTD.Token.Endpoint = EndpointAddress;
-            TD->HwTD.Token.DeviceAddress = DeviceAddress;
-            TD->HwTD.Token.PIDCode = PIDCode;
-            TD->HwTD.Token.DataToggle = UHCI_TD_PID_DATA0;
-            TD->HwTD.Token.MaximumLength = (ChunkLength == 0) ?
-                                           UHCI_TD_LENGTH_NULL :
-                                           ChunkLength - 1;
-
-            TD->UhciTransfer = UhciTransfer;
-            TD->SetupPacket.wIndex.W = (USHORT)PacketIndex;
-            TD->Flags |= UHCI_HCD_TD_FLAG_PROCESSED;
-
-            if (PacketLastTD)
-            {
-                PacketLastTD->HwTD.NextElement =
-                    TD->PhysicalAddress & UHCI_TD_LINK_POINTER_MASK;
-                PacketLastTD->NextHcdTD = TD;
-            }
-            else
-            {
-                PacketFirstTD = TD;
-            }
-
-            if (LastTD)
-                LastTD->NextHcdTD = TD;
-            else
-                FirstTD = TD;
-
-            PacketLastTD = TD;
-            LastTD = TD;
-
-            PacketOffset += ChunkLength;
-            PacketRemaining -= ChunkLength;
-        }
-        while (PacketRemaining);
-
-        FrameIndex = (StartFrame + PacketIndex) & UHCI_FRAME_LIST_INDEX_MASK;
-        PacketLastTD->HwTD.NextElement =
-            UhciExtension->HcResourcesVA->FrameList[FrameIndex];
-        UhciExtension->HcResourcesVA->FrameList[FrameIndex] =
-            PacketFirstTD->PhysicalAddress | UHCI_FRAME_LIST_POINTER_TD;
-    }
-
-    if (LastTD)
-    {
-        LastTD->HwTD.ControlStatus.InterruptOnComplete = 1;
-        LastTD->NextHcdTD = NULL;
-    }
+    for (TD = FirstTD; TD; TD = TD->NextHcdTD)
+        UhciLinkFrameTD(UhciExtension, UhciGetIsoFrame(TD), TD);
 
     if (UhciEndpoint->TailTD)
         UhciEndpoint->TailTD->NextHcdTD = FirstTD;
@@ -2201,17 +2072,6 @@ UhciIsochTransfer(IN PVOID ehciExtension,
     UhciEndpoint->TailTD = LastTD;
 
     return MP_STATUS_SUCCESS;
-
-Failure:
-    UhciReleaseIsoTransferTDs(UhciExtension,
-                              UhciEndpoint,
-                              UhciTransfer,
-                              UhciTransfer->USBDStatus);
-
-    InterlockedDecrement(&UhciEndpoint->EndpointLock);
-    InterlockedDecrement(&UhciExtension->ExtensionLock);
-
-    return UhciMpStatusFromUsbdStatus(UhciTransfer->USBDStatus);
 }
 
 VOID
@@ -2220,10 +2080,33 @@ UhciAbortIsoTransfer(IN PUHCI_EXTENSION UhciExtension,
                      IN PUHCI_ENDPOINT UhciEndpoint,
                      IN PUHCI_TRANSFER UhciTransfer)
 {
-    UhciReleaseIsoTransferTDs(UhciExtension,
-                              UhciEndpoint,
-                              UhciTransfer,
-                              USBD_STATUS_CANCELED);
+    PUHCI_HCD_TD PrevTD = NULL;
+    PUHCI_HCD_TD NextTD;
+    PUHCI_HCD_TD TD;
+
+    for (TD = UhciEndpoint->HeadTD; TD; TD = NextTD)
+    {
+        NextTD = TD->NextHcdTD;
+
+        if (TD->UhciTransfer != UhciTransfer)
+        {
+            PrevTD = TD;
+            continue;
+        }
+
+        if (PrevTD)
+            PrevTD->NextHcdTD = NextTD;
+        else
+            UhciEndpoint->HeadTD = NextTD;
+
+        if (UhciEndpoint->TailTD == TD)
+            UhciEndpoint->TailTD = PrevTD;
+
+        UhciUnlinkFrameTD(UhciExtension, UhciGetIsoFrame(TD), TD);
+        UhciFreeIsoTD(UhciEndpoint, TD);
+    }
+
+    ASSERT(UhciTransfer->PendingTds == 0);
 }
 
 VOID
@@ -2346,11 +2229,11 @@ UhciAbortTransfer(IN PVOID uhciExtension,
 
     if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        InterlockedDecrement(&UhciExtension->ExtensionLock);
-
         UhciAbortIsoTransfer(UhciExtension,
                              UhciEndpoint,
                              UhciTransfer);
+
+        *CompletedLength = UhciTransfer->TransferLen;
     }
 
     if (TransferType == USBPORT_TRANSFER_TYPE_CONTROL ||
@@ -2381,6 +2264,9 @@ UhciGetEndpointState(IN PVOID uhciExtension,
     {
         if (UhciEndpoint->Flags & UHCI_ENDPOINT_FLAG_REMOVE)
             return USBPORT_ENDPOINT_REMOVE;
+
+        if (UhciEndpoint->Flags & UHCI_ENDPOINT_FLAG_PAUSED)
+            return USBPORT_ENDPOINT_PAUSED;
 
         return USBPORT_ENDPOINT_ACTIVE;
     }
@@ -2485,6 +2371,45 @@ UhciUnlinkQH(IN PUHCI_EXTENSION UhciExtension,
     QH->QhFlags &= ~UHCI_HCD_QH_FLAG_ACTIVE;
 }
 
+static
+VOID
+UhciSetIsoEndpointState(IN PUHCI_EXTENSION UhciExtension,
+                        IN PUHCI_ENDPOINT UhciEndpoint,
+                        IN ULONG EndpointState)
+{
+    PUHCI_HCD_TD TD;
+    ULONG CurrentFrame;
+    ULONG Frame;
+
+    ASSERT(EndpointState == USBPORT_ENDPOINT_ACTIVE ||
+           EndpointState == USBPORT_ENDPOINT_PAUSED ||
+           EndpointState == USBPORT_ENDPOINT_REMOVE);
+
+    CurrentFrame = UhciGet32BitFrameNumber(UhciExtension);
+
+    for (TD = UhciEndpoint->HeadTD; TD; TD = TD->NextHcdTD)
+    {
+        Frame = UhciGetIsoFrame(TD);
+
+        if (EndpointState != USBPORT_ENDPOINT_ACTIVE)
+        {
+            UhciUnlinkFrameTD(UhciExtension, Frame, TD);
+        }
+        else if (!(TD->Flags & UHCI_HCD_TD_FLAG_IN_FRAME_LIST) &&
+                 !UhciIsIsoFrameOver(CurrentFrame + 2, Frame))
+        {
+            UhciLinkFrameTD(UhciExtension, Frame, TD);
+        }
+    }
+
+    if (EndpointState == USBPORT_ENDPOINT_ACTIVE)
+        UhciEndpoint->Flags &= ~UHCI_ENDPOINT_FLAG_PAUSED;
+    else if (EndpointState == USBPORT_ENDPOINT_PAUSED)
+        UhciEndpoint->Flags |= UHCI_ENDPOINT_FLAG_PAUSED;
+    else
+        UhciEndpoint->Flags |= UHCI_ENDPOINT_FLAG_REMOVE;
+}
+
 VOID
 NTAPI
 UhciSetEndpointState(IN PVOID uhciExtension,
@@ -2506,8 +2431,7 @@ UhciSetEndpointState(IN PVOID uhciExtension,
 
     if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        if (EndpointState == USBPORT_ENDPOINT_REMOVE)
-            UhciEndpoint->Flags |= UHCI_ENDPOINT_FLAG_REMOVE;
+        UhciSetIsoEndpointState(UhciExtension, UhciEndpoint, EndpointState);
         return;
     }
 
@@ -2621,106 +2545,100 @@ UhciSetEndpointStatus(IN PVOID uhciExtension,
     }
 }
 
+static
+VOID
+UhciCompleteIsoPacket(IN PUHCI_EXTENSION UhciExtension,
+                      IN PUHCI_ENDPOINT UhciEndpoint,
+                      IN PUHCI_HCD_TD TD,
+                      IN UHCI_CONTROL_STATUS ControlStatus)
+{
+    PUHCI_TRANSFER UhciTransfer = TD->UhciTransfer;
+    PUSBPORT_ISO_BLOCK IsoBlock = UhciTransfer->IsoBlock;
+    PUSBPORT_ISO_BLOCK_PACKET Packet = &IsoBlock->Packets[TD->SetupPacket.wIndex.W];
+
+    ASSERT(Packet->ActualLength == 0);
+
+    /* The controller did not come to this packet: it keeps the status it has */
+    if (ControlStatus.Status & UHCI_TD_STS_ACTIVE)
+        return;
+
+    if (ControlStatus.Status & (UHCI_TD_STS_STALLED |
+                                UHCI_TD_STS_DATA_BUFFER_ERROR |
+                                UHCI_TD_STS_BABBLE_DETECTED |
+                                UHCI_TD_STS_TIMEOUT_CRC_ERROR |
+                                UHCI_TD_STS_BITSTUFF_ERROR))
+    {
+        Packet->Status = UhciGetErrorFromTD(UhciExtension, TD);
+        return;
+    }
+
+    Packet->Status = USBD_STATUS_SUCCESS;
+
+    if (ControlStatus.ActualLength != UHCI_TD_LENGTH_NULL)
+        Packet->ActualLength = min(ControlStatus.ActualLength + 1, Packet->Length);
+
+    UhciTransfer->TransferLen += Packet->ActualLength;
+
+    if ((TD->Flags & UHCI_HCD_TD_FLAG_DATA_BUFFER) &&
+        UhciEndpoint->EndpointProperties.Direction != USBPORT_TRANSFER_DIRECTION_OUT)
+    {
+        RtlCopyMemory((PUCHAR)IsoBlock->SgList->MappedSystemVa + Packet->Offset,
+                      UhciEndpoint->IsoBounceVA + TD->SetupPacket.wValue.W * UHCI_ISO_BOUNCE_SIZE,
+                      Packet->ActualLength);
+    }
+}
+
 VOID
 NTAPI
 UhciPollIsoEndpoint(IN PUHCI_EXTENSION UhciExtension,
                     IN PUHCI_ENDPOINT UhciEndpoint)
 {
+    PUHCI_TRANSFER UhciTransfer;
     PUHCI_HCD_TD TD;
+    UHCI_CONTROL_STATUS ControlStatus;
     ULONG CurrentFrame;
+    ULONG Frame;
+
+    if (!UhciEndpoint->HeadTD)
+        return;
 
     CurrentFrame = UhciGet32BitFrameNumber(UhciExtension);
-    TD = UhciEndpoint->HeadTD;
 
-    while (TD)
+    while ((TD = UhciEndpoint->HeadTD) != NULL)
     {
-        PUHCI_TRANSFER UhciTransfer;
-        PUSBPORT_ISO_BLOCK IsoBlock;
-        PUSBPORT_ISO_BLOCK_PACKET Packet;
-        PUHCI_HCD_TD NextTD;
-        ULONG PacketIndex;
-        ULONG ScheduledFrame;
-        USBD_STATUS PacketStatus;
-        ULONG TransferedLen;
-
         UhciTransfer = TD->UhciTransfer;
-        if (!UhciTransfer || !UhciTransfer->IsoBlock)
-            break;
+        Frame = UhciGetIsoFrame(TD);
 
-        IsoBlock = UhciTransfer->IsoBlock;
-        PacketIndex = TD->SetupPacket.wIndex.W;
-        if (PacketIndex >= IsoBlock->NumberOfPackets)
-            break;
+        ControlStatus.AsULONG = *(volatile ULONG *)&TD->HwTD.ControlStatus.AsULONG;
 
-        ScheduledFrame = IsoBlock->StartFrame + PacketIndex;
-        if ((TD->HwTD.ControlStatus.Status & UHCI_TD_STS_ACTIVE) &&
-            !UhciFrameHasPassed(CurrentFrame, ScheduledFrame))
+        if ((ControlStatus.Status & UHCI_TD_STS_ACTIVE) &&
+            !UhciIsIsoFrameOver(CurrentFrame, Frame))
         {
             break;
         }
 
-        NextTD = TD->NextHcdTD;
-        Packet = &IsoBlock->Packets[PacketIndex];
-        TransferedLen = 0;
+        KeMemoryBarrier();
 
-        if (TD->HwTD.ControlStatus.Status & UHCI_TD_STS_ACTIVE)
+        UhciEndpoint->HeadTD = TD->NextHcdTD;
+        if (!UhciEndpoint->HeadTD)
         {
-            PacketStatus = USBD_STATUS_ISO_NOT_ACCESSED_BY_HW;
-        }
-        else
-        {
-            PacketStatus = UhciGetErrorFromTD(UhciExtension, TD);
-            if (PacketStatus == USBD_STATUS_SUCCESS &&
-                TD->HwTD.ControlStatus.ActualLength != UHCI_TD_LENGTH_NULL)
-            {
-                TransferedLen = TD->HwTD.ControlStatus.ActualLength + 1;
-            }
-        }
-
-        if (USBD_SUCCESS(PacketStatus))
-        {
-            if (Packet->Status == USBD_STATUS_ISO_NOT_ACCESSED_BY_HW)
-                Packet->Status = USBD_STATUS_SUCCESS;
-            Packet->ActualLength += TransferedLen;
-            UhciTransfer->TransferLen += TransferedLen;
-        }
-        else
-        {
-            Packet->Status = PacketStatus;
-        }
-
-        UhciUnlinkIsoTDFromFrameList(UhciExtension, UhciEndpoint, TD);
-
-        UhciEndpoint->HeadTD = NextTD;
-        if (UhciEndpoint->TailTD == TD)
+            ASSERT(UhciEndpoint->TailTD == TD);
             UhciEndpoint->TailTD = NULL;
+        }
 
-        if (UhciEndpoint->AllocatedTDs)
-            UhciEndpoint->AllocatedTDs--;
-
-        TD->HwTD.NextElement = 0;
-        TD->HwTD.ControlStatus.AsULONG = 0;
-        TD->HwTD.Token.AsULONG = 0;
-        TD->HwTD.Buffer = 0;
-        TD->NextHcdTD = NULL;
-        TD->UhciTransfer = NULL;
-        TD->Flags = 0;
-
-        if (UhciTransfer->PendingTds)
-            UhciTransfer->PendingTds--;
+        UhciUnlinkFrameTD(UhciExtension, Frame, TD);
+        UhciCompleteIsoPacket(UhciExtension, UhciEndpoint, TD, ControlStatus);
+        UhciFreeIsoTD(UhciEndpoint, TD);
 
         if (UhciTransfer->PendingTds == 0)
         {
             InterlockedDecrement(&UhciEndpoint->EndpointLock);
-            InterlockedDecrement(&UhciExtension->ExtensionLock);
 
             RegPacket.UsbPortCompleteIsoTransfer(UhciExtension,
                                                  UhciEndpoint,
                                                  UhciTransfer->TransferParameters,
                                                  UhciTransfer->TransferLen);
         }
-
-        TD = UhciEndpoint->HeadTD;
     }
 }
 
@@ -3097,9 +3015,12 @@ UhciGet32BitFrameNumber(IN PVOID uhciExtension)
     USHORT Fn; // FrameNumber
     ULONG Hp; // FrameHighPart
 
+    /* The interrupt may update the high part at any time: with the older one the number is right, as in UhciUpdateCounter */
+    Hp = *(volatile ULONG *)&UhciExtension->FrameHighPart;
+    KeMemoryBarrier();
+
     Fn = READ_PORT_USHORT(&UhciExtension->BaseRegister->FrameNumber);
     Fn &= UHCI_FRNUM_FRAME_MASK;
-    Hp = UhciExtension->FrameHighPart;
 
     Uhci32BitFrame = Hp;
     Uhci32BitFrame += ((USHORT)Hp ^ Fn) & UHCI_FRNUM_OVERFLOW_LIST;
@@ -3116,13 +3037,11 @@ NTAPI
 UhciInterruptNextSOF(IN PVOID uhciExtension)
 {
     PUHCI_EXTENSION UhciExtension = uhciExtension;
-    PUHCI_HC_RESOURCES UhciResources;
     ULONG CurrentFrame;
     PUHCI_HCD_TD SOF_HcdTDs;
     ULONG ix;
     ULONG NextFrame;
     ULONG SofFrame;
-    ULONG Idx;
 
     DPRINT_UHCI("UhciInterruptNextSOF: ...\n");
 
@@ -3140,17 +3059,13 @@ UhciInterruptNextSOF(IN PVOID uhciExtension)
 
         if (SofFrame < CurrentFrame)
         {
+            UhciUnlinkFrameTD(UhciExtension, SofFrame, SOF_HcdTDs);
+
             SOF_HcdTDs->Frame = NextFrame;
             SOF_HcdTDs->Flags |= UHCI_HCD_TD_FLAG_GOOD_FRAME;
 
             /* Insert SOF_HcdTD (InterruptOnComplete = TRUE) in Frame List */
-            UhciResources = UhciExtension->HcResourcesVA;
-            Idx = SOF_HcdTDs->Frame & UHCI_FRAME_LIST_INDEX_MASK;
-
-            InterlockedExchange((PLONG)&SOF_HcdTDs->HwTD.NextElement,
-                                UhciResources->FrameList[Idx]);
-
-            UhciResources->FrameList[Idx] = SOF_HcdTDs->PhysicalAddress;
+            UhciLinkFrameTD(UhciExtension, NextFrame, SOF_HcdTDs);
             break;
         }
 
@@ -3166,6 +3081,7 @@ UhciInterruptNextSOF(IN PVOID uhciExtension)
             (SOF_HcdTDs->Frame < CurrentFrame ||
              (SOF_HcdTDs->Frame - CurrentFrame) > UHCI_FRAME_LIST_MAX_ENTRIES))
         {
+            UhciUnlinkFrameTD(UhciExtension, SOF_HcdTDs->Frame, SOF_HcdTDs);
             SOF_HcdTDs->Frame = 0;
         }
     }
@@ -3230,7 +3146,6 @@ UhciPollController(IN PVOID uhciExtension)
 
     if (!(UhciExtension->Flags & UHCI_EXTENSION_FLAG_SUSPENDED))
     {
-        UhciCleanupFrameList(UhciExtension, FALSE);
         UhciUpdateCounter(UhciExtension);
         RegPacket.UsbPortInvalidateRootHub(UhciExtension);
         return;
@@ -3309,7 +3224,6 @@ UhciResetController(IN PVOID uhciExtension)
 
     WRITE_PORT_UCHAR(&BaseRegister->SOF_Modify, UhciExtension->SOF_Modify);
 
-    UhciExtension->FrameNumber = 0;
     UhciExtension->FrameHighPart = 0;
     UhciExtension->HcScheduleError = 0;
     UhciExtension->Flags &= ~UHCI_EXTENSION_FLAG_SUSPENDED;

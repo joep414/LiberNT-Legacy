@@ -25,6 +25,8 @@ extern USBPORT_REGISTRATION_PACKET RegPacket;
 #define UHCI_MAX_BULK_TRANSFER_SIZE        0x1000
 //#define UHCI_MAX_BULK_TRANSFER_SIZE        0x10000 // Hack for testing w/o Split Transfers
 #define UHCI_MAX_ISO_TD_COUNT              256
+#define UHCI_ISO_BOUNCE_COUNT              (UHCI_MAX_ISO_TRANSFER_SIZE / PAGE_SIZE)
+#define UHCI_ISO_BOUNCE_SIZE               1024
 #define UHCI_MAX_INTERRUPT_TD_COUNT        8
 
 /* Host Controller Driver Transfer Descriptor (HCD TD) */
@@ -34,6 +36,7 @@ extern USBPORT_REGISTRATION_PACKET RegPacket;
 #define UHCI_HCD_TD_FLAG_NOT_ACCESSED  0x00000010
 #define UHCI_HCD_TD_FLAG_DATA_BUFFER   0x00000020
 #define UHCI_HCD_TD_FLAG_GOOD_FRAME    0x00000040
+#define UHCI_HCD_TD_FLAG_IN_FRAME_LIST 0x00000080
 #define UHCI_HCD_TD_FLAG_CONTROLL      0x00000400
 #define UHCI_HCD_TD_FLAG_STALLED_SETUP 0x00000800
 
@@ -60,10 +63,11 @@ typedef struct _UHCI_HCD_TD {
 #endif
   } DUMMYUNIONNAME;
   LIST_ENTRY TdLink;
+  struct _UHCI_HCD_TD * NextFrameTD;
 #if !defined(_M_X64)
-  ULONG Padded[4];
+  ULONG Padded[3];
 #else
-  ULONG Padded[15];
+  ULONG Padded[13];
 #endif
 } UHCI_HCD_TD, *PUHCI_HCD_TD;
 
@@ -104,6 +108,7 @@ C_ASSERT(sizeof(UHCI_HCD_QH) == 0x40);
 #define UHCI_ENDPOINT_FLAG_RESERVED         2
 #define UHCI_ENDPOINT_FLAG_CONTROL_OR_ISO   4
 #define UHCI_ENDPOINT_FLAG_REMOVE           8
+#define UHCI_ENDPOINT_FLAG_PAUSED           16
 
 /* UHCI Endpoint follows USBPORT Endpoint */
 typedef struct _UHCI_ENDPOINT {
@@ -119,6 +124,10 @@ typedef struct _UHCI_ENDPOINT {
   ULONG AllocTdCounter;
   LIST_ENTRY ListTDs;
   BOOL DataToggle;
+  ULONG NextIsoFrame;
+  PUCHAR IsoBounceVA;
+  ULONG IsoBouncePA;
+  ULONG IsoBounceInUse;
 } UHCI_ENDPOINT, *PUHCI_ENDPOINT;
 
 /* UHCI Transfer follows USBPORT Transfer */
@@ -163,7 +172,7 @@ typedef struct _UHCI_EXTENSION {
   PUHCI_HCD_QH BulkTailQH;
   PUHCI_HCD_TD StaticTD;
   PUHCI_HCD_TD SOF_HcdTDs; // pointer to array StaticSofTD[UHCI_MAX_STATIC_SOF_TDS]
-  ULONG FrameNumber;
+  PUHCI_HCD_TD FrameTD[UHCI_FRAME_LIST_MAX_ENTRIES]; // what the driver put in each frame, first to last
   ULONG FrameHighPart;
   ULONG Flags;
   LONG LockFrameList;
@@ -171,7 +180,6 @@ typedef struct _UHCI_EXTENSION {
   ULONG ResetChangePortMask;
   ULONG SuspendChangePortMask;
   ULONG HcScheduleError;
-  LONG ExtensionLock;
   UHCI_USB_STATUS StatusMask;
   UHCI_USB_STATUS HcStatus;
   UCHAR SOF_Modify;
