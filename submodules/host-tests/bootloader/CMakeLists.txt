@@ -182,6 +182,7 @@ host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_
 host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 host_c_test(NAME bootloader.boot_video_uefi SOURCE t_boot_video_uefi.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
+host_c_test(NAME bootloader.frame_buffer_pixel_size SOURCE t_frame_buffer_pixel_size.c COMPONENT bootlib)
 
 find_program(BOOTLOADER_ARM_CLANG NAMES clang)
 find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)

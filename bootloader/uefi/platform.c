@@ -339,6 +339,20 @@ FwGetLinearGop(
     return Gop;
 }
 
+/* UEFI 2.10 section 12.9.2: the highest bit of all masks gives the size of a pixel */
+static
+BOOLEAN
+FwHasFullPixels(
+    _In_ EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info)
+{
+    EFI_PIXEL_BITMASK* Masks = &Info->PixelInformation;
+
+    if (Info->PixelFormat != PixelBitMask)
+        return Info->PixelFormat < PixelBltOnly;
+
+    return ((Masks->RedMask | Masks->GreenMask | Masks->BlueMask | Masks->ReservedMask) >> (FW_COLOR_BITS - 8)) != 0;
+}
+
 static
 BOOLEAN
 FwGetPreferredSize(
@@ -379,6 +393,41 @@ FwGetPreferredSize(
     return (Timing[0] != 0 || Timing[1] != 0) && *Width != 0 && *Height != 0;
 }
 
+static
+VOID
+FwSetGopSize(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
+    _In_ UINT32 Width,
+    _In_ UINT32 Height)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
+    PFW_GOP_TRANSFORM Transform;
+    UINTN InfoSize;
+    UINT32 Mode, Previous = ConsoleGop->Mode->Mode;
+    BOOLEAN Matches = FALSE;
+
+    for (Mode = 0; Mode < ConsoleGop->Mode->MaxMode && !Matches; Mode++)
+    {
+        Info = NULL;
+        if (EFI_ERROR(ConsoleGop->QueryMode(ConsoleGop, Mode, &InfoSize, &Info)) || !Info)
+            continue;
+        Matches = Info->HorizontalResolution == Width &&
+                  Info->VerticalResolution == Height &&
+                  FwHasFullPixels(Info);
+        BootServices->FreePool(Info);
+        if (!Matches)
+            continue;
+        if (EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)) ||
+            !FwGetLinearGop(ConsoleGop, &Transform) ||
+            (ULONGLONG)ConsoleGop->Mode->Info->HorizontalResolution * ConsoleGop->Mode->Info->VerticalResolution *
+            (FW_COLOR_BITS / 8) > ConsoleGop->Mode->FrameBufferSize)
+        {
+            ConsoleGop->SetMode(ConsoleGop, Previous);
+        }
+    }
+}
+
 /* Firmware can start a monitor below its own size, and a display without a driver keeps the mode it is handed. */
 static
 VOID
@@ -386,13 +435,11 @@ FwRaiseGopMode(
     _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop)
 {
     EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
-    PFW_GOP_TRANSFORM Transform;
     EFI_HANDLE* Handles = NULL;
-    UINTN HandleCount = 0, InfoSize, i;
-    UINT32 Width, Height, Mode, Previous;
-    BOOLEAN Preferred = FALSE, Matches = FALSE;
+    UINTN HandleCount = 0, i;
+    UINT32 Width, Height;
+    BOOLEAN Preferred = FALSE;
 
     if (!ConsoleGop->Mode ||
         !ConsoleGop->Mode->Info ||
@@ -421,26 +468,7 @@ FwRaiseGopMode(
         return;
     }
 
-    Previous = ConsoleGop->Mode->Mode;
-    for (Mode = 0; Mode < ConsoleGop->Mode->MaxMode && !Matches; Mode++)
-    {
-        Info = NULL;
-        if (EFI_ERROR(ConsoleGop->QueryMode(ConsoleGop, Mode, &InfoSize, &Info)) || !Info)
-            continue;
-        Matches = Info->HorizontalResolution == Width &&
-                  Info->VerticalResolution == Height &&
-                  Info->PixelFormat < PixelBltOnly;
-        BootServices->FreePool(Info);
-        if (!Matches)
-            continue;
-        if (EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)) ||
-            !FwGetLinearGop(ConsoleGop, &Transform) ||
-            (ULONGLONG)ConsoleGop->Mode->Info->HorizontalResolution * ConsoleGop->Mode->Info->VerticalResolution *
-            (FW_COLOR_BITS / 8) > ConsoleGop->Mode->FrameBufferSize)
-        {
-            ConsoleGop->SetMode(ConsoleGop, Previous);
-        }
-    }
+    FwSetGopSize(ConsoleGop, Width, Height);
 }
 
 static
@@ -459,11 +487,22 @@ FwDescribeGop(
         return FALSE;
 
     FwRaiseGopMode(ConsoleGop);
+    Info = ConsoleGop->Mode->Info;
+    if (!Transform && !FwHasFullPixels(Info))
+        FwSetGopSize(ConsoleGop, Info->HorizontalResolution, Info->VerticalResolution);
+
     Gop = FwGetLinearGop(ConsoleGop, &Transform);
     if (!Gop)
         return FALSE;
 
+    /* Firmware can leave the unused byte of a 32-bit pixel out of the masks, but not out of the frame buffer. */
     Info = Gop->Mode->Info;
+    if (!FwHasFullPixels(Info) &&
+        (ULONGLONG)Info->PixelsPerScanLine * Info->VerticalResolution * (FW_COLOR_BITS / 8) > Gop->Mode->FrameBufferSize)
+    {
+        return FALSE;
+    }
+
     RtlZeroMemory(Data, sizeof(*Data));
 
     switch (Info->PixelFormat)
