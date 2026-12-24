@@ -5,6 +5,7 @@ list(APPEND SOURCE
     EncoderParameters.c
     FontFamilyLookup.c
     FontFamilyName.c
+    PenUnit.c
     SourceCopyLines.c
     testlist.c)
 

@@ -170,6 +170,10 @@ GpStatus WINGDIPAPI GdipCreatePen2(GpBrush *brush, REAL width, GpUnit unit,
 
     if(!pen || !brush)
         return InvalidParameter;
+#ifdef __LIBERNT__
+    if (unit == UnitDisplay || (UINT)unit > UnitMillimeter)
+        return InvalidParameter;
+#endif
 
     gp_pen = calloc(1, sizeof(GpPen));
     if(!gp_pen) return OutOfMemory;
@@ -188,11 +192,13 @@ GpStatus WINGDIPAPI GdipCreatePen2(GpBrush *brush, REAL width, GpUnit unit,
     gp_pen->compound_array_size = 0;
     GdipSetMatrixElements(&gp_pen->transform, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
 
+#ifndef __LIBERNT__
     if(!((gp_pen->unit == UnitWorld) || (gp_pen->unit == UnitPixel))) {
         FIXME("UnitWorld, UnitPixel only supported units\n");
         free(gp_pen);
         return NotImplemented;
     }
+#endif
 
     GdipCloneBrush(brush, &clone_brush);
     gp_pen->brush = clone_brush;
@@ -783,6 +789,20 @@ GpStatus WINGDIPAPI GdipSetPenStartCap(GpPen *pen, GpLineCap cap)
 
     return Ok;
 }
+
+#ifdef __LIBERNT__
+GpStatus WINGDIPAPI GdipSetPenUnit(GpPen *pen, GpUnit unit)
+{
+    TRACE("(%p, %d)\n", pen, unit);
+
+    if (!pen || unit == UnitDisplay || (UINT)unit > UnitMillimeter)
+        return InvalidParameter;
+
+    pen->unit = unit;
+
+    return Ok;
+}
+#endif
 
 GpStatus WINGDIPAPI GdipSetPenWidth(GpPen *pen, REAL width)
 {
