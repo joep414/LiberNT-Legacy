@@ -466,7 +466,9 @@ public:
         if (bRebuildImages)
         {
             ClearImageList();
-            m_ImageList = CreateStartOrbImageList(ShellScaleForDpi(m_bModernTaskbar ? 42 : 20), m_bWhiteLogo);
+            if (m_bModernTaskbar)
+                CreateOrbSources(ShellScaleForDpi(42));
+            m_ImageList = CreateStartOrbImageList(ShellScaleForDpi(m_bModernTaskbar ? 42 : 20), m_bWhiteLogo, m_OrbSource);
             if (m_ImageList)
             {
                 const INT Margin = ShellScaleForDpi(1);
@@ -475,10 +477,12 @@ public:
                                         BUTTON_IMAGELIST_ALIGN_CENTER};
                 SendMessageW(BCM_SETIMAGELIST, 0, (LPARAM)&bil);
                 m_bOrbIcon = TRUE;
-                if (m_bModernTaskbar)
-                    CreateOrbSources(ShellScaleForDpi(42));
             }
-            else if (!m_bModernTaskbar)
+            else if (m_bModernTaskbar)
+            {
+                ClearOrbSources();
+            }
+            else
             {
                 m_ImageList = ImageList_LoadImageW(hExplorerInstance,
                                                    MAKEINTRESOURCEW(IDB_START),

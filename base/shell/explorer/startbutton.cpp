@@ -95,8 +95,51 @@ static BOOL GetStartOrbDib(HBITMAP Bitmap, DIBSECTION *Dib)
            GetObjectW(Bitmap, sizeof(*Dib), Dib) == sizeof(*Dib) &&
            Dib->dsBm.bmBits &&
            Dib->dsBm.bmBitsPixel == 32 &&
-           Dib->dsBmih.biHeight < 0 &&
            Dib->dsBm.bmWidth == Dib->dsBm.bmHeight;
+}
+
+static HBITMAP ShrinkStartOrbBitmap(HBITMAP Source, INT Size)
+{
+    DIBSECTION Dib;
+    if (Size <= 0 || !GetStartOrbDib(Source, &Dib) || Dib.dsBm.bmWidth < Size || Dib.dsBm.bmWidth % Size)
+        return NULL;
+
+    BITMAPINFO Info = {};
+    Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    Info.bmiHeader.biWidth = Size;
+    Info.bmiHeader.biHeight = -Size;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    BYTE *Bits;
+    HBITMAP Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    if (!Bitmap)
+        return NULL;
+
+    const INT Sub = Dib.dsBm.bmWidth / Size;
+    const UINT Samples = Sub * Sub;
+    for (INT y = 0; y < Size; ++y)
+    {
+        for (INT x = 0; x < Size; ++x, Bits += 4)
+        {
+            ULONGLONG Sum[3] = {};
+            UINT Alpha = 0;
+            for (INT j = 0; j < Sub; ++j)
+            {
+                const BYTE *Pixel = (const BYTE *)Dib.dsBm.bmBits + (y * Sub + j) * Dib.dsBm.bmWidthBytes + x * Sub * 4;
+                for (INT i = 0; i < Sub; ++i, Pixel += 4)
+                {
+                    for (INT c = 0; c < 3; ++c)
+                        Sum[c] += Pixel[c] * Pixel[3];
+                    Alpha += Pixel[3];
+                }
+            }
+            for (INT c = 0; c < 3; ++c)
+                Bits[c] = Alpha ? (BYTE)((Sum[c] + Alpha / 2) / Alpha) : 0;
+            Bits[3] = (BYTE)((Alpha + Samples / 2) / Samples);
+        }
+    }
+    return Bitmap;
 }
 
 INT GetStartOrbExtent(HBITMAP Bitmap)
@@ -194,38 +237,38 @@ BOOL DrawStartOrbBitmap(HDC hdc, HBITMAP Source, INT x, INT y, INT Size, double 
     return Ret;
 }
 
-HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White)
+HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White, const HBITMAP *Sources)
 {
     if (Size <= 0 || Size > 4096)
         return NULL;
 
+    static const UINT Resources[] = { IDI_STARTORB, IDI_STARTORB_HOVER, IDI_STARTORB_PRESSED };
     /* BUTTON_IMAGELIST uses the PBS_* state order, including disabled/focused. */
-    static const UINT Resources[] =
-    {
-        IDI_STARTORB,
-        IDI_STARTORB_HOVER,
-        IDI_STARTORB_PRESSED,
-        IDI_STARTORB,
-        IDI_STARTORB
-    };
+    static const BYTE States[] = { 0, 1, 2, 0, 0 };
     HIMAGELIST ImageList = ImageList_Create(Size, Size, ILC_COLOR32 | ILC_MASK,
-                                          _countof(Resources), 1);
+                                          _countof(States), 1);
     if (!ImageList)
         return NULL;
 
+    HBITMAP Images[_countof(Resources)] = {};
     UINT State;
-    for (State = 0; State < _countof(Resources); ++State)
+    for (State = 0; State < _countof(States); ++State)
     {
-        HBITMAP Bitmap = CreateStartOrbBitmap(Size, Resources[State], White);
-        if (!Bitmap)
-            break;
-        INT Index = ImageList_Add(ImageList, Bitmap, NULL);
-        DeleteObject(Bitmap);
-        if (Index != (INT)State)
+        const UINT Image = States[State];
+        if (!Images[Image] && Sources && Sources[Image])
+            Images[Image] = ShrinkStartOrbBitmap(Sources[Image], Size);
+        if (!Images[Image])
+            Images[Image] = CreateStartOrbBitmap(Size, Resources[Image], White);
+        if (!Images[Image] || ImageList_Add(ImageList, Images[Image], NULL) != (INT)State)
             break;
     }
+    for (UINT i = 0; i < _countof(Images); ++i)
+    {
+        if (Images[i])
+            DeleteObject(Images[i]);
+    }
 
-    if (State == _countof(Resources))
+    if (State == _countof(States))
         return ImageList;
 
     /* A single image is valid for every button state; a partial list is not. */
