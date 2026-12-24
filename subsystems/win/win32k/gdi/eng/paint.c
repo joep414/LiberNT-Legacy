@@ -66,6 +66,11 @@ EngPaint(
     /* Sanity check */
     NT_ASSERT(!ROP4_USES_SOURCE(rop4));
 
+    /* A solid brush has no background, so only the foreground ROP applies.
+       Drivers do not accelerate a ROP4 that asks for a mask. */
+    if (ROP4_USES_MASK(rop4) && pbo != NULL && pbo->iSolidColor != 0xFFFFFFFF)
+        rop4 = ROP4_FROM_INDEX(rop4 & 0xFF);
+
     /* Forward the call to Eng/DrvBitBlt */
     return IntEngBitBlt(pso,
                         NULL,

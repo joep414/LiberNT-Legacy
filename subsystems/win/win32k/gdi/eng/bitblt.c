@@ -360,6 +360,14 @@ NtGdiEngBitBlt(
     return FALSE;
 }
 
+/* TRUE for a surface whose bits only the driver can reach */
+static BOOLEAN
+IntEngHasNoBits(
+    _In_ const SURFOBJ *pso)
+{
+    return pso->iType != STYPE_BITMAP && (pso->pvScan0 == NULL || pso->lDelta == 0);
+}
+
 /*
  * @implemented
  */
@@ -398,6 +406,9 @@ EngBitBlt(
     LONG               lTmp;
     BOOLEAN            bTopToBottom, bLeftToRight;
     POINTL             MaskPoint, MaskPt;
+    INTENG_ENTER_LEAVE EnterLeaveSource, EnterLeaveDest;
+    BOOLEAN            bCopiedSource = FALSE, bCopiedDest = FALSE;
+    POINTL             ptlOutput = {0, 0};
 
     UsesSource = ROP4_USES_SOURCE(rop4);
     UsesMask = ROP4_USES_MASK(rop4);
@@ -565,9 +576,40 @@ EngBitBlt(
         }
     }
 
-    IntEngSynchronizeSurface(OutputObj, &OutputRect);
-    if (UsesSource)
+    /* A driver may hand back an operation on a surface that it manages itself.
+       Work on copies of the affected areas then; DrvCopyBits moves the bits. */
+    if (UsesSource && IntEngHasNoBits(psoSrc))
+    {
+        if (!IntEngEnter(&EnterLeaveSource, psoSrc, &InputRect, TRUE, &Pt, &InputObj))
+            return FALSE;
+
+        bCopiedSource = TRUE;
+        InputPoint.x += Pt.x;
+        InputPoint.y += Pt.y;
+    }
+    else if (UsesSource)
+    {
         IntEngSynchronizeSurface(InputObj, &InputRect);
+    }
+
+    if (IntEngHasNoBits(psoTrg))
+    {
+        if (!IntEngEnter(&EnterLeaveDest, psoTrg, &OutputRect, FALSE, &ptlOutput, &OutputObj))
+        {
+            if (bCopiedSource)
+                IntEngLeave(&EnterLeaveSource);
+            return FALSE;
+        }
+
+        bCopiedDest = TRUE;
+        AdjustedBrushOrigin.x += ptlOutput.x;
+        AdjustedBrushOrigin.y += ptlOutput.y;
+    }
+    else
+    {
+        IntEngSynchronizeSurface(OutputObj, &OutputRect);
+    }
+
     if (UsesMask)
         IntEngSynchronizeSurface(psoMask, NULL);
 
@@ -592,6 +634,7 @@ EngBitBlt(
     {
         case DC_TRIVIAL:
             /* Fix up OutputRect here */
+            RECTL_vOffsetRect(&OutputRect, ptlOutput.x, ptlOutput.y);
             if (bLeftToRight)
             {
                 lTmp = OutputRect.left;
@@ -636,6 +679,7 @@ EngBitBlt(
                 Pt.y = InputPoint.y + CombinedRect.top - OutputRect.top;
                 MaskPt.x = MaskPoint.x + CombinedRect.left - OutputRect.left;
                 MaskPt.y = MaskPoint.y + CombinedRect.top - OutputRect.top;
+                RECTL_vOffsetRect(&CombinedRect, ptlOutput.x, ptlOutput.y);
                 Ret = (*BltRectFunc)(OutputObj,
                                      InputObj,
                                      psoMask,
@@ -692,6 +736,7 @@ EngBitBlt(
                         Pt.y = InputPoint.y + CombinedRect.top - OutputRect.top;
                         MaskPt.x = MaskPoint.x + CombinedRect.left - OutputRect.left;
                         MaskPt.y = MaskPoint.y + CombinedRect.top - OutputRect.top;
+                        RECTL_vOffsetRect(&CombinedRect, ptlOutput.x, ptlOutput.y);
                         Ret = (*BltRectFunc)(OutputObj,
                                              InputObj,
                                              psoMask,
@@ -708,6 +753,11 @@ EngBitBlt(
             while (EnumMore);
             break;
     }
+
+    if (bCopiedDest)
+        Ret = IntEngLeave(&EnterLeaveDest) && Ret;
+    if (bCopiedSource)
+        IntEngLeave(&EnterLeaveSource);
 
     return Ret;
 }
