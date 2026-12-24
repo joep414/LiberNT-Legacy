@@ -17,13 +17,15 @@ add_executable(taskmgr_apitest
     small_layout.c
     small_screen.c
     testlist.c
+    tree_list.cpp
     volume_size.c
     wheel_scroll.c
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/controls.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/icons.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/menu.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/render.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/theme.cpp)
+    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/theme.cpp
+    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/treelist.cpp)
 
 target_include_directories(taskmgr_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/taskmgr)
 set_module_type(taskmgr_apitest win32cui)

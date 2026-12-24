@@ -45,11 +45,15 @@ struct TreeList
     BOOL vHot, hHot;
     BOOL tracking;
 
+    /* What the rows and the header show on the screen, 0 when unknown */
+    Vec<ULONG> shown;
+    ULONG shownHeader;
+
     TreeList() : hwnd(NULL), owner(NULL), dblHeader(FALSE), rowH(0), headerH(0),
                  scrollY(0), scrollX(0), wheelRemainder(0), hotRow(-1), selKey(0), sortCol(-1),
                  sortDesc(TRUE), focus(FALSE), resizeCol(-1), resizeStartX(0),
                  resizeStartW(0), userSized(FALSE), hotHeader(-1), vDrag(FALSE), hDrag(FALSE),
-                 dragOff(0), vHot(FALSE), hHot(FALSE), tracking(FALSE)
+                 dragOff(0), vHot(FALSE), hHot(FALSE), tracking(FALSE), shownHeader(0)
     { emptyText[0] = 0; }
 };
 
@@ -157,7 +161,110 @@ static void InvalidateRow(TreeList* t, int idx)
                 body.top + idx * t->rowH - t->scrollY,
                 body.right,
                 body.top + (idx + 1) * t->rowH - t->scrollY };
-    InvalidateRect(t->hwnd, &rr, FALSE);
+    if (IntersectRect(&rr, &rr, &body))
+        InvalidateRect(t->hwnd, &rr, FALSE);
+}
+
+/* Covers everything PaintRow reads */
+static ULONG RowSignature(TreeList* t, int idx)
+{
+    const TLRow& row = t->rows[idx];
+    ULONG hash = MIX_SEED;
+    WCHAR text[192];
+
+    hash = MixValue(hash, row.kind);
+    hash = MixValue(hash, row.depth);
+    hash = MixValue(hash, row.expandable);
+    hash = MixValue(hash, row.expanded);
+    hash = MixValue(hash, row.key == t->selKey);
+    hash = MixValue(hash, idx == t->hotRow);
+    if (t->owner && row.kind == TLR_GROUP)
+    {
+        text[0] = 0;
+        t->owner->TLCellText(row.data, -1, text, 128);
+        hash = MixText(hash, text);
+    }
+    else if (t->owner)
+    {
+        for (int i = 0; i < t->cols.n; i++)
+        {
+            const TLColumn& c = t->cols[i];
+            double heat = (c.flags & TLC_HEAT) ? t->owner->TLCellHeat(row.data, c.id) : -1.0;
+            COLORREF color = 0;
+
+            text[0] = 0;
+            t->owner->TLCellText(row.data, c.id, text, _countof(text));
+            hash = MixText(hash, text);
+            if (heat >= 0)
+            {
+                hash = MixValue(hash, t->owner->TLCellHeatBackground(row.data, c.id, heat));
+                hash = MixValue(hash, t->owner->TLCellHeatText(row.data, c.id, heat));
+            }
+            if (i)
+            {
+                hash = MixValue(hash, t->owner->TLStatusGlyph(row.data, c.id, &color));
+                hash = MixValue(hash, color);
+            }
+        }
+        text[0] = 0;
+        t->owner->TLSecondaryText(row.data, text, 128);
+        hash = MixText(hash, text);
+        hash = MixValue(hash, t->owner->TLRowIcon(row.data));
+        hash = MixValue(hash, t->owner->TLRowGlyph(row.data));
+    }
+    return hash ? hash : 1;
+}
+
+/* Covers what PaintHeader reads from the owner */
+static ULONG HeaderSignature(TreeList* t)
+{
+    ULONG hash = MIX_SEED;
+
+    for (int i = 0; t->owner && i < t->cols.n; i++)
+    {
+        const TLColumn& c = t->cols[i];
+        WCHAR text[64] = L"";
+        double heat;
+
+        if (!(c.flags & TLC_HEAT))
+            continue;
+        heat = t->owner->TLHeaderHeat(c.id);
+        t->owner->TLHeaderValue(c.id, text, _countof(text));
+        hash = MixText(hash, text);
+        hash = MixValue(hash, heat >= 0 ? HeatBg(heat) : CLR_NONE);
+        hash = MixValue(hash, heat >= 0 ? HeatText(heat) : CLR_NONE);
+    }
+    return hash ? hash : 1;
+}
+
+static void InvalidateChanged(TreeList* t)
+{
+    RECT body;
+    int height = VisRowsArea(t, &body);
+
+    for (int i = t->scrollY / t->rowH; i < t->rows.n && i * t->rowH - t->scrollY < height; i++)
+    {
+        if (i >= t->shown.n || t->shown[i] != RowSignature(t, i))
+            InvalidateRow(t, i);
+    }
+    if (t->shownHeader != HeaderSignature(t))
+    {
+        RECT header = { body.left, 0, body.right, body.top };
+        InvalidateRect(t->hwnd, &header, FALSE);
+    }
+}
+
+/* A part that is only painted in part must still show what it showed before */
+static void NoteShown(ULONG* shown, ULONG signature, HRGN update, const RECT& part)
+{
+    HRGN rest = update ? CreateRectRgnIndirect(&part) : NULL;
+
+    if (rest && CombineRgn(rest, rest, update, RGN_DIFF) == NULLREGION)
+        *shown = signature;
+    else if (*shown != signature)
+        *shown = 0;
+    if (rest)
+        DeleteObject(rest);
 }
 
 static int SelIdx(TreeList* t)
@@ -401,11 +508,10 @@ static void PaintRow(TreeList* t, HDC dc, int idx, int* xs, int* ws, const RECT&
     }
 }
 
-static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint)
+static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint, HRGN update)
 {
     RECT rc;
     GetClientRect(t->hwnd, &rc);
-    FillRect32(dc, rcPaint, g_t.listBg);
 
     int xs[TL_MAX_COLS], ws[TL_MAX_COLS];
     if (t->cols.n > 32) return;
@@ -422,13 +528,24 @@ static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint)
     {
         int first = (t->scrollY + dirtyBody.top - body.top) / t->rowH;
         int y = body.top + first * t->rowH - t->scrollY;
+        while (t->shown.n < t->rows.n && t->shown.Push(0)) {}
         for (int i = first; i < t->rows.n; i++)
         {
-            RECT rr = { rc.left, y, rc.right, y + t->rowH };
+            RECT rr = { rc.left, y, rc.right, y + t->rowH }, seen;
             if (rr.top >= dirtyBody.bottom || rr.top >= body.bottom) break;
-            if (rr.bottom > dirtyBody.top)
+            if (IntersectRect(&seen, &rr, &body) && (!update || RectInRegion(update, &seen)))
+            {
+                FillRect32(dc, rr, g_t.listBg);
                 PaintRow(t, dc, i, xs, ws, rr);
+                if (i < t->shown.n)
+                    NoteShown(&t->shown[i], RowSignature(t, i), update, seen);
+            }
             y += t->rowH;
+        }
+        if (y < dirtyBody.bottom)
+        {
+            RECT rest = { dirtyBody.left, y, dirtyBody.right, dirtyBody.bottom };
+            FillRect32(dc, rest, g_t.listBg);
         }
 
         /* column separators (over rows, subtle) */
@@ -452,8 +569,11 @@ static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint)
     /* header (painted last, opaque) */
     RECT header = { rc.left, rc.top, rc.right, rc.top + t->headerH };
     RECT dirtyHeader;
-    if (IntersectRect(&dirtyHeader, &header, &rcPaint))
+    if (IntersectRect(&dirtyHeader, &header, &rcPaint) && (!update || RectInRegion(update, &header)))
+    {
         PaintHeader(t, dc, xs, ws, rc);
+        NoteShown(&t->shownHeader, HeaderSignature(t), update, header);
+    }
 
     /* scrollbars */
     RECT th;
@@ -577,12 +697,20 @@ static LRESULT CALLBACK TLProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
+        HRGN update = CreateRectRgn(0, 0, 0, 0);
+        if (update && GetUpdateRgn(hwnd, update, FALSE) <= NULLREGION)
+        {
+            DeleteObject(update);
+            update = NULL;
+        }
         HDC hdc = BeginPaint(hwnd, &ps);
         BufPaint bp;
         HDC dc = bp.Begin(hdc, &ps.rcPaint);
-        TLPaint(t, dc, ps.rcPaint);
+        TLPaint(t, dc, ps.rcPaint, update);
         bp.End();
         EndPaint(hwnd, &ps);
+        if (update)
+            DeleteObject(update);
         return 0;
     }
 
@@ -979,12 +1107,16 @@ void TL_SetColumns(HWND h, const TLColumn* cols, int n)
 void TL_SetRows(HWND h, const TLRow* rows, int n)
 {
     TreeList* t = TL(h);
+    int count = t->rows.n, scrollX = t->scrollX, scrollY = t->scrollY;
     t->rows.Clear();
     for (int i = 0; i < n; i++)
         t->rows.Push(rows[i]);
     ClampScroll(t);
     if (t->hotRow >= t->rows.n) t->hotRow = -1;
-    InvalidateRect(h, NULL, FALSE);
+    if (count != t->rows.n || scrollX != t->scrollX || scrollY != t->scrollY)
+        InvalidateRect(h, NULL, FALSE);
+    else
+        InvalidateChanged(t);
 }
 
 void TL_Refresh(HWND h)
