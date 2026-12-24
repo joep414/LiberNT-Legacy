@@ -900,15 +900,16 @@ CD_DrawCaptionGlyph(HDC dc, const RECT *Box, UINT Kind, INT Scale, HBRUSH Brush,
             INT te = CD_MAX(1, (g + 3) / 10);
             INT sub = CD_MAX(4, (g * 6) / 10);
             INT shift = CD_MAX(2, (g - sub) / 2);
+            INT drop = CD_MAX(shift, CD_MIN(2 * te + 1, g - sub));
             INT bx, by, fx, fy;
 
             s = sub + shift;
             ox = Box->left + (w - s) / 2;
-            oy = Box->top + (h - s) / 2;
+            oy = Box->top + (h - sub - drop) / 2;
             bx = ox + shift;
             by = oy;
             fx = ox;
-            fy = oy + shift;
+            fy = oy + drop;
 
             CD_FillSolidRect(dc, bx, by, sub, 2 * te, Brush);
             CD_FillSolidRect(dc, bx, by + sub - te, sub, te, Brush);

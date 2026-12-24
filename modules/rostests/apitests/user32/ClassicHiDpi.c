@@ -156,6 +156,52 @@ TestClassicVectorControls(BOOL Classic)
     DeleteDC(MemDc);
 }
 
+/* The restore glyph shows two windows: the title of the back one, the title of the front one and its bottom line */
+static void
+TestRestoreGlyph(void)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 64, -64, 1, 32, BI_RGB } };
+    COLORREF Text = GetSysColor(COLOR_BTNTEXT);
+    HDC Dc = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    DWORD *Bits = NULL;
+    INT Height;
+
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (VOID **)&Bits, NULL, 0);
+    ok(Bitmap != NULL && Bits != NULL, "CreateDIBSection failed\n");
+    if (!Bitmap || !Bits)
+    {
+        DeleteDC(Dc);
+        return;
+    }
+    Old = SelectObject(Dc, Bitmap);
+    for (Height = 14; Height <= 60; Height += 2)
+    {
+        RECT Rect = { 0, 0, Height + 2, Height };
+        UINT Lines = 0;
+        INT y;
+        BOOL Inside = FALSE;
+
+        ok(DrawFrameControl(Dc, &Rect, DFC_CAPTION, DFCS_CAPTIONRESTORE), "Height %d: DrawFrameControl failed\n", Height);
+        GdiFlush();
+        for (y = 0; y < Height; y++)
+        {
+            DWORD Pixel = Bits[y * 64 + (Height + 2) / 2];
+            BOOL Set = RGB((Pixel >> 16) & 0xFF, (Pixel >> 8) & 0xFF, Pixel & 0xFF) == Text;
+
+            ok(!Set || (y >= 2 && y < Height - 2), "Height %d: the glyph covers the button edge at row %d\n", Height, y);
+            if (Set && !Inside)
+                Lines++;
+            Inside = Set;
+        }
+        ok(Lines == 3, "Height %d: %u lines down the middle of the restore glyph, expected 3\n", Height, Lines);
+    }
+    SelectObject(Dc, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+}
+
 START_TEST(ClassicHiDpi)
 {
     HMODULE User32 = GetModuleHandleW(L"user32.dll");
@@ -206,6 +252,7 @@ START_TEST(ClassicHiDpi)
     }
 
     TestClassicVectorControls(Classic);
+    TestRestoreGlyph();
 
     if (UxTheme)
         FreeLibrary(UxTheme);

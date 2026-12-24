@@ -10859,7 +10859,6 @@ RenderClassic(PCWSTR Output)
     HGDIOBJ Old = SelectObject(Memory, Bitmap);
     HTHEME Theme = OpenThemeData(NULL, L"BUTTON");
     char Line[128];
-    BOOL Smoothing = FALSE;
     HWND Window;
     RECT Rect;
 
@@ -10892,9 +10891,6 @@ RenderClassic(PCWSTR Output)
               Metrics.iCaptionWidth, Metrics.iCaptionHeight, Metrics.iMenuHeight, Metrics.lfCaptionFont.lfHeight,
               Metrics.lfCaptionFont.lfWeight, Metrics.lfCaptionFont.lfFaceName);
     WriteLine(File, Line);
-    /* The button glyphs are text, and the recorded ones were drawn without smoothing */
-    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &Smoothing, 0);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, FALSE, NULL, 0);
     for (UINT Index = 0; Index < _countof(Buttons); Index++)
     {
         SetRect(&Rect, 0, 0, 18, 16);
@@ -10905,7 +10901,6 @@ RenderClassic(PCWSTR Output)
         wsprintfA(Line, "caption %u %08lx\n", Buttons[Index], Hash);
         WriteLine(File, Line);
     }
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, Smoothing, NULL, 0);
     SetRect(&Rect, 0, 0, 200, 120);
     FillRect(Memory, &Rect, GetSysColorBrush(COLOR_BTNFACE));
     SetRect(&Rect, 10, 10, 90, 50);
