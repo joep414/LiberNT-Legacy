@@ -269,25 +269,40 @@ PALETTE_GetObject(PPALETTE ppal, INT cbCount, LPLOGBRUSH lpBuffer)
     return sizeof(WORD);
 }
 
+#define SQUARES4(n)   (n) * (n), ((n) + 1) * ((n) + 1), ((n) + 2) * ((n) + 2), ((n) + 3) * ((n) + 3)
+#define SQUARES16(n)  SQUARES4(n), SQUARES4((n) + 4), SQUARES4((n) + 8), SQUARES4((n) + 12)
+#define SQUARES64(n)  SQUARES16(n), SQUARES16((n) + 16), SQUARES16((n) + 32), SQUARES16((n) + 48)
+
+static const USHORT gausSquare[256] = { SQUARES64(0), SQUARES64(64), SQUARES64(128), SQUARES64(192) };
+
+FORCEINLINE
+ULONG
+PALETTE_ulSquare(LONG lDiff)
+{
+    return gausSquare[lDiff < 0 ? -lDiff : lDiff];
+}
+
 ULONG
 NTAPI
 PALETTE_ulGetNearestPaletteIndex(PALETTE* ppal, ULONG iColor)
 {
-    ULONG ulDiff, ulColorDiff, ulMinimalDiff = 0xFFFFFF;
+    const PALETTEENTRY *ppe = ppal->IndexedColors;
+    ULONG ulColorDiff, ulMinimalDiff = 0xFFFFFF;
     ULONG i, ulBestIndex = 0;
-    PALETTEENTRY peColor = *(PPALETTEENTRY)&iColor;
+    LONG lRed = GetRValue(iColor), lGreen = GetGValue(iColor), lBlue = GetBValue(iColor);
     ASSERT(ppal->flFlags & PAL_INDEXED);
 
     /* Loop all palette entries */
     for (i = 0; i < ppal->NumColors; i++)
     {
         /* Calculate distance in the color cube */
-        ulDiff = peColor.peRed - ppal->IndexedColors[i].peRed;
-        ulColorDiff = ulDiff * ulDiff;
-        ulDiff = peColor.peGreen - ppal->IndexedColors[i].peGreen;
-        ulColorDiff += ulDiff * ulDiff;
-        ulDiff = peColor.peBlue - ppal->IndexedColors[i].peBlue;
-        ulColorDiff += ulDiff * ulDiff;
+        ulColorDiff = PALETTE_ulSquare(lGreen - ppe[i].peGreen);
+        if (ulColorDiff >= ulMinimalDiff)
+            continue;
+        ulColorDiff += PALETTE_ulSquare(lRed - ppe[i].peRed);
+        if (ulColorDiff >= ulMinimalDiff)
+            continue;
+        ulColorDiff += PALETTE_ulSquare(lBlue - ppe[i].peBlue);
 
         /* Check for a better match */
         if (ulColorDiff < ulMinimalDiff)

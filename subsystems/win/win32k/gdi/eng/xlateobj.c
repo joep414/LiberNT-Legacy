@@ -307,16 +307,50 @@ EXLATEOBJ_iXlateBGRto565(PEXLATEOBJ pxlo, ULONG iColor)
     return iNewColor;
 }
 
+#define XLATE_NEAREST_CACHE_BITS    10
+#define XLATE_NEAREST_UNCACHED      16
+
+C_ASSERT(XLATE_NEAREST_CACHE_BITS < 32);
+
 static
 ULONG
 EXLATEOBJ_iNearestDstIndex(
-    _In_ PEXLATEOBJ pexlo,
+    _Inout_ PEXLATEOBJ pexlo,
     _In_ ULONG iColor)
 {
+    PULONG pulSlot;
+    ULONG iIndex;
+
     if (pexlo->ppalDst->NumColors == 256 && pexlo->ppalSrc != &gpalRGB)
         iColor = (iColor & 0xF8F8F8) | 0x040404;
+    iColor &= 0xFFFFFF;
 
-    return PALETTE_ulGetNearestPaletteIndex(pexlo->ppalDst, iColor);
+    if (pexlo->pulNearest == NULL)
+    {
+        /* Most translations are for a few colors only */
+        if (pexlo->cNearestSearches < XLATE_NEAREST_UNCACHED || pexlo->ppalDst->NumColors > 256)
+        {
+            pexlo->cNearestSearches++;
+            return PALETTE_ulGetNearestPaletteIndex(pexlo->ppalDst, iColor);
+        }
+        pexlo->pulNearest = EngAllocMem(FL_ZERO_MEMORY, sizeof(ULONG) << XLATE_NEAREST_CACHE_BITS, GDITAG_PXLATE);
+        if (pexlo->pulNearest == NULL)
+        {
+            pexlo->cNearestSearches = 0;
+            return PALETTE_ulGetNearestPaletteIndex(pexlo->ppalDst, iColor);
+        }
+        /* Slot 0 is the slot of color 0, which an empty slot looks like */
+        pexlo->pulNearest[0] = PALETTE_ulGetNearestPaletteIndex(pexlo->ppalDst, 0);
+    }
+
+    pulSlot = &pexlo->pulNearest[(ULONG)(iColor * 0x9E3779B1U) >> (32 - XLATE_NEAREST_CACHE_BITS)];
+    if ((*pulSlot >> 8) != iColor)
+    {
+        iIndex = PALETTE_ulGetNearestPaletteIndex(pexlo->ppalDst, iColor);
+        ASSERT(iIndex < 256);
+        *pulSlot = (iColor << 8) | iIndex;
+    }
+    return *pulSlot & 0xFF;
 }
 
 _Function_class_(FN_XLATE)
@@ -648,6 +682,8 @@ EXLATEOBJ_vInitialize(
     pexlo->xlo.pulXlate = pexlo->aulXlate;
     pexlo->pfnXlate = EXLATEOBJ_iXlateTrivial;
     pexlo->hColorTransform = NULL;
+    pexlo->pulNearest = NULL;
+    pexlo->cNearestSearches = 0;
     pexlo->ppalSrc = ppalSrc;
     pexlo->ppalDst = ppalDst;
     pexlo->xlo.iSrcType = (USHORT)ppalSrc->flFlags;
@@ -1065,6 +1101,12 @@ EXLATEOBJ_vCleanup(
         EngFreeMem(pexlo->xlo.pulXlate);
     }
     pexlo->xlo.pulXlate = pexlo->aulXlate;
+
+    if (pexlo->pulNearest != NULL)
+    {
+        EngFreeMem(pexlo->pulNearest);
+        pexlo->pulNearest = NULL;
+    }
 }
 
 /** Public DDI Functions ******************************************************/

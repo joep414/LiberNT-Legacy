@@ -28,6 +28,10 @@ typedef struct _EXLATEOBJ
 
     HANDLE hColorTransform;
 
+    /* The palette entries of the colors translated so far, as (color << 8) | entry */
+    PULONG pulNearest;
+    ULONG cNearestSearches;
+
     union
     {
         ULONG aulXlate[6];
