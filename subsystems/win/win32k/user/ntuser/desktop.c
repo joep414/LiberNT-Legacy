@@ -2073,6 +2073,7 @@ typedef struct _SCALED_WALLPAPER
     RECTL rcSource;
     SIZEL sizl;
     PPDEVOBJ ppdev;
+    ULONG cBitsPixel;
 } SCALED_WALLPAPER;
 
 static SCALED_WALLPAPER gScaledWallpaper[SCALED_WALLPAPER_CACHE];
@@ -2129,6 +2130,38 @@ IntCreateScaledWallpaperBitmap(
     return hbm;
 }
 
+static HBITMAP
+IntCreateDeviceWallpaperBitmap(
+    _In_ PPDEVOBJ ppdev,
+    _In_ HDC hScaledDC,
+    _In_ INT cx,
+    _In_ INT cy)
+{
+    HBITMAP hbm, hOldBitmap;
+    HDC hDeviceDC;
+    BOOLEAN bFailed;
+    BOOL Copied = FALSE;
+
+    hbm = DEVBMP_hbmCreateCompatible(ppdev, cx, cy, BitmapFormat(ppdev->gdiinfo.cBitsPixel, BI_RGB), &bFailed);
+    if (hbm == NULL)
+        return NULL;
+    hDeviceDC = NtGdiCreateCompatibleDC(hScaledDC);
+    if (hDeviceDC != NULL)
+    {
+        hOldBitmap = NtGdiSelectBitmap(hDeviceDC, hbm);
+        if (hOldBitmap != NULL)
+        {
+            Copied = NtGdiBitBlt(hDeviceDC, 0, 0, cx, cy, hScaledDC, 0, 0, SRCCOPY, CLR_INVALID, 0);
+            NtGdiSelectBitmap(hDeviceDC, hOldBitmap);
+        }
+        IntGdiDeleteDC(hDeviceDC, FALSE);
+    }
+    if (Copied)
+        return hbm;
+    GreDeleteObject(hbm);
+    return NULL;
+}
+
 static BOOL
 IntDrawScaledWallpaper(
     _In_ HDC hDC,
@@ -2163,6 +2196,7 @@ IntDrawScaledWallpaper(
     for (i = 0; i < SCALED_WALLPAPER_CACHE && Entry == NULL; i++)
     {
         if (gScaledWallpaper[i].hbm != NULL && gScaledWallpaper[i].ppdev == ppdev &&
+            gScaledWallpaper[i].cBitsPixel == ppdev->gdiinfo.cBitsPixel &&
             gScaledWallpaper[i].hbmSource == gspv.hbmWallpaper &&
             gScaledWallpaper[i].sizl.cx == cx && gScaledWallpaper[i].sizl.cy == cy &&
             gScaledWallpaper[i].rcSource.left == xSrc && gScaledWallpaper[i].rcSource.top == ySrc &&
@@ -2186,7 +2220,14 @@ IntDrawScaledWallpaper(
             GreSetStretchBltMode(hScaledDC, HALFTONE);
             if (NtGdiStretchBlt(hScaledDC, 0, 0, cx, cy, hWallpaperDC, xSrc, ySrc, cxSrc, cySrc, SRCCOPY, CLR_INVALID))
             {
+                HBITMAP hbmDevice = IntCreateDeviceWallpaperBitmap(ppdev, hScaledDC, cx, cy);
+
                 NtGdiSelectBitmap(hScaledDC, hOldBitmap);
+                if (hbmDevice != NULL)
+                {
+                    GreDeleteObject(hbmScaled);
+                    hbmScaled = hbmDevice;
+                }
                 GreSetObjectOwner(hbmScaled, GDI_OBJ_HMGR_PUBLIC);
                 Entry = &gScaledWallpaper[giScaledWallpaperNext];
                 giScaledWallpaperNext = (giScaledWallpaperNext + 1) % SCALED_WALLPAPER_CACHE;
@@ -2200,6 +2241,7 @@ IntDrawScaledWallpaper(
                 Entry->sizl.cx = cx;
                 Entry->sizl.cy = cy;
                 Entry->ppdev = ppdev;
+                Entry->cBitsPixel = ppdev->gdiinfo.cBitsPixel;
                 hbmScaled = NULL;
             }
             else
