@@ -275,10 +275,8 @@ IntEngUpdateClipRegion(
     {
         Clip->iDirection = CD_ANY;
 
-        Clip->iDComplexity = (((rcBounds->top == rcBounds->bottom) &&
-                                     (rcBounds->left == rcBounds->right))
-                                     ? DC_TRIVIAL : DC_RECT);
-
+        /* Never DC_TRIVIAL: that means no clipping, while an empty region lets nothing through */
+        Clip->iDComplexity = DC_RECT;
         Clip->iFComplexity = FC_RECT;
         Clip->iMode = TC_RECTANGLES;
         Clip->rclBounds = *rcBounds;
