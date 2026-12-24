@@ -2869,6 +2869,9 @@ USBPORT_TimeoutAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
         KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
         USBPORT_TimeoutTransferList(FdoExtension, Endpoint, &Endpoint->PendingTransferList, TRUE, Now, &Expired, &Cancelled);
         USBPORT_TimeoutTransferList(FdoExtension, Endpoint, &Endpoint->TransferList, FALSE, Now, &Expired, &Cancelled);
+        /* A controller that misses the frame of the last packet raises no interrupt for the transfer */
+        if (Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS && !IsListEmpty(&Endpoint->TransferList))
+            Expired = TRUE;
         KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
         KeReleaseSpinLock(&FdoExtension->FlushTransferSpinLock, OldIrql);
         if (Cancelled)

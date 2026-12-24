@@ -17,6 +17,7 @@ host_c_test(NAME usb.config_total_length.bthusb SOURCE t_config_total_length_bth
 host_c_test(NAME usb.hidusb_select_config SOURCE t_hidusb_select_config.c COMPONENT hidusb)
 host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT usbohci)
 host_c_test(NAME usb.usbport_tt_isoch SOURCE t_usbport_tt_isoch.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_isoch_timer SOURCE t_usbport_isoch_timer.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_async_callback SOURCE t_usbport_async_callback.c COMPONENT usbport)
