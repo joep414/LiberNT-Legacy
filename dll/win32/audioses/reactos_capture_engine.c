@@ -879,6 +879,19 @@ reactos_shared_capture_read(
     return frames;
 }
 
+static BOOL
+region_has_clients_locked(const struct shared_capture_region *region)
+{
+    UINT32 index;
+
+    for (index = 0; index < CAPTURE_CLIENT_CAPACITY; ++index)
+    {
+        if (region->clients[index].occupied)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 void
 reactos_shared_capture_write(struct reactos_shared_capture_sink *endpoint, const BYTE *data, UINT32 frames)
 {
@@ -904,10 +917,13 @@ reactos_shared_capture_write(struct reactos_shared_capture_sink *endpoint, const
         region->write_position += frames - CAPTURE_RING_FRAMES;
         frames = CAPTURE_RING_FRAMES;
     }
-    offset = (UINT32)(region->write_position % CAPTURE_RING_FRAMES);
-    first = min(frames, (UINT32)CAPTURE_RING_FRAMES - offset);
-    memcpy(region->data + (SIZE_T)offset * frame_size, data, (SIZE_T)first * frame_size);
-    memcpy(region->data, data + (SIZE_T)first * frame_size, (SIZE_T)(frames - first) * frame_size);
+    if (region_has_clients_locked(region))
+    {
+        offset = (UINT32)(region->write_position % CAPTURE_RING_FRAMES);
+        first = min(frames, (UINT32)CAPTURE_RING_FRAMES - offset);
+        memcpy(region->data + (SIZE_T)offset * frame_size, data, (SIZE_T)first * frame_size);
+        memcpy(region->data, data + (SIZE_T)first * frame_size, (SIZE_T)(frames - first) * frame_size);
+    }
     region->write_position += frames;
     notify_clients_locked(endpoint);
     unlock_region(endpoint);
