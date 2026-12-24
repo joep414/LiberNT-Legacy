@@ -6,9 +6,8 @@
  */
 
 /*
- * This driver detects non-PnP PATA controllers in the system.
- * The legacy PATA device detection should be done after PCI bus enumeration,
- * therefore this logic is implemented in a separate kernel-mode driver.
+ * This driver detects non-PnP PATA controllers in the system. Boot drivers start before
+ * the PCI bus is enumerated, so it leaves the channels of the PCI IDE controllers alone.
  */
 
 /* INCLUDES *******************************************************************/
@@ -30,6 +29,9 @@
 
 #define CHANNEL_PCAT_RESOURCE_COUNT    3
 
+#define PCI_IDE_PRIMARY_NATIVE         0x01
+#define PCI_IDE_SECONDARY_NATIVE       0x04
+
 #define ATA_READ(Port)          READ_PORT_UCHAR((Port))
 #define ATA_WRITE(Port, Value)  WRITE_PORT_UCHAR((Port), (Value))
 #define ATA_IO_WAIT()           KeStallExecutionProcessor(1)
@@ -44,6 +46,7 @@ typedef struct _ATA_LEGACY_CHANNEL
 {
     ULONG IoBase;
     ULONG Irq;
+    BOOLEAN Skip;
 } ATA_LEGACY_CHANNEL, *PATA_LEGACY_CHANNEL;
 
 CODE_SEG("INIT")
@@ -675,7 +678,7 @@ AtaLegacyShouldDetectChannels(
         return FALSE;
     }
 
-    /* Check whether it is the first time we detect IDE channels */
+    /* A reported device lasts until the system shuts down, so the detection runs at every start */
     KeyValue = 0;
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
@@ -688,22 +691,69 @@ AtaLegacyShouldDetectChannels(
                            NULL);
     PerformDetection = (KeyValue != 0);
 
-    /* Do not detect devices again on subsequent boots after driver installation */
-    if (PerformDetection)
-    {
-        KeyValue = 0;
-        RtlWriteRegistryValue(RTL_REGISTRY_HANDLE,
-                              (PWSTR)ParamsKeyHandle,
-                              L"LegacyDetection",
-                              REG_DWORD,
-                              &KeyValue,
-                              sizeof(KeyValue));
-    }
-
     ZwClose(ParamsKeyHandle);
     ZwClose(SoftKeyHandle);
 
     return PerformDetection;
+}
+
+/* A PCI IDE controller in compatibility mode owns the ISA addresses, and pciide drives it with DMA */
+static
+CODE_SEG("INIT")
+VOID
+AtaLegacyFindPciChannels(
+    _Out_ PBOOLEAN Primary,
+    _Out_ PBOOLEAN Secondary)
+{
+    PCI_COMMON_HEADER Header;
+    PCI_SLOT_NUMBER Slot;
+    ULONG Bus, Device, Function, Functions, Length;
+
+    PAGED_CODE();
+
+    *Primary = FALSE;
+    *Secondary = FALSE;
+
+    for (Bus = 0; Bus < 256; ++Bus)
+    {
+        for (Device = 0; Device < PCI_MAX_DEVICES; ++Device)
+        {
+            Functions = 1;
+            for (Function = 0; Function < Functions; ++Function)
+            {
+                Slot.u.AsULONG = 0;
+                Slot.u.bits.DeviceNumber = Device;
+                Slot.u.bits.FunctionNumber = Function;
+                Length = HalGetBusDataByOffset(PCIConfiguration,
+                                               Bus,
+                                               Slot.u.AsULONG,
+                                               &Header,
+                                               0,
+                                               PCI_COMMON_HDR_LENGTH);
+
+                /* There is no such bus, nor one behind it */
+                if (Length == 0)
+                    return;
+
+                if (Length < PCI_COMMON_HDR_LENGTH || Header.VendorID == PCI_INVALID_VENDORID)
+                    continue;
+
+                if (Function == 0 && PCI_MULTIFUNCTION_DEVICE((PPCI_COMMON_CONFIG)&Header))
+                    Functions = PCI_MAX_FUNCTION;
+
+                if (Header.BaseClass != PCI_CLASS_MASS_STORAGE_CTLR ||
+                    Header.SubClass != PCI_SUBCLASS_MSC_IDE_CTLR)
+                {
+                    continue;
+                }
+
+                if (!(Header.ProgIf & PCI_IDE_PRIMARY_NATIVE))
+                    *Primary = TRUE;
+                if (!(Header.ProgIf & PCI_IDE_SECONDARY_NATIVE))
+                    *Secondary = TRUE;
+            }
+        }
+    }
 }
 
 CODE_SEG("INIT")
@@ -729,6 +779,8 @@ DriverEntry(
     /* Secondary IDE channel */
     LegacyChannel[1].IoBase = 0x170;
     LegacyChannel[1].Irq = 15;
+
+    AtaLegacyFindPciChannels(&LegacyChannel[0].Skip, &LegacyChannel[1].Skip);
 
     /* Tertiary IDE channel */
     LegacyChannel[2].IoBase = 0x1E8;
@@ -758,7 +810,8 @@ DriverEntry(
 
     for (i = 0; LegacyChannel[i].IoBase != 0; ++i)
     {
-        if (AtaLegacyDetectChannel(DriverObject,
+        if (!LegacyChannel[i].Skip &&
+            AtaLegacyDetectChannel(DriverObject,
                                    &ControllerInferface,
                                    &LegacyChannel[i],
                                    ResourceList,
