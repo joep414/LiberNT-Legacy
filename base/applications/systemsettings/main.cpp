@@ -40,7 +40,8 @@ using namespace ShellFrame;
 #define IDC_CRUMBS 105
 #define IDC_ROW_FIRST 1000
 #define BAR_ACTION (-2)
-#define GALLERY_CELL (100 + 6 + 15)
+#define GALLERY_CAPTION 17
+#define GALLERY_CELL (100 + 6 + GALLERY_CAPTION)
 #define TIMER_REFRESH 1
 #define TIMER_SETTING 2
 #define TIMER_SCROLL 3
@@ -244,6 +245,15 @@ FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float 
     DrawShadowPart(graphics, shadow, ink, { hidden.right, hidden.top, all.right, hidden.bottom });
 }
 
+struct CoverImage
+{
+    HBITMAP Picture;
+    HBITMAP Image;
+    SIZE Size;
+    float Radius;
+    COLORREF Back;
+};
+
 struct SearchEntry
 {
     PageId Page;
@@ -341,6 +351,7 @@ public:
         m_ScrollTarget(0),
         m_ScrollShown(0),
         m_ScrollAnimating(FALSE),
+        m_ScrollTime(0),
         m_ContentHeight(0),
         m_HotAccount(FALSE),
         m_TrackingClient(FALSE),
@@ -523,6 +534,7 @@ protected:
     {
         LOGFONTW lf;
 
+        SetRectEmpty(&m_Client);
         MeasureAccountText();
         if (m_SearchFont)
             DeleteObject(m_SearchFont);
@@ -606,8 +618,8 @@ protected:
     void OnLayout(const RECT &client) override
     {
         RECT box = SearchRect();
+        int scroll = m_Scroll, content = m_ContentHeight;
 
-        UNREFERENCED_PARAMETER(client);
         if (m_Search)
         {
             TEXTMETRICW tm;
@@ -619,11 +631,38 @@ protected:
             SelectObject(dc, old);
             ReleaseDC(m_Search, dc);
             height = tm.tmHeight;
-            MoveWindow(m_Search, box.left + m_Theme.Scale(1 + 12 + 16 + 8), box.top + (box.bottom - box.top - height) / 2,
-                       box.right - box.left - m_Theme.Scale(1 + 12 + 16 + 8 + 12 + 1), height, TRUE);
+            SetWindowPos(m_Search, NULL, box.left + m_Theme.Scale(1 + 12 + 16 + 8),
+                         box.top + (box.bottom - box.top - height) / 2,
+                         box.right - box.left - m_Theme.Scale(1 + 12 + 16 + 8 + 12 + 1), height,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
         }
         LayoutChrome(client);
+        /* While the width stays the same nothing moves: only what the lower edge covered is new */
+        m_KeptBottom = client.right == m_Client.right ? min(client.bottom, m_Client.bottom) : 0;
+        m_KeptScroll = scroll;
+        m_KeptContent = content;
         LayoutContent();
+        m_KeptBottom = 0;
+    }
+
+    void OnSized(const RECT &client) override
+    {
+        COLORREF glass = GlassBackground();
+        RECT below = { 0, min(client.bottom, m_Client.bottom), client.right, client.bottom };
+        RECT beside = { GlassWidth(), 0, client.right, client.bottom };
+
+        if (IsRectEmpty(&m_Client) || glass != m_ClientGlass)
+        {
+            Invalidate(NULL);
+        }
+        else
+        {
+            Invalidate(&below);
+            if (client.right != m_Client.right)
+                Invalidate(&beside);
+        }
+        m_Client = client;
+        m_ClientGlass = glass;
     }
 
     void OnPaint(Canvas &canvas, const RECT &client) override
@@ -1191,6 +1230,7 @@ private:
 
     void FreeImages()
     {
+        FreeCovers();
         for (size_t g = 0; g < m_Groups.size(); g++)
         {
             for (size_t r = 0; r < m_Groups[g].Rows.size(); r++)
@@ -1702,6 +1742,71 @@ private:
         }
     }
 
+    /* Scaling a picture is slow, so the result is kept while the page shows it at the same size */
+    void DrawCover(Canvas &canvas, HBITMAP picture, const RECT &box, float radius, COLORREF back)
+    {
+        SIZE size = { box.right - box.left, box.bottom - box.top };
+        CoverImage *cover = NULL;
+        HDC memory;
+        HGDIOBJ old;
+
+        if (size.cx <= 0 || size.cy <= 0)
+            return;
+        for (CoverImage &item : m_Covers)
+        {
+            if (item.Picture == picture && item.Radius == radius)
+                cover = &item;
+        }
+        if (!cover)
+        {
+            m_Covers.push_back({ picture, NULL, { 0, 0 }, radius, 0 });
+            cover = &m_Covers.back();
+        }
+        memory = CreateCompatibleDC(canvas.Dc());
+        if (!memory)
+            return;
+        if (!cover->Image || cover->Size.cx != size.cx || cover->Size.cy != size.cy || cover->Back != back)
+        {
+            RECT all = { 0, 0, size.cx, size.cy };
+
+            if (cover->Image)
+                DeleteObject(cover->Image);
+            cover->Size = size;
+            cover->Back = back;
+            cover->Image = CreateCompatibleBitmap(canvas.Dc(), size.cx, size.cy);
+            if (cover->Image)
+            {
+                old = SelectObject(memory, cover->Image);
+                {
+                    Canvas scaled(memory, all);
+
+                    scaled.Fill(all, back);
+                    FillCover(scaled.Graphics(), picture, Gdiplus::RectF(0.0f, 0.0f, (float)size.cx, (float)size.cy), radius);
+                }
+                SelectObject(memory, old);
+            }
+        }
+        if (cover->Image)
+        {
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            old = SelectObject(memory, cover->Image);
+            BitBlt(canvas.Dc(), box.left, box.top, size.cx, size.cy, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, old);
+            GdiFlush();
+        }
+        DeleteDC(memory);
+    }
+
+    void FreeCovers()
+    {
+        for (const CoverImage &cover : m_Covers)
+        {
+            if (cover.Image)
+                DeleteObject(cover.Image);
+        }
+        m_Covers.clear();
+    }
+
     int MeasureWidth(const std::wstring &text, HFONT font)
     {
         SIZE size = { 0, 0 };
@@ -2106,6 +2211,7 @@ private:
         if (!m_ScrollAnimating)
         {
             m_ScrollAnimating = TRUE;
+            m_ScrollTime = GetTickCount64();
             SetTimer(m_hwnd, TIMER_SCROLL, USER_TIMER_MINIMUM, NULL);
         }
     }
@@ -2113,6 +2219,7 @@ private:
     void OnScrollTimer()
     {
         int distance = m_ScrollTarget - m_Scroll;
+        ULONGLONG now = GetTickCount64();
 
         if (m_Scroll != m_ScrollShown || distance == 0)
         {
@@ -2120,10 +2227,9 @@ private:
             m_ScrollAnimating = FALSE;
             return;
         }
-        if (abs(distance) <= m_Theme.Scale(2))
-            ScrollTo(m_ScrollTarget);
-        else
-            ScrollTo(m_Scroll + (distance / 3 ? distance / 3 : (distance > 0 ? 1 : -1)));
+        ScrollTo(m_Scroll + SettingsScrollStep(distance, (unsigned int)min(now - m_ScrollTime, 1000ULL),
+                                               m_Theme.Scale(2)));
+        m_ScrollTime = now;
         m_ScrollShown = m_Scroll;
         if (m_Scroll == m_ScrollTarget)
         {
@@ -2176,15 +2282,28 @@ private:
         {
             SCROLLINFO info = { sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS };
             int width = GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi());
+            BOOL shown = m_ContentHeight - HeaderBottom() > view, moved;
+            RECT bar, old;
 
+            SetRect(&bar, client.right - width, HeaderBottom(), client.right,
+                    HeaderBottom() + max(0, (int)client.bottom - HeaderBottom() - m_Theme.Scale(4)));
+            GetWindowRect(m_ScrollBar, &old);
+            MapWindowPoints(NULL, m_hwnd, (POINT *)&old, 2);
+            moved = !EqualRect(&bar, &old) || !shown != !(GetWindowLongW(m_ScrollBar, GWL_STYLE) & WS_VISIBLE);
             info.nMax = max(0, m_ContentHeight - HeaderBottom() - 1);
             info.nPage = (UINT)max(0, view);
             info.nPos = m_Scroll;
-            SetScrollInfo(m_ScrollBar, SB_CTL, &info, TRUE);
-            SetWindowPos(m_ScrollBar, NULL, client.right - width, HeaderBottom(), width,
-                         max(0, (int)client.bottom - HeaderBottom() - m_Theme.Scale(4)),
-                         SWP_NOZORDER | SWP_NOACTIVATE |
-                         (m_ContentHeight - HeaderBottom() > view ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+            SetScrollInfo(m_ScrollBar, SB_CTL, &info, !moved);
+            if (moved)
+            {
+                /* The bar is drawn after the page that it moves over, not ahead of it */
+                SetWindowPos(m_ScrollBar, NULL, bar.left, bar.top, bar.right - bar.left, bar.bottom - bar.top,
+                             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOREDRAW |
+                             (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+                if (!shown || SubtractRect(&old, &old, &bar))
+                    InvalidateRect(m_hwnd, &old, FALSE);
+                InvalidateRect(m_ScrollBar, NULL, FALSE);
+            }
         }
     }
 
@@ -2549,15 +2668,15 @@ private:
     void DrawPictureOption(const RowControl &control, const SettingRow &row, const DRAWITEMSTRUCT *item)
     {
         const Palette &c = m_Theme.Colors();
-        RECT rc = item->rcItem, caption;
+        RECT rc = item->rcItem, picture = { 0, 0, rc.right - rc.left, m_Theme.Scale(100) }, caption;
         Canvas canvas(item->hDC, rc);
         Gdiplus::Graphics &graphics = canvas.Graphics();
-        float width = (float)(rc.right - rc.left), height = (float)m_Theme.Scale(100), radius = m_Theme.ScaleF(8.0f);
+        float width = (float)picture.right, height = (float)picture.bottom, radius = m_Theme.ScaleF(8.0f);
         Gdiplus::RectF box(0.0f, 0.0f, width, height);
 
         canvas.Fill(rc, PaneColor());
         if (control.Option < (int)row.Pictures.size() && row.Pictures[control.Option])
-            FillCover(graphics, row.Pictures[control.Option], box, radius);
+            DrawCover(canvas, row.Pictures[control.Option], picture, radius, PaneColor());
         else
             FillRoundF(graphics, box, radius, Opaque(c.ControlFill));
         if (control.Option == row.Selected)
@@ -2661,7 +2780,7 @@ private:
             FillRoundF(graphics, Gdiplus::RectF(frame.X + s, frame.Y + s, frame.Width - 2.0f * s, frame.Height - 2.0f * s),
                        m_Theme.ScaleF(10.0f) - s, Gdiplus::Color(0x0E, 0x0D, 0x0C));
             if (row.Picture)
-                FillCover(graphics, row.Picture, image, m_Theme.ScaleF(4.0f));
+                DrawCover(canvas, row.Picture, screen, m_Theme.ScaleF(4.0f), RGB(0x0E, 0x0D, 0x0C));
             else
                 FillRoundF(graphics, image, m_Theme.ScaleF(4.0f), Opaque(row.Colors.empty() ? GetSysColor(COLOR_DESKTOP) : row.Colors[0]));
             RoundPath(bar, Gdiplus::RectF(image.X, image.GetBottom() - strip, image.Width, strip), 0.0f, m_Theme.ScaleF(4.0f));
@@ -2808,7 +2927,10 @@ private:
         {
             size_t end = start, fit = start, breakAt = std::wstring::npos;
             SIZE size;
+            int room = 0;
 
+            if (!GetTextExtentExPointW(dc, text.c_str() + start, (int)(text.size() - start), width, &room, NULL, &size))
+                room = 0;
             while (end < text.size())
             {
                 bool cjk = text[end] >= 0x2E80;
@@ -2820,7 +2942,7 @@ private:
                 }
                 if (cjk && end > start)
                     breakAt = end;
-                if (!GetTextExtentPoint32W(dc, text.c_str() + start, (int)(end + 1 - start), &size) || size.cx > width)
+                if (end - start >= (size_t)room)
                     break;
                 end++;
                 if (cjk || Hyphen(text, end - 1))
@@ -5091,9 +5213,10 @@ private:
         defer = BeginDeferWindowPos((int)m_Controls.size());
         for (const RowControl &control : m_Controls)
         {
-            RECT rc = ControlRect(control), visible;
+            RECT rc = ControlRect(control), visible, old;
             BOOL shown;
             int height;
+            UINT size;
 
             OffsetRect(&rc, 0, -m_Scroll);
             shown = IntersectRect(&visible, &rc, &view);
@@ -5103,14 +5226,21 @@ private:
                 SetWindowRgn(control.Window, CreateRectRgnIndirect(&visible), FALSE);
             }
             height = control.Height ? m_Theme.Scale(240) : rc.bottom - rc.top;
+            /* A combo box keeps the height of its field, so the height of its list always looks like a new
+             * size and makes it redraw itself before the page is painted */
+            GetWindowRect(control.Window, &old);
+            size = old.right - old.left == rc.right - rc.left && old.bottom - old.top == rc.bottom - rc.top ?
+                   SWP_NOSIZE : 0;
             if (defer)
                 defer = DeferWindowPos(defer, control.Window, control.Action == BAR_ACTION ? HWND_TOP : NULL, rc.left,
                                        rc.top, rc.right - rc.left, height,
                                        (control.Action == BAR_ACTION ? 0 : SWP_NOZORDER) | SWP_NOACTIVATE |
-                                       SWP_NOCOPYBITS | SWP_NOREDRAW | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+                                       SWP_NOCOPYBITS | SWP_NOREDRAW | size | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         }
         if (defer)
             EndDeferWindowPos(defer);
+        if (m_KeptBottom && m_Scroll == m_KeptScroll && m_ContentHeight == m_KeptContent)
+            view.top = max((int)view.top, m_KeptBottom);
         RedrawWindow(m_hwnd, &view, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
@@ -5452,9 +5582,16 @@ private:
     std::vector<bool> m_GroupIcons;
     std::vector<SearchEntry> m_Index;
     int m_Scroll;
+    RECT m_Client = { 0, 0, 0, 0 };
+    COLORREF m_ClientGlass = 0;
+    int m_KeptBottom = 0;
+    int m_KeptScroll = 0;
+    int m_KeptContent = 0;
     int m_ScrollTarget;
     int m_ScrollShown;
+    std::vector<CoverImage> m_Covers;
     BOOL m_ScrollAnimating;
+    ULONGLONG m_ScrollTime;
     int m_ContentHeight;
     BOOL m_HotAccount;
     BOOL m_TrackingClient;
