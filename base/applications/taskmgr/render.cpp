@@ -155,51 +155,165 @@ void DrawHLine(HDC dc, int y, int x0, int x1, COLORREF c)
 /*  Graph rendering (Win11 perf style: grid + line + soft fill)        */
 /* ------------------------------------------------------------------ */
 
-GraphPaint::GraphPaint(HDC dc) : graphics(dc)
+struct GraphPoint { double x, y; };
+
+static DWORD Over(DWORD under, DWORD over, UINT alpha)
 {
-    graphics.SetSmoothingMode(SmoothingModeHighQuality);
-    graphics.SetCompositingQuality(CompositingQualityHighQuality);
-    graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    DWORD result = 0;
+    for (int shift = 0; shift < 24; shift += 8)
+    {
+        UINT channel = ((under >> shift) & 0xFF) * (255 - alpha) + ((over >> shift) & 0xFF) * alpha;
+        result |= ((channel + 127) / 255) << shift;
+    }
+    return result;
 }
 
-static void DrawGraphContent(GraphPaint& paint,
-                             const RECT& r,
-                             const HistRing* h,
-                             const GraphStyle& gs,
-                             REAL scale)
+static DWORD DibColor(COLORREF c)
 {
-    int w = r.right - r.left;
-    int ht = r.bottom - r.top;
-    if (w < 8 || ht < 8) return;
+    return RGB(GetBValue(c), GetGValue(c), GetRValue(c));
+}
 
-    Graphics& g = paint.graphics;
-    g.SetClip(Rect(r.left, r.top, w, ht), CombineModeReplace);
+struct GraphRaster
+{
+    int    w, h;
+    DWORD* pixels;
+    DWORD* rows;     /* plain row and horizontal grid row */
+    int*   first;    /* covered rows of each column */
+    int*   last;
+    int*   top;      /* first filled row of each column */
+    BYTE*  cover;    /* line coverage, zero outside first..last */
 
-    COLORREF bg = g_t.dark ? Blend(g_t.listBg, RGB(0, 0, 0), 20)
-                           : RGB(0xFF, 0xFF, 0xFF);
-    /* panel */
+    void Segment(const GraphPoint& a, const GraphPoint& b, double half, BOOL round);
+    void Stroke(const GraphPoint* pts, int n, double width, double dash);
+    void Blit(DWORD color, UINT alpha);
+};
+
+void GraphRaster::Segment(const GraphPoint& a, const GraphPoint& b, double half, BOOL round)
+{
+    double dx = b.x - a.x, dy = b.y - a.y, reach = half + 0.5;
+    double length = sqrt(dx * dx + dy * dy);
+    int x0 = max((int)floor(min(a.x, b.x) - reach), 0);
+    int x1 = min((int)ceil(max(a.x, b.x) + reach), w);
+
+    if (length < 0.001)
+        return;
+    dx /= length;
+    dy /= length;
+    for (int x = x0; x < x1; x++)
     {
-        SolidBrush br(GP(bg));
-        g.FillRectangle((Brush*)&br, r.left, r.top, w, ht);
+        double px = x + 0.5 - a.x, from = 0, to = length;
+        if (fabs(dx) > 0.001)
+        {
+            double near0 = (px - reach) / dx, near1 = (px + reach) / dx;
+            from = min(max(min(near0, near1), 0.0), length);
+            to = min(max(max(near0, near1), 0.0), length);
+        }
+        double end0 = a.y + from * dy, end1 = a.y + to * dy;
+        int y0 = max((int)floor(min(end0, end1) - reach), 0);
+        int y1 = min((int)ceil(max(end0, end1) + reach), h);
+        for (int y = y0; y < y1; y++)
+        {
+            double py = y + 0.5 - a.y;
+            double along = px * dx + py * dy, across = fabs(px * dy - py * dx);
+            double beyond = max(-along, along - length), part;
+            if (round && beyond > 0)
+                across = sqrt(across * across + beyond * beyond);
+            part = reach - across;
+            if (!round)
+                part = min(part, 0.5 - beyond);
+            if (part <= 0)
+                continue;
+            BYTE value = part >= 1 ? 255 : (BYTE)(part * 255 + 0.5);
+            BYTE* at = &cover[y * w + x];
+            if (value > *at)
+                *at = value;
+            first[x] = min(first[x], y);
+            last[x] = max(last[x], y);
+        }
     }
+}
 
-    /* grid: vertical lines scroll conceptually; static 10x4 grid reads the same */
-    if (gs.grid)
+void GraphRaster::Stroke(const GraphPoint* pts, int n, double width, double dash)
+{
+    double done = 0;
+    BOOL on = TRUE;
+
+    for (int i = 1; i < n; i++)
     {
-        COLORREF gridColor = gs.neutralGrid ? g_t.textSec : gs.line;
-        Pen grid(GP(gridColor, g_t.dark ? 46 : 36), scale);
-        int cols = gs.gridColumns ? gs.gridColumns : 10;
-        int rows = gs.gridRows ? gs.gridRows : 4;
-        for (int i = 1; i < cols; i++)
+        if (!dash)
         {
-            int x = r.left + MulDiv(w, i, cols);
-            g.DrawLine(&grid, x, r.top, x, r.bottom - 1);
+            Segment(pts[i - 1], pts[i], width / 2, TRUE);
+            continue;
         }
-        for (int i = 1; i < rows; i++)
+        double dx = pts[i].x - pts[i - 1].x, dy = pts[i].y - pts[i - 1].y;
+        double length = sqrt(dx * dx + dy * dy);
+        for (double at = 0; at < length; )
         {
-            int y = r.top + MulDiv(ht, i, rows);
-            g.DrawLine(&grid, r.left, y, r.right - 1, y);
+            double end = min(at + dash - done, length);
+            GraphPoint a = { pts[i - 1].x + dx * at / length, pts[i - 1].y + dy * at / length };
+            GraphPoint b = { pts[i - 1].x + dx * end / length, pts[i - 1].y + dy * end / length };
+            if (on)
+                Segment(a, b, width / 2, FALSE);
+            done += end - at;
+            at = end;
+            if (done > dash - 0.001)
+            {
+                done = 0;
+                on = !on;
+            }
         }
+    }
+}
+
+void GraphRaster::Blit(DWORD color, UINT alpha)
+{
+    for (int x = 0; x < w; x++)
+    {
+        for (int y = first[x]; y <= last[x]; y++)
+        {
+            BYTE* at = &cover[y * w + x];
+            if (*at)
+                pixels[y * w + x] = Over(pixels[y * w + x], color, *at * alpha / 255);
+            *at = 0;
+        }
+        first[x] = h;
+        last[x] = -1;
+    }
+}
+
+static void DrawGraphPixels(GraphRaster& g, const HistRing* h, const GraphStyle& gs)
+{
+    int w = g.w, ht = g.h;
+    COLORREF back = g_t.dark ? Blend(g_t.listBg, RGB(0, 0, 0), 20)
+                             : RGB(0xFF, 0xFF, 0xFF);
+    DWORD bg = DibColor(back), line = DibColor(gs.line);
+    DWORD gridColor = DibColor(gs.neutralGrid ? g_t.textSec : gs.line);
+    /* A grid line straddles two pixels, each half covered */
+    UINT gridAlpha = (g_t.dark ? 46 : 36) / 2;
+    int cols = gs.gridColumns ? gs.gridColumns : 10;
+    int rows = gs.gridRows ? gs.gridRows : 4;
+
+    for (int x = 0; x < w; x++)
+    {
+        g.rows[x] = bg;
+        g.first[x] = ht;
+        g.last[x] = -1;
+    }
+    for (int i = 1; gs.grid && i < cols; i++)
+    {
+        int x = MulDiv(w, i, cols);
+        for (int at = max(x - 1, 0); at <= x && at < w; at++)
+            g.rows[at] = Over(g.rows[at], gridColor, gridAlpha);
+    }
+    for (int x = 0; x < w; x++)
+        g.rows[w + x] = Over(g.rows[x], gridColor, gridAlpha);
+    for (int y = 0; y < ht; y++)
+        CopyMemory(&g.pixels[y * w], g.rows, w * sizeof(DWORD));
+    for (int i = 1; gs.grid && i < rows; i++)
+    {
+        int y = MulDiv(ht, i, rows);
+        for (int at = max(y - 1, 0); at <= y && at < ht; at++)
+            CopyMemory(&g.pixels[at * w], &g.rows[w], w * sizeof(DWORD));
     }
 
     double yMax = gs.yMax;
@@ -220,74 +334,103 @@ static void DrawGraphContent(GraphPaint& paint,
         const HistRing* hr = series[s];
         if (!hr || hr->count < 2) continue;
 
-        PointF pts[HIST_N + 2];
+        GraphPoint pts[HIST_N];
         int n = hr->count;
         /* newest sample pinned at right edge; window slides left */
         for (int i = 0; i < n; i++)
         {
-            double vx = r.right - 1 - (double)(n - 1 - i) * (w - 1) / (HIST_N - 1);
             double t = hr->v[i] / yMax;
-            if (t < 0) t = 0;
+            if (!(t > 0)) t = 0;
             if (t > 1) t = 1;
             double height = t * (ht - 2);
             if (height > 0 && height < gs.minPositiveHeight)
                 height = gs.minPositiveHeight;
-            double vy = r.bottom - 1 - height;
-            pts[i] = PointF((float)vx, (float)vy);
+            pts[i].x = w - 1 - (double)(n - 1 - i) * (w - 1) / (HIST_N - 1);
+            pts[i].y = ht - 1 - height;
         }
 
         if (s == 0)
         {
             /* soft fill under primary line */
-            pts[n] = PointF((float)(r.right - 1), (float)(r.bottom - 1));
-            pts[n + 1] = PointF(pts[0].X, (float)(r.bottom - 1));
-            SolidBrush fillBr(GP(gs.line, g_t.dark ? 60 : 40));
-            g.FillPolygon((Brush*)&fillBr, pts, n + 2, FillModeAlternate);
-
-            Pen pen(GP(gs.line), 1.6f * scale);
-            /* The local GDI+ path widener implements this shape as bevel. */
-            pen.SetLineJoin(LineJoinBevel);
-            pen.SetStartCap(LineCapRound);
-            pen.SetEndCap(LineCapRound);
-            g.DrawLines(&pen, pts, n);
+            int left = max((int)ceil(pts[0].x - 0.5), 0), highest = ht;
+            for (int x = left, i = 1; x < w - 1; x++)
+            {
+                double at = x + 0.5;
+                while (i < n - 1 && pts[i].x < at) i++;
+                double top = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * (at - pts[i - 1].x) / (pts[i].x - pts[i - 1].x);
+                g.top[x] = max((int)ceil(top - 0.5), 0);
+                highest = min(highest, g.top[x]);
+            }
+            DWORD from = CLR_NONE, to = 0;
+            for (int y = highest; y < ht - 1; y++)
+            {
+                DWORD* row = &g.pixels[y * w];
+                for (int x = left; x < w - 1; x++)
+                {
+                    if (y < g.top[x])
+                        continue;
+                    if (row[x] != from)
+                    {
+                        from = row[x];
+                        to = Over(from, line, g_t.dark ? 60 : 40);
+                    }
+                    row[x] = to;
+                }
+            }
+            g.Stroke(pts, n, 1.6, 0);
+            g.Blit(line, 255);
         }
         else
         {
-            COLORREF secondLine = gs.secondLine ? gs.secondLine : gs.line;
-            Pen pen(GP(secondLine, 220), 1.4f * scale);
-            REAL dash[2] = { 3.0f, 3.0f };
-            pen.SetDashPattern(dash, 2);
-            g.DrawLines(&pen, pts, n);
+            g.Stroke(pts, n, 1.4, 1.4 * 3);
+            g.Blit(gs.secondLine ? DibColor(gs.secondLine) : line, 220);
         }
     }
 
     if (gs.border)
     {
-        COLORREF border = Blend(bg, gs.neutralGrid ? g_t.textSec : gs.line,
-                                (g_t.dark ? 140 : 120) * 100 / 255);
-        SolidBrush brush(GP(border));
-        g.FillRectangle((Brush*)&brush, r.left, r.top, w, 1);
-        g.FillRectangle((Brush*)&brush, r.left, r.bottom - 1, w, 1);
-        g.FillRectangle((Brush*)&brush, r.left, r.top, 1, ht);
-        g.FillRectangle((Brush*)&brush, r.right - 1, r.top, 1, ht);
+        DWORD border = DibColor(Blend(back, gs.neutralGrid ? g_t.textSec : gs.line,
+                                      (g_t.dark ? 140 : 120) * 100 / 255));
+        for (int x = 0; x < w; x++)
+            g.pixels[x] = g.pixels[(ht - 1) * w + x] = border;
+        for (int y = 0; y < ht; y++)
+            g.pixels[y * w] = g.pixels[y * w + w - 1] = border;
     }
-}
-
-void DrawGraph(GraphPaint& paint, const RECT& r, const HistRing* h,
-               const GraphStyle& gs)
-{
-    int width = r.right - r.left;
-    int height = r.bottom - r.top;
-    if (width < 8 || height < 8)
-        return;
-
-    DrawGraphContent(paint, r, h, gs, 1.0f);
 }
 
 void DrawGraph(HDC dc, const RECT& r, const HistRing* h, const GraphStyle& gs)
 {
-    GraphPaint paint(dc);
-    DrawGraph(paint, r, h, gs);
+    int w = r.right - r.left;
+    int ht = r.bottom - r.top;
+    BITMAPINFO info;
+    GraphRaster g;
+
+    if (w < 8 || ht < 8 || w > 0x4000 || ht > 0x4000)
+        return;
+
+    SIZE_T area = (SIZE_T)w * ht;
+    SIZE_T size = area * (sizeof(DWORD) + sizeof(BYTE)) + w * (2 * sizeof(DWORD) + 3 * sizeof(int));
+    g.w = w;
+    g.h = ht;
+    g.pixels = (DWORD*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+    if (!g.pixels)
+        return;
+    g.rows = g.pixels + area;
+    g.first = (int*)(g.rows + 2 * w);
+    g.last = g.first + w;
+    g.top = g.last + w;
+    g.cover = (BYTE*)(g.top + w);
+    DrawGraphPixels(g, h, gs);
+
+    ZeroMemory(&info, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -ht;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(dc, r.left, r.top, w, ht, 0, 0, 0, ht, g.pixels, &info, DIB_RGB_COLORS);
+    HeapFree(GetProcessHeap(), 0, g.pixels);
 }
 
 /* ------------------------------------------------------------------ */

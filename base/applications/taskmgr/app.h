@@ -344,20 +344,7 @@ struct GraphStyle
     const HistRing* second; /* optional dotted series       */
 };
 
-struct GraphPaint
-{
-    Gdiplus::Graphics graphics;
-
-    explicit GraphPaint(HDC dc);
-
-private:
-    GraphPaint(const GraphPaint&);
-    GraphPaint& operator=(const GraphPaint&);
-};
-
 void DrawGraph(HDC dc, const RECT& r, const HistRing* h, const GraphStyle& gs);
-void DrawGraph(GraphPaint& paint, const RECT& r, const HistRing* h,
-               const GraphStyle& gs);
 
 /* ------------------------------------------------------------------ */
 /*  Lucide vector icons                                                */

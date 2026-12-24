@@ -920,28 +920,25 @@ struct PerformancePage : Page
         DrawTextClip(dc, L"100%", axisRect, g_t.fSmall, g_t.textSec,
                      DT_RIGHT | DT_SINGLELINE);
 
+        for (int i = 0; i < processorCount; i++)
         {
-            GraphPaint paint(dc);
-            for (int i = 0; i < processorCount; i++)
-            {
-                int column = i % columns;
-                int row = i / columns;
-                RECT cell = {
-                    graph.left + column * (cellWidth + gap),
-                    graph.top + row * (cellHeight + gap),
-                    graph.left + column * (cellWidth + gap) + cellWidth,
-                    graph.top + row * (cellHeight + gap) + cellHeight
-                };
-                GraphStyle style;
-                ZeroMemory(&style, sizeof(style));
-                style.line = g_t.graph[RES_CPU];
-                style.secondLine = KernelLineColor();
-                style.grid = TRUE;
-                style.border = TRUE;
-                style.yMax = 100.0;
-                style.second = showKernelTimes ? &d.hCpuLogicalKernel[i] : NULL;
-                DrawGraph(paint, cell, &d.hCpuLogical[i], style);
-            }
+            int column = i % columns;
+            int row = i / columns;
+            RECT cell = {
+                graph.left + column * (cellWidth + gap),
+                graph.top + row * (cellHeight + gap),
+                graph.left + column * (cellWidth + gap) + cellWidth,
+                graph.top + row * (cellHeight + gap) + cellHeight
+            };
+            GraphStyle style;
+            ZeroMemory(&style, sizeof(style));
+            style.line = g_t.graph[RES_CPU];
+            style.secondLine = KernelLineColor();
+            style.grid = TRUE;
+            style.border = TRUE;
+            style.yMax = 100.0;
+            style.second = showKernelTimes ? &d.hCpuLogicalKernel[i] : NULL;
+            DrawGraph(dc, cell, &d.hCpuLogical[i], style);
         }
 
         RECT bottomRect = { graph.left, graph.bottom + S(2),
@@ -1149,25 +1146,22 @@ struct PerformancePage : Page
         if (cellHeight <= labelHeight + S(12))
             cellHeight = labelHeight + S(12);
 
+        for (int i = 0; i < count; i++)
         {
-            GraphPaint paint(dc);
-            for (int i = 0; i < count; i++)
-            {
-                int column = i % columns;
-                int row = i / columns;
-                int left = area.left + column * (cellWidth + gap);
-                int top = area.top + row * (cellHeight + gap);
-                RECT cell = { left, top + labelHeight, left + cellWidth, top + cellHeight };
-                GraphStyle style;
+            int column = i % columns;
+            int row = i / columns;
+            int left = area.left + column * (cellWidth + gap);
+            int top = area.top + row * (cellHeight + gap);
+            RECT cell = { left, top + labelHeight, left + cellWidth, top + cellHeight };
+            GraphStyle style;
 
-                ZeroMemory(&style, sizeof(style));
-                style.line = g_t.graph[GR_GPU];
-                style.grid = TRUE;
-                style.border = TRUE;
-                style.yMax = 100.0;
-                style.minPositiveHeight = 1;
-                DrawGraph(paint, cell, &gpu->engines[gpu->graphEngines[i]].history, style);
-            }
+            ZeroMemory(&style, sizeof(style));
+            style.line = g_t.graph[GR_GPU];
+            style.grid = TRUE;
+            style.border = TRUE;
+            style.yMax = 100.0;
+            style.minPositiveHeight = 1;
+            DrawGraph(dc, cell, &gpu->engines[gpu->graphEngines[i]].history, style);
         }
 
         for (int i = 0; i < count; i++)

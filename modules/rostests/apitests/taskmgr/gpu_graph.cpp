@@ -338,3 +338,104 @@ START_TEST(gpu_graph)
     CheckSmallSamples(Data::g.gpus[0], 192);
     CheckListedAdapters();
 }
+static BOOL Near(DWORD Pixel, COLORREF Color)
+{
+    return abs((int)(Pixel >> 16 & 0xff) - GetRValue(Color)) <= 3 && abs((int)(Pixel >> 8 & 0xff) - GetGValue(Color)) <= 3 &&
+           abs((int)(Pixel & 0xff) - GetBValue(Color)) <= 3;
+}
+
+static void CheckGraph(HDC Dc, const DWORD *Pixels, int Width, int Height, const RECT &Area, const HistRing &Ring,
+                       const HistRing *Second)
+{
+    const COLORREF Around = RGB(1, 254, 3), Line = RGB(10, 120, 200), Back = RGB(255, 255, 255);
+    const COLORREF Fill = RGB(255 - 245 * 40 / 255, 255 - 135 * 40 / 255, 255 - 55 * 40 / 255);
+    COLORREF Border = Blend(Back, Line, 120 * 100 / 255);
+    RECT All = { 0, 0, Width, Height };
+    GraphStyle Style;
+    int Outside = 0, Edge = 0, Middle = (Area.left + Area.right) / 2;
+
+    ZeroMemory(&Style, sizeof(Style));
+    Style.line = Line;
+    Style.border = TRUE;
+    Style.yMax = 100;
+    Style.second = Second;
+    FillRect32(Dc, All, Around);
+    DrawGraph(Dc, Area, &Ring, Style);
+    GdiFlush();
+    for (int Y = 0; Y < Height; Y++)
+    {
+        for (int X = 0; X < Width; X++)
+        {
+            DWORD Pixel = Pixels[Y * Width + X];
+            if (X < Area.left || X >= Area.right || Y < Area.top || Y >= Area.bottom)
+                Outside += !Near(Pixel, Around);
+            else if (X == Area.left || X == Area.right - 1 || Y == Area.top || Y == Area.bottom - 1)
+                Edge += !Near(Pixel, Border);
+        }
+    }
+    ok(!Outside, "%s: %d pixels drawn outside\n", wine_dbgstr_rect(&Area), Outside);
+    ok(!Edge, "%s: %d border pixels missing\n", wine_dbgstr_rect(&Area), Edge);
+    if (Second || Area.bottom - Area.top < 40)
+        return;
+    int Level = Area.bottom - 1 - (int)(Ring.Last() * (Area.bottom - Area.top - 2) / 100);
+    ok(Near(Pixels[(Level - 5) * Width + Middle], Back), "%s: %06lx above the line\n", wine_dbgstr_rect(&Area),
+       Pixels[(Level - 5) * Width + Middle]);
+    ok(Near(Pixels[(Level + 5) * Width + Middle], Ring.count > 1 ? Fill : Back), "%s: %06lx below the line\n",
+       wine_dbgstr_rect(&Area), Pixels[(Level + 5) * Width + Middle]);
+    ok((Pixels[Level * Width + Middle] >> 16 & 0xff) < 0x50 || Ring.count < 2,
+       "%s: %06lx on the line\n", wine_dbgstr_rect(&Area), Pixels[Level * Width + Middle]);
+}
+
+START_TEST(performance_graph)
+{
+    static const RECT Areas[] =
+    {
+        { 3, 4, 11, 12 }, { 3, 4, 83, 54 }, { 3, 4, 303, 154 }, { 3, 4, 12, 154 }, { 3, 4, 303, 13 }
+    };
+    const int Width = 310, Height = 160;
+    Gdiplus::GdiplusStartupInput Input;
+    ULONG_PTR Token;
+    BITMAPINFO Info = {};
+    HistRing Level, Single, Jagged;
+    HBITMAP Bitmap;
+    DWORD *Pixels;
+    HGDIOBJ Old;
+    HDC Dc;
+
+    if (Gdiplus::GdiplusStartup(&Token, &Input, NULL) != Gdiplus::Ok)
+    {
+        ok(0, "GDI+ startup failed\n");
+        return;
+    }
+    g_app.dpi = 96;
+    Theme_Apply(FALSE, 96);
+    Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    Info.bmiHeader.biWidth = Width;
+    Info.bmiHeader.biHeight = -Height;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Dc = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    Old = Bitmap ? SelectObject(Dc, Bitmap) : NULL;
+    ok(Old != NULL, "Cannot create graph surface\n");
+    if (!Old)
+        return;
+    Level.count = Single.count = Jagged.count = 0;
+    Single.Push(50.0f);
+    for (int i = 0; i < HIST_N; i++)
+    {
+        Level.Push(50.0f);
+        Jagged.Push(i % 2 ? 200.0f : -100.0f);
+    }
+    for (UINT i = 0; i < ARRAYSIZE(Areas); i++)
+    {
+        CheckGraph(Dc, Pixels, Width, Height, Areas[i], Level, NULL);
+        CheckGraph(Dc, Pixels, Width, Height, Areas[i], Single, NULL);
+        CheckGraph(Dc, Pixels, Width, Height, Areas[i], Jagged, &Level);
+        CheckGraph(Dc, Pixels, Width, Height, Areas[i], Level, &Jagged);
+    }
+    SelectObject(Dc, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+    Gdiplus::GdiplusShutdown(Token);
+}
