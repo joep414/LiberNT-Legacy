@@ -1309,7 +1309,8 @@ USBPORT_RootHubPowerAndChirpAllCcPorts(IN PDEVICE_OBJECT FdoDevice)
         ExFreePoolWithTag(CompanionControllersList, USB_PORT_TAG);
     }
 
-    USBPORT_Wait(FdoDevice, 100);
+    /* USB 2.0, 7.1.7.3: 100 ms to attach (TSIGATT) and 100 ms of debounce (TATTDB) before the first reset */
+    USBPORT_Wait(FdoDevice, 200);
 
     for (Port = 1; Port <= NumPorts; ++Port)
     {
