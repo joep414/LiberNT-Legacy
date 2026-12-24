@@ -611,6 +611,31 @@ EngStretchBlt(
         ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY));
 }
 
+static
+VOID
+IntFlipRect(
+    _Inout_ PRECTL Rect,
+    _In_ BOOLEAN Horizontal,
+    _In_ BOOLEAN Vertical)
+{
+    LONG Edge;
+
+    ASSERT(Rect->left <= Rect->right);
+    ASSERT(Rect->top <= Rect->bottom);
+    if (Horizontal)
+    {
+        Edge = Rect->left;
+        Rect->left = Rect->right;
+        Rect->right = Edge;
+    }
+    if (Vertical)
+    {
+        Edge = Rect->top;
+        Rect->top = Rect->bottom;
+        Rect->bottom = Edge;
+    }
+}
+
 BOOL APIENTRY
 IntEngStretchBlt(SURFOBJ *psoDest,
                  SURFOBJ *psoSource,
@@ -636,7 +661,7 @@ IntEngStretchBlt(SURFOBJ *psoDest,
     RECTL OutputRect;
     BOOL UsesSource = ROP4_USES_SOURCE(Rop4);
     LONG InputClWidth, InputClHeight, InputWidth, InputHeight;
-    LONG lTmp, cxSrc, cySrc, cxDest, cyDest;
+    LONG cxSrc, cySrc, cxDest, cyDest;
     BOOLEAN bTopToBottom, bLeftToRight;
     RECTL rclBounds;
 
@@ -808,6 +833,8 @@ IntEngStretchBlt(SURFOBJ *psoDest,
         //psurfSource = CONTAINING_RECORD(psoSource, SURFACE, SurfObj);
     }
 
+    IntFlipRect(&OutputRect, bLeftToRight, bTopToBottom);
+
     /* Call the driver's DrvStretchBlt if available */
     if (psurfDest->flags & HOOK_STRETCHBLTROP)
     {
@@ -852,19 +879,7 @@ IntEngStretchBlt(SURFOBJ *psoDest,
         InputRect = InputRectFull;
 
         /* set OutputRect to follow flip */
-        if (bLeftToRight)
-        {
-            lTmp = OutputRect.left;
-            OutputRect.left = OutputRect.right;
-            OutputRect.right = lTmp;
-        }
-
-        if (bTopToBottom)
-        {
-            lTmp = OutputRect.top;
-            OutputRect.top = OutputRect.bottom;
-            OutputRect.bottom = lTmp;
-        }
+        IntFlipRect(&OutputRect, bLeftToRight, bTopToBottom);
 
         DPRINT("Calling EngStretchBltROP: InputRect: (%d,%d)-(%d,%d) and OutputRect: (%d,%d)-(%d,%d)\n",
                InputRect.left, InputRect.top, InputRect.right, InputRect.bottom,

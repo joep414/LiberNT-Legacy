@@ -684,7 +684,14 @@ NtGdiRectVisible(
     prgn = dc->prgnRao ? dc->prgnRao : dc->prgnVis;
     if (prgn)
     {
+         RECTL_vMakeWellOrdered(&Rect);
          IntLPtoDP(dc, (LPPOINT)&Rect, 2);
+         if (dc->pdcattr->dwLayout & LAYOUT_RTL)
+         {
+             LONG lTemp = Rect.left;
+             Rect.left = Rect.right + 1;
+             Rect.right = lTemp + 1;
+         }
          Result = REGION_RectInRegion(prgn, &Rect);
     }
     DC_UnlockDc(dc);

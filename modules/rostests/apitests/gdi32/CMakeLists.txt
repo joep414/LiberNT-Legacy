@@ -77,6 +77,7 @@ list(APPEND SOURCE
     PaintRgn.c
     PatBlt.c
     PolyDraw.c
+    MirroredClip.c
     PolyFillMode.c
     PenDelete.c
     PlayDamagedMetaFile.c
