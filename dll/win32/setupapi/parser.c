@@ -2517,8 +2517,7 @@ SetupGetInfFileListW(
     size = 1;
     do
     {
-        WCHAR signature[MAX_PATH];
-        BOOL valid = FALSE;
+        BOOL valid, win4;
         DWORD len = strlenW(finddata.cFileName);
 
         if (!fullname || name_len < len)
@@ -2537,12 +2536,8 @@ SetupGetInfFileListW(
         }
         fullname[dir_len + 1] = 0;
         strcatW(fullname, finddata.cFileName);
-        if (!GetPrivateProfileStringW(L"Version", L"Signature", NULL, signature, MAX_PATH, fullname))
-            signature[0] = 0;
-        if (InfStyle & INF_STYLE_OLDNT)
-            valid = strcmpiW(L"$Chicago$", signature) && strcmpiW(L"$WINDOWS NT$", signature);
-        if (InfStyle & INF_STYLE_WIN4)
-            valid = valid || !strcmpiW(L"$Chicago$", signature) || !strcmpiW(L"$WINDOWS NT$", signature);
+        win4 = SETUPAPI_IsWin4Inf(fullname, &finddata, !(InfStyle & INF_STYLE_CACHE_DISABLE));
+        valid = (InfStyle & (win4 ? INF_STYLE_WIN4 : INF_STYLE_OLDNT)) != 0;
         if (valid)
         {
             size += 1 + strlenW(finddata.cFileName);

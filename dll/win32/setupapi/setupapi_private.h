@@ -581,6 +581,8 @@ struct DeviceExtension
     DWORDLONG DriverVersion;
 };
 
+BOOL SETUPAPI_IsWin4Inf(LPCWSTR Path, const WIN32_FIND_DATAW *Found, BOOL UseCache);
+
 BOOL SETUPAPI_FindDeviceExtensions(PCWSTR HardwareIds, PCWSTR CompatibleIds,
                                    struct DeviceExtension **Extensions, DWORD *Count);
 

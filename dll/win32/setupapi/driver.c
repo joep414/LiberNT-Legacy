@@ -242,6 +242,178 @@ CreateInfFileDetails(
     return details;
 }
 
+#define INF_HEADER_BUCKETS 128
+#define INF_HEADER_MAX_ENTRIES 1024
+#define INF_HEADER_SETTLE_TIME 40000000
+
+struct InfHeaderEntry
+{
+    struct InfHeaderEntry *Next;
+    FILETIME CreationTime;
+    FILETIME LastWriteTime;
+    DWORD FileSizeLow;
+    DWORD FileSizeHigh;
+    DWORD Serial;
+    BOOL Win4;
+    BOOL NotExtension;
+    WCHAR Path[ANYSIZE_ARRAY];
+};
+
+static struct InfHeaderEntry *InfHeaders[INF_HEADER_BUCKETS];
+static DWORD InfHeaderCount;
+static DWORD InfHeaderSerial;
+
+static struct InfHeaderEntry **
+InfHeaderBucket(
+    IN LPCWSTR Path)
+{
+    DWORD Hash = 0;
+
+    for (; *Path; Path++)
+        Hash = Hash * 31 + tolowerW(*Path);
+    return &InfHeaders[Hash % INF_HEADER_BUCKETS];
+}
+
+static struct InfHeaderEntry *
+FindInfHeader(
+    IN LPCWSTR Path)
+{
+    struct InfHeaderEntry *Entry;
+
+    for (Entry = *InfHeaderBucket(Path); Entry; Entry = Entry->Next)
+    {
+        if (!strcmpiW(Entry->Path, Path))
+            break;
+    }
+    return Entry;
+}
+
+static BOOL
+InfHeaderMatches(
+    IN const struct InfHeaderEntry *Entry,
+    IN const WIN32_FIND_DATAW *Found)
+{
+    return Entry->FileSizeLow == Found->nFileSizeLow &&
+           Entry->FileSizeHigh == Found->nFileSizeHigh &&
+           !CompareFileTime(&Entry->LastWriteTime, &Found->ftLastWriteTime) &&
+           !CompareFileTime(&Entry->CreationTime, &Found->ftCreationTime);
+}
+
+static BOOL
+IsFileTimeSettled(
+    IN const FILETIME *Time,
+    IN const FILETIME *Now)
+{
+    ULONGLONG Then = ((ULONGLONG)Time->dwHighDateTime << 32) | Time->dwLowDateTime;
+    ULONGLONG Current = ((ULONGLONG)Now->dwHighDateTime << 32) | Now->dwLowDateTime;
+
+    return (Then > Current ? Then - Current : Current - Then) > INF_HEADER_SETTLE_TIME;
+}
+
+/* Found must come from the directory listing that Path was just read from */
+BOOL
+SETUPAPI_IsWin4Inf(
+    IN LPCWSTR Path,
+    IN const WIN32_FIND_DATAW *Found,
+    IN BOOL UseCache)
+{
+    struct InfHeaderEntry *Entry, *NewEntry = NULL, **Bucket;
+    WCHAR Signature[MAX_PATH];
+    FILETIME Now;
+    BOOL Win4;
+
+    /* A path relative to the current directory does not identify a file */
+    if (!(Path[0] && Path[1] == ':' && Path[2] == '\\') && !(Path[0] == '\\' && Path[1] == '\\'))
+        UseCache = FALSE;
+
+    if (UseCache)
+    {
+        EnterCriticalSection(&InfCacheCs);
+        Entry = FindInfHeader(Path);
+        if (Entry && InfHeaderMatches(Entry, Found))
+        {
+            Win4 = Entry->Win4;
+            LeaveCriticalSection(&InfCacheCs);
+            return Win4;
+        }
+        LeaveCriticalSection(&InfCacheCs);
+    }
+
+    GetSystemTimeAsFileTime(&Now);
+    if (!GetPrivateProfileStringW(L"Version", L"Signature", NULL, Signature, ARRAYSIZE(Signature), Path))
+        Signature[0] = UNICODE_NULL;
+    Win4 = !strcmpiW(L"$Chicago$", Signature) || !strcmpiW(L"$WINDOWS NT$", Signature);
+
+    /* A file written moments ago can change again without its times changing */
+    if (!UseCache || !IsFileTimeSettled(&Found->ftLastWriteTime, &Now) || !IsFileTimeSettled(&Found->ftCreationTime, &Now))
+        return Win4;
+
+    EnterCriticalSection(&InfCacheCs);
+    Entry = FindInfHeader(Path);
+    if (!Entry && InfHeaderCount < INF_HEADER_MAX_ENTRIES)
+    {
+        NewEntry = HeapAlloc(GetProcessHeap(), 0,
+                             FIELD_OFFSET(struct InfHeaderEntry, Path) + (strlenW(Path) + 1) * sizeof(WCHAR));
+        if (NewEntry)
+        {
+            strcpyW(NewEntry->Path, Path);
+            Bucket = InfHeaderBucket(Path);
+            NewEntry->Next = *Bucket;
+            *Bucket = NewEntry;
+            InfHeaderCount++;
+            Entry = NewEntry;
+        }
+    }
+    if (Entry && (NewEntry || !InfHeaderMatches(Entry, Found)))
+    {
+        Entry->CreationTime = Found->ftCreationTime;
+        Entry->LastWriteTime = Found->ftLastWriteTime;
+        Entry->FileSizeLow = Found->nFileSizeLow;
+        Entry->FileSizeHigh = Found->nFileSizeHigh;
+        Entry->Win4 = Win4;
+        Entry->NotExtension = FALSE;
+        if (!++InfHeaderSerial)
+            ++InfHeaderSerial;
+        Entry->Serial = InfHeaderSerial;
+    }
+    LeaveCriticalSection(&InfCacheCs);
+
+    return Win4;
+}
+
+static BOOL
+IsKnownNotExtension(
+    IN LPCWSTR Path,
+    OUT DWORD *Serial)
+{
+    struct InfHeaderEntry *Entry;
+    BOOL NotExtension;
+
+    EnterCriticalSection(&InfCacheCs);
+    Entry = FindInfHeader(Path);
+    *Serial = Entry ? Entry->Serial : 0;
+    NotExtension = Entry && Entry->NotExtension;
+    LeaveCriticalSection(&InfCacheCs);
+    return NotExtension;
+}
+
+static VOID
+RememberNotExtension(
+    IN LPCWSTR Path,
+    IN DWORD Serial)
+{
+    struct InfHeaderEntry *Entry;
+
+    if (!Serial)
+        return;
+    EnterCriticalSection(&InfCacheCs);
+    Entry = FindInfHeader(Path);
+    ASSERT(Entry != NULL);
+    if (Entry && Entry->Serial == Serial)
+        Entry->NotExtension = TRUE;
+    LeaveCriticalSection(&InfCacheCs);
+}
+
 BOOL
 DestroyDriverInfoElement(struct DriverInfoElement* driverInfo)
 {
@@ -3249,7 +3421,8 @@ SETUPAPI_FindDeviceExtensions(
     LPWSTR Files = NULL, ProviderName = NULL;
     LPCWSTR File;
     GUID ClassGuid;
-    DWORD Size = 32768, Used = 0, Index, PathLength;
+    DWORD Size = 32768, Used = 0, Index, PathLength, Serial;
+    struct InfFileDetails *Details;
     HINF hInf;
     BOOL Result = FALSE;
 
@@ -3285,10 +3458,15 @@ SETUPAPI_FindDeviceExtensions(
             continue;
         strcpyW(&Path[PathLength], File);
 
-        hInf = SetupOpenInfFileW(Path, NULL, INF_STYLE_WIN4, NULL);
-        if (hInf == INVALID_HANDLE_VALUE)
+        if (IsKnownNotExtension(Path, &Serial))
             continue;
 
+        Details = CreateInfFileDetails(Path);
+        if (!Details)
+            continue;
+        hInf = Details->hInf;
+
+        ZeroMemory(&ClassGuid, sizeof(ClassGuid));
         ZeroMemory(&Candidate, sizeof(Candidate));
         if (GetVersionInformationFromInfFile(hInf, &ClassGuid, &ProviderName, &Candidate.DriverDate, &Candidate.DriverVersion) &&
             IsEqualIID(&ClassGuid, &GUID_DEVCLASS_EXTENSION) &&
@@ -3320,9 +3498,12 @@ SETUPAPI_FindDeviceExtensions(
             }
         }
 
+        if (!IsEqualIID(&ClassGuid, &GUID_DEVCLASS_EXTENSION))
+            RememberNotExtension(Path, Serial);
+
         HeapFree(GetProcessHeap(), 0, ProviderName);
         ProviderName = NULL;
-        SetupCloseInfFile(hInf);
+        DereferenceInfFile(Details);
     }
 
     HeapFree(GetProcessHeap(), 0, Files);
