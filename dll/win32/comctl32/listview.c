@@ -5626,7 +5626,14 @@ static BOOL LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
                                                      themeState, background, NULL));
         }
     }
+#ifdef __LIBERNT__
+    /* A transparent text background applies to the items that are not highlighted */
+    if (!themedBg && (nmlvcd->clrTextBk != CLR_NONE ||
+        ((item->state & LVIS_SELECTED) && (nmlvcd->nmcd.uItemState & CDIS_SELECTED) &&
+         (infoPtr->bFocus || (infoPtr->dwStyle & LVS_SHOWSELALWAYS)))))
+#else
     if (!themedBg && nmlvcd->clrTextBk != CLR_NONE)
+#endif
 #else
     if (nmlvcd->clrTextBk != CLR_NONE)
 #endif

@@ -30,6 +30,7 @@ extern void func_ListViewIconLabel(void);
 extern void func_ListViewLabelEdit(void);
 extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
+extern void func_ListViewSelectedFill(void);
 extern void func_ListViewSnapToGrid(void);
 extern void func_ListViewTileColumns(void);
 extern void func_ListViewTileViewSettings(void);
@@ -96,6 +97,7 @@ const struct test winetest_testlist[] =
     { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewListMode", func_ListViewListMode },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
+    { "ListViewSelectedFill", func_ListViewSelectedFill },
     { "ListViewSnapToGrid", func_ListViewSnapToGrid },
     { "ListViewTileColumns", func_ListViewTileColumns },
     { "ListViewTileViewSettings", func_ListViewTileViewSettings },

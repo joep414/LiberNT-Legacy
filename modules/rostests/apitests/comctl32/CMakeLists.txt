@@ -29,6 +29,7 @@ list(APPEND SOURCE
     ListViewLabelEdit.c
     ListViewListMode.c
     ListViewRedrawHeader.c
+    ListViewSelectedFill.c
     ListViewSnapToGrid.c
     ListViewMarquee.c
     ListViewWorkAreas.c
