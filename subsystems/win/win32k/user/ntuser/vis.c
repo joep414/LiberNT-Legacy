@@ -186,6 +186,35 @@ VIS_ComputeRedirectedRegion(
    return VisRgn;
 }
 
+static VOID
+VIS_SubtractWindow(
+   PREGION Rgn,
+   PWND Wnd)
+{
+   PREGION WndRgn, WndRgnClip;
+
+   if ((Wnd->ExStyle & WS_EX_TRANSPARENT) || IntLayeredHasNoContent(Wnd))
+      return;
+
+   WndRgn = IntSysCreateRectpRgnIndirect(&Wnd->rcWindow);
+   if (!WndRgn)
+      return;
+
+   if (Wnd->hrgnClip && !(Wnd->style & WS_MINIMIZE))
+   {
+      WndRgnClip = REGION_LockRgn(Wnd->hrgnClip);
+      if (WndRgnClip)
+      {
+          REGION_bOffsetRgn(WndRgn, -Wnd->rcWindow.left, -Wnd->rcWindow.top);
+          IntGdiCombineRgn(WndRgn, WndRgn, WndRgnClip, RGN_AND);
+          REGION_bOffsetRgn(WndRgn, Wnd->rcWindow.left, Wnd->rcWindow.top);
+          REGION_UnlockRgn(WndRgnClip);
+      }
+   }
+   IntGdiCombineRgn(Rgn, Rgn, WndRgn, RGN_DIFF);
+   REGION_Delete(WndRgn);
+}
+
 VOID FASTCALL
 co_VIS_WindowLayoutChanged(
    PWND Wnd,
@@ -227,6 +256,27 @@ co_VIS_WindowLayoutChanged(
                                     RDW_ERASE | RDW_FRAME | RDW_INVALIDATE |
                                     RDW_ALLCHILDREN);
            }
+           if (ChildRgn)
+               REGION_Delete(ChildRgn);
+       }
+       else if (UserIsDesktopWindow(Parent) && IntIsWindowDrawable(Parent))
+       {
+           PWND Child;
+           PREGION ChildRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
+
+           for (Child = Parent->spwndChild; Child && ChildRgn; Child = Child->spwndNext)
+           {
+               if (!(Child->style & WS_VISIBLE))
+                   continue;
+               IntGdiCombineRgn(ChildRgn, TempRgn, NULL, RGN_COPY);
+               IntInvalidateWindows(Child, ChildRgn,
+                                    RDW_ERASE | RDW_FRAME | RDW_INVALIDATE |
+                                    RDW_ALLCHILDREN);
+               VIS_SubtractWindow(TempRgn, Child);
+           }
+           co_UserRedrawWindow(Parent, NULL, TempRgn,
+                               RDW_ERASE | RDW_INVALIDATE |
+                               (ChildRgn ? RDW_NOCHILDREN : RDW_ALLCHILDREN));
            if (ChildRgn)
                REGION_Delete(ChildRgn);
        }
