@@ -936,6 +936,51 @@ IntSetUpdateLayeredAttributes(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info)
    return TRUE;
 }
 
+/* The copy of what a window covers is good for its next picture too, unless the window changes its place or another
+   layered window took a copy of the screen that shows the window */
+static BOOL
+IntLayeredCanRedrawInPlace(PWND pWnd, const SIZE *Size, const RECT *OldRect, const RECT *NewRect)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd), Upper;
+   PLIST_ENTRY Entry;
+
+   if (!pLrdProp || !pLrdProp->hbmBeneath || pLrdProp->Aside || pLrdProp->Changes || !IntIsWindowVisible(pWnd) ||
+       pLrdProp->Size.cx != Size->cx || pLrdProp->Size.cy != Size->cy ||
+       !RtlEqualMemory(OldRect, NewRect, sizeof(*OldRect)))
+   {
+      return FALSE;
+   }
+   for (Entry = g_LayeredProps.Flink; Entry != &g_LayeredProps; Entry = Entry->Flink)
+   {
+      Upper = IntLayeredGetEntryPicture(Entry);
+      if (Upper && Upper->hbmBeneath && IntLayeredOverlaps(Upper->pWnd, pWnd))
+         return FALSE;
+   }
+   return TRUE;
+}
+
+/* Replaces the picture without showing what is beneath the window in between */
+static BOOL
+IntLayeredRedrawInPlace(PWND pWnd, PLRD_PROP pLrdProp, const UPDATELAYEREDWINDOWINFO *info, HBITMAP hbmPicture)
+{
+   LRD_PROP Old = *pLrdProp;
+
+   ASSERT(pLrdProp->hbmBeneath);
+   ASSERT(!pLrdProp->Aside);
+   pLrdProp->hbmPicture = hbmPicture;
+   IntSetUpdateLayeredAttributes(pWnd, info);
+   if (IntLayeredDraw(pWnd))
+   {
+      IntLayeredFreeBitmap(&Old.hbmPicture);
+      return TRUE;
+   }
+   *pLrdProp = Old;
+   IntLayeredFreeBitmap(&hbmPicture);
+   IntLayeredDraw(pWnd);
+   EngSetLastError(ERROR_GEN_FAILURE);
+   return FALSE;
+}
+
 /* A failed update leaves the window with its old picture, attributes and place */
 static BOOL
 IntLayeredUpdatePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SIZE *Size,
@@ -955,6 +1000,8 @@ IntLayeredUpdatePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SI
       EngSetLastError(ERROR_GEN_FAILURE);
       return FALSE;
    }
+   if (hbmPicture && IntLayeredCanRedrawInPlace(pWnd, Size, OldRect, NewRect))
+      return IntLayeredRedrawInPlace(pWnd, pLrdProp, info, hbmPicture);
 
    IntLayeredChangeBegin(pWnd);
    co_WinPosSetWindowPosSilent(pWnd, NewRect->left, NewRect->top, NewRect->right - NewRect->left,
