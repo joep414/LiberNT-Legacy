@@ -14,7 +14,7 @@ DBG_DEFAULT_CHANNEL(UserDce);
 /* NOTE: I think we should store this per window station (including GDI objects) */
 /* Answer: No, use the DCE pMonitor to compare with! */
 
-static LIST_ENTRY LEDce;
+LIST_ENTRY LEDce;
 static INT DCECount = 0; // Count of DCE in system.
 
 #define DCX_CACHECOMPAREMASK (DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN | \
@@ -767,6 +767,7 @@ UserGetDCEx(PWND Wnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
    DceSetDrawable(Wnd, Dce->hDC, Flags, UpdateClipOrigin);
 
    if (bUpdateVisRgn) DceUpdateVisRgn(Dce, Wnd, Flags);
+   if (Wnd) IntSaveBitsOnGetDC(Dce, Wnd);
 
    /* When composition is enabled, redirect this window DC into its top-level
     * ancestor's backing surface (no-op otherwise). */
@@ -1062,6 +1063,7 @@ DceUpdateDesktopVisRgns(VOID)
    PLIST_ENTRY ListEntry;
 
    ASSERT(UserIsEnteredExclusive());
+   IntSaveBitsDiscardAll();
    ListEntry = LEDce.Flink;
    while (ListEntry != &LEDce)
    {

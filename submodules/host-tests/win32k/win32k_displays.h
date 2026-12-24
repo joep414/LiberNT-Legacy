@@ -23,6 +23,7 @@ static DESKTOP InputDesktop;
 static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
 static ULONG ModeSets, FailedModeSets, Broadcasts;
+static BOOL SavedBits;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -91,6 +92,7 @@ static VOID StartDesktop(ULONG Displays)
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
     ModeSets = FailedModeSets = Broadcasts = 0;
+    SavedBits = TRUE;
     FailSwitch = FALSE;
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
@@ -266,6 +268,7 @@ static BOOL DisplaysEnabled(VOID)
 
     for (i = 0; i < gpmdev->cDev; i++)
         Enabled &= !Lost[IndexOfDevice(gpmdev->dev[i].ppdev->pGraphicsDevice)];
+    HOST_CHECK(!SavedBits);
     ModeSets++;
     FailedModeSets += !Enabled;
     return Enabled;
@@ -289,6 +292,7 @@ BOOL NTAPI PDEVOBJ_bAttachDisplay(PMDEVOBJ *ppmdev, PGRAPHICS_DEVICE pGraphicsDe
     PPDEVOBJ ppdev = &Pdevs[IndexOfDevice(pGraphicsDevice)];
     ULONG Index;
 
+    HOST_CHECK(!SavedBits);
     HOST_CHECK(SourceOn[IndexOfDevice(pGraphicsDevice)]);
     if ((*ppmdev)->cDev == 1)
     {
@@ -344,6 +348,7 @@ PCURICON_OBJECT FASTCALL UserSetCursor(PCURICON_OBJECT New, BOOL ForceChange)
     return Old;
 }
 VOID IntRestorePointerShape(VOID) { }
+VOID FASTCALL IntSaveBitsDiscardAll(VOID) { SavedBits = FALSE; }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
 VOID IntCompositionOnDisplayChangeEnd(VOID) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return &InputDesktop; }

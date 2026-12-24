@@ -194,6 +194,15 @@ VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
 VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
 BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y);
 
+/************** SAVE BITS **************/
+
+VOID FASTCALL IntSaveBitsOnShow(PWND Window);
+VOID FASTCALL IntSaveBitsOnHide(PWND Window, PREGION ExposedRgn);
+VOID FASTCALL IntSaveBitsDiscard(PWND Window);
+VOID FASTCALL IntSaveBitsDiscardAll(VOID);
+VOID FASTCALL IntSaveBitsOnWindowChange(PWND Window);
+VOID FASTCALL IntSaveBitsOnGetDC(PDCE Dce, PWND Window);
+
 /************** INPUT CONTEXT **************/
 
 PIMC FASTCALL UserCreateInputContext(_In_ ULONG_PTR dwClientImcData);

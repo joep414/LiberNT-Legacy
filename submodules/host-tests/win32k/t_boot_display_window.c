@@ -38,6 +38,10 @@ PVOID NTAPI PsGetCurrentProcessWin32Process(VOID)
 VOID IntLayeredChangeBegin(PWND pWnd) {}
 VOID IntLayeredChangeEnd(PWND pWnd) {}
 VOID IntLayeredStepAside(VOID) {}
+VOID IntSaveBitsOnWindowChange(PWND Window) {}
+VOID IntSaveBitsOnShow(PWND Window) {}
+VOID IntSaveBitsOnHide(PWND Window, PREGION ExposedRgn) {}
+VOID IntSaveBitsDiscard(PWND Window) {}
 VOID DceResetActiveDCEs(PWND Window) {}
 VOID IntCompositionOnWindowResize(PWND Wnd) {}
 PSURFACE IntCompositionGetRedirectSurface(PWND Wnd) { return NULL; }

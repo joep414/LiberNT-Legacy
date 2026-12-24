@@ -268,6 +268,7 @@ UserRefreshDisplay(IN PPDEVOBJ ppdev)
     // pvOldCursor = UserSetCursor(NULL, TRUE);
 
     /* Do the mode switch -- Use the actual same current mode */
+    IntSaveBitsDiscardAll();
     ulResult = PDEVOBJ_bSwitchMode(ppdev, ppdev->pdmwDev);
     ASSERT(ulResult);
 
@@ -1489,6 +1490,7 @@ UserDetachDisplay(
                                                       : NULL;
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
+    IntSaveBitsDiscardAll();
     bSuccess = PDEVOBJ_bDetachDisplay(&gpmdev, ppdevDisplay, &ppdevRemaining);
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
@@ -1603,6 +1605,7 @@ UserSwitchMultiDisplayMode(
     ASSERT(gpmdev->cDev > 1);
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
+    IntSaveBitsDiscardAll();
     bSuccess = PDEVOBJ_bSwitchMultiDisplayMode(gpmdev, cDisplays, appdev, apdm);
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
@@ -1628,6 +1631,7 @@ UserAttachDisplay(
     bSingle = gpmdev->cDev == 1;
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
+    IntSaveBitsDiscardAll();
     bSuccess = PDEVOBJ_bAttachDisplay(&gpmdev, pGraphicsDevice, pdm, &ppdevDisplay);
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
@@ -3005,6 +3009,7 @@ IntChangeDisplaySettings(
         pvOldCursor = UserSetCursor(NULL, TRUE);
 
         IntCompositionOnDisplayChangeBegin();
+        IntSaveBitsDiscardAll();
 
         /* Do the mode switch */
         ulResult = PDEVOBJ_bSwitchMode(ppdev, newDevMode);
@@ -3137,6 +3142,7 @@ UserMoveDesktopDisplay(
 
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
+    IntSaveBitsDiscardAll();
     if (pGraphicsDevice)
         bRet = PDEVOBJ_bMoveToDisplay(ppdev, pGraphicsDevice, pdm);
     else

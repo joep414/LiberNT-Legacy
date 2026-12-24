@@ -43,6 +43,7 @@ typedef struct tagDCE
 #define DCX_INDESTROY       0x00400000
 #define DCX_CREATEDC        0x00800000
 
+extern LIST_ENTRY LEDce;
 CODE_SEG("INIT") NTSTATUS NTAPI InitDCEImpl(VOID);
 PDCE FASTCALL DceAllocDCE(PWND Window, DCE_TYPE Type);
 HWND FASTCALL IntWindowFromDC(HDC hDc);

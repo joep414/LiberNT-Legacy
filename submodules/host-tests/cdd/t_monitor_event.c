@@ -131,6 +131,7 @@ VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION p, VOID (FASTCALL *Callbac
 BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) { return TRUE; }
 VOID IntRestorePointerShape(VOID) { }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
+VOID FASTCALL IntSaveBitsDiscardAll(VOID) { }
 VOID IntCompositionOnDisplayChangeEnd(VOID) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return NULL; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }

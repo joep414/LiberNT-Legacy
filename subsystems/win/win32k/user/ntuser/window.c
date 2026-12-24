@@ -837,6 +837,7 @@ LRESULT co_UserFreeWindow(PWND Window,
    DefWndDestroySmallIcon2(Window);
 
    IntLayeredOnWindowDestroy(Window);
+   IntSaveBitsDiscard(Window);
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);
@@ -1087,6 +1088,7 @@ IntLinkWindow(
 
         WndSetChild(Wnd->spwndParent, Wnd);
     }
+    IntSaveBitsOnWindowChange(Wnd);
 }
 
 /*
@@ -1496,6 +1498,9 @@ IntUnlinkWindow(PWND Wnd)
 {
     ASSERT(Wnd != Wnd->spwndNext);
     ASSERT(Wnd != Wnd->spwndPrev);
+
+    IntSaveBitsOnWindowChange(Wnd);
+    IntSaveBitsDiscard(Wnd);
 
     if (Wnd->spwndNext)
         WndSetPrev(Wnd->spwndNext, Wnd->spwndPrev);

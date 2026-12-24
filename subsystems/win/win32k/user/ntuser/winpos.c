@@ -2559,6 +2559,10 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                     NewWindowRect.right != Window->rcWindow.right || NewWindowRect.bottom != Window->rcWindow.bottom;
    if (bLayeredChange)
       IntLayeredChangeBegin(Window);
+   if (bLayeredChange || (WinPos.flags & SWP_FRAMECHANGED))
+      IntSaveBitsOnWindowChange(Window);
+   if (!RtlEqualMemory(&NewWindowRect, &Window->rcWindow, sizeof(NewWindowRect)))
+      IntSaveBitsDiscard(Window);
 
    CompositionSurfaceBefore = IntCompositionGetRedirectSurface(Window);
    bCompositedPureMove =
@@ -2797,6 +2801,10 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    }
    if (bLayeredChange)
       IntLayeredStepAside();
+   if (bLayeredChange || (WinPos.flags & SWP_FRAMECHANGED))
+      IntSaveBitsOnWindowChange(Window);
+   if ((WinPos.flags & (SWP_SHOWWINDOW | SWP_NOREDRAW)) == SWP_SHOWWINDOW)
+      IntSaveBitsOnShow(Window);
 
    // Change or update, set send non-client paint flag.
    if ( !Entry->bSilent && Window->style & WS_VISIBLE &&
@@ -3168,6 +3176,13 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
              if (VisAfter != NULL)
                 RgnType = IntGdiCombineRgn(ExposedRgn, ExposedRgn, VisAfter, bExComposited ? RGN_OR : RGN_DIFF);
 
+             if (WinPos.flags & SWP_HIDEWINDOW)
+             {
+                IntSaveBitsOnHide(Window, ExposedRgn);
+                if (RgnType != ERROR)
+                   RgnType = REGION_Complexity(ExposedRgn);
+             }
+
              if (RgnType != ERROR && RgnType != NULLREGION)
              {
                 co_VIS_WindowLayoutChanged(Window, ExposedRgn);
@@ -3177,6 +3192,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
    }
+   if (WinPos.flags & SWP_HIDEWINDOW)
+      IntSaveBitsDiscard(Window);
    if (bLayeredChange)
       IntLayeredChangeEnd(Window);
 

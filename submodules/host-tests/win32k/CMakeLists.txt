@@ -37,6 +37,7 @@ host_c_test(NAME win32k.brush_topdown SOURCE t_brush_topdown.c COMPONENT win32k)
 host_c_test(NAME win32k.blend_over_pixel SOURCE t_blend_over_pixel.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
+host_c_test(NAME win32k.save_bits SOURCE t_save_bits.c COMPONENT win32k)
 host_c_test(NAME win32k.init_video SOURCE t_init_video.c COMPONENT win32k)
 host_c_test(NAME win32k.base_video_retry SOURCE t_base_video_retry.c COMPONENT win32k)
 
