@@ -190,6 +190,8 @@ typedef struct _THREADINFO
     ULONG cCritDispositionDepth;
     SINGLE_LIST_ENTRY DeferredFreeList;
     ULONG cSharedCrit;
+    BOOLEAN PaintAwaited; /* A window move waits until this thread has painted */
+    BOOLEAN PaintLate;    /* A window move waited in vain, and does not wait again until this thread has painted */
 #if DBG
     USHORT acExclusiveLockCount[GDIObjTypeTotal + 1];
     UINT cRefObjectCo;

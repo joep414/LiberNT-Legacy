@@ -707,11 +707,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     HRGN hrgnOrig = NULL;
 
                     if (!bRedirectedMove)
-                    {
-                       hrgnOrig = GreCreateRectRgnIndirect(&pwnd->rcWindow);
-                       if (pwnd->hrgnClip != NULL)
-                          NtGdiCombineRgn(hrgnOrig, hrgnOrig, pwnd->hrgnClip, RGN_AND);
-                    }
+                       hrgnOrig = IntCalcWindowRgn(pwnd, FALSE);
 
                     //// This causes the mdi child window to jump up when it is moved.
                     //IntMapWindowPoints( 0, pWndParent, (POINT *)&rect, 2 );
@@ -732,9 +728,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     }
                     if (!bRedirectedMove)
                     {
-                       hrgnNew = GreCreateRectRgnIndirect(&pwnd->rcWindow);
-                       if (pwnd->hrgnClip != NULL)
-                          NtGdiCombineRgn(hrgnNew, hrgnNew, pwnd->hrgnClip, RGN_AND);
+                       hrgnNew = IntCalcWindowRgn(pwnd, FALSE);
 
                        if (hrgnNew)
                        {
@@ -749,6 +743,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
 
                        // Update all the windows after the move or size, including this window.
                        UpdateThreadWindows(UserGetDesktopWindow()->spwndChild, pti, hrgnOrig);
+                       if (hrgnOrig)
+                          co_IntWaitForExposedPaint(hrgnOrig);
                     }
 
                     if (hrgnOrig) GreDeleteObject(hrgnOrig);

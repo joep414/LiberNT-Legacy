@@ -478,6 +478,7 @@ IntMsqSetWakeMask(DWORD WakeMask)
    }
 
    IdlePing();
+   IntExposedPaintThreadWaits(Win32Thread);
 
    return MessageEventHandle;
 }
@@ -2708,6 +2709,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
 
    if (pti->pcti)
       pti->pcti->fsWakeMask = (WORD)GetWakeMask(MsgFilterMin, MsgFilterMax);
+   IntExposedPaintThreadWaits(pti);
 
    UserLeaveCo();
 

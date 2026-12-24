@@ -104,7 +104,9 @@ IntValidateParents(PWND Child, BOOL Recurse)
             if (Child->hrgnClip)
             {
                PREGION RgnClip = REGION_LockRgn(Child->hrgnClip);
+               REGION_bOffsetRgn(Rgn, -Child->rcWindow.left, -Child->rcWindow.top);
                IntGdiCombineRgn(Rgn, Rgn, RgnClip, RGN_AND);
+               REGION_bOffsetRgn(Rgn, Child->rcWindow.left, Child->rcWindow.top);
                REGION_UnlockRgn(RgnClip);
             }
          }
@@ -1172,6 +1174,136 @@ UpdateThreadWindows(PWND pWnd, PTHREADINFO pti, HRGN hRgn)
           }
       }
    }
+}
+
+/* The longest time in ms that one step of a window move waits for the windows it exposed */
+#define EXPOSED_PAINT_TIMEOUT 200
+
+/* The thread that moves a window and waits for the paint of other threads */
+static PTHREADINFO gptiExposedPaintWaiter;
+
+static BOOL
+IntIsExposedPaintAwaited(PTHREADINFO pti)
+{
+   PLIST_ENTRY Entry;
+
+   for (Entry = pti->rpdesk->PtiList.Flink; Entry != &pti->rpdesk->PtiList; Entry = Entry->Flink)
+   {
+      if (CONTAINING_RECORD(Entry, THREADINFO, PtiLink)->PaintAwaited)
+         return TRUE;
+   }
+   return FALSE;
+}
+
+static VOID
+IntForgetExposedPaint(PTHREADINFO pti, BOOL bLate)
+{
+   PLIST_ENTRY Entry;
+
+   for (Entry = pti->rpdesk->PtiList.Flink; Entry != &pti->rpdesk->PtiList; Entry = Entry->Flink)
+   {
+      PTHREADINFO ptiPainter = CONTAINING_RECORD(Entry, THREADINFO, PtiLink);
+
+      if (bLate && ptiPainter->PaintAwaited)
+         ptiPainter->PaintLate = TRUE;
+      ptiPainter->PaintAwaited = FALSE;
+   }
+}
+
+/* The thread is about to wait for messages: it has painted when no paint is pending any more */
+VOID FASTCALL
+IntExposedPaintThreadWaits(PTHREADINFO pti)
+{
+   /* Only the thread itself gets here, so the shared lock is enough to clear its flags */
+   ASSERT(UserIsEntered());
+
+   if (!(pti->PaintAwaited || pti->PaintLate) || pti->cPaintsReady != 0 || !IsListEmpty(&pti->SentMessagesListHead))
+      return;
+   pti->PaintLate = FALSE;
+   if (!pti->PaintAwaited)
+      return;
+   pti->PaintAwaited = FALSE;
+   if (gptiExposedPaintWaiter != NULL)
+      KeSetEvent(gptiExposedPaintWaiter->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+}
+
+VOID FASTCALL
+IntExposedPaintThreadExits(PTHREADINFO pti)
+{
+   ASSERT(UserIsEnteredExclusive());
+
+   if (gptiExposedPaintWaiter == pti)
+      gptiExposedPaintWaiter = NULL;
+}
+
+/* Without composition the windows of other threads paint what a moved window
+ * exposes. When the next move does not wait for them, the old picture of the
+ * moved window stays on the screen as a trail. The wait is bounded, a thread that
+ * is too busy to paint holds up a single step, and messages that other threads
+ * send to the moving thread are still served. */
+VOID FASTCALL
+co_IntWaitForExposedPaint(HRGN hrgnExposed)
+{
+   PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+   ULONGLONG Deadline, Now;
+   LARGE_INTEGER Timeout;
+   NTSTATUS Status = STATUS_SUCCESS;
+   PREGION prgnExposed;
+   BOOL Awaited = FALSE;
+   PWND pwnd;
+
+   ASSERT(UserIsEnteredExclusive());
+
+   if (pti->rpdesk == NULL || (prgnExposed = REGION_LockRgn(hrgnExposed)) == NULL)
+      return;
+   IntForgetExposedPaint(pti, FALSE);
+   for (pwnd = UserGetDesktopWindow()->spwndChild; pwnd != NULL; pwnd = pwnd->spwndNext)
+   {
+      PTHREADINFO ptiOwner = pwnd->head.pti;
+
+      if (ptiOwner == pti ||
+          ptiOwner->PaintLate ||
+          !(pwnd->style & WS_VISIBLE) ||
+          (ptiOwner->cPaintsReady == 0 && !(pwnd->state & WNDS_SYNCPAINTPENDING)) ||
+          !REGION_RectInRegion(prgnExposed, &pwnd->rcWindow) ||
+          IsThreadSuspended(ptiOwner) ||
+          MsqIsHung(ptiOwner, MSQ_HUNG))
+      {
+         continue;
+      }
+      ptiOwner->PaintAwaited = TRUE;
+      Awaited = TRUE;
+   }
+   REGION_UnlockRgn(prgnExposed);
+   if (!Awaited)
+      return;
+
+   gptiExposedPaintWaiter = pti;
+   Deadline = KeQueryInterruptTime() + Int32x32To64(EXPOSED_PAINT_TIMEOUT, 10000);
+   while (gptiExposedPaintWaiter == pti && IntIsExposedPaintAwaited(pti) &&
+          (Now = KeQueryInterruptTime()) < Deadline)
+   {
+      Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+
+      UserLeaveCo();
+      Status = KeWaitForSingleObject(pti->pEventQueueServer, UserRequest, UserMode, FALSE, &Timeout);
+      UserEnterCo();
+
+      if (Status == STATUS_USER_APC)
+         break;
+      while (co_MsqDispatchOneSentMessage(pti))
+         ;
+   }
+   if (gptiExposedPaintWaiter == pti)
+   {
+      gptiExposedPaintWaiter = NULL;
+      IntForgetExposedPaint(pti, TRUE);
+   }
+
+   /* The event also announces input: let the next wait of this thread look at its queue */
+   KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+   if (Status == STATUS_USER_APC)
+      co_IntDeliverUserAPC();
 }
 
 BOOL FASTCALL

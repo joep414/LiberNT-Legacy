@@ -4,6 +4,7 @@
 
 extern void func_CompositionInputSink(void);
 extern void func_DelegateInput(void);
+extern void func_DirectDesktopPaint(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
 extern void func_LayeredHitTest(void);
@@ -118,6 +119,7 @@ extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveOnWindowChange(void);
+extern void func_MoveExposedPaint(void);
 extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
@@ -294,6 +296,7 @@ const struct test winetest_testlist[] =
 {
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
+    { "DirectDesktopPaint", func_DirectDesktopPaint },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },
@@ -407,6 +410,7 @@ const struct test winetest_testlist[] =
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
+    { "MoveExposedPaint", func_MoveExposedPaint },
     { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },

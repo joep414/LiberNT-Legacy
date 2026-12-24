@@ -1061,6 +1061,7 @@ ExitThreadCallback(PETHREAD Thread)
 
         DceFreeThreadDCE(ptiCurrent);
         DestroyTimersForThread(ptiCurrent);
+        IntExposedPaintThreadExits(ptiCurrent);
         KeSetEvent(ptiCurrent->pEventQueueServer, IO_NO_INCREMENT, FALSE);
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
