@@ -16,6 +16,7 @@ list(APPEND SOURCE
     EditImeContext.c
     imagelist.c
     ListViewActivate.c
+    ListViewDoubleBuffer.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c
     ListViewFirstPaint.c

@@ -5486,6 +5486,14 @@ static BOOL LISTVIEW_FillBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc, const RECT
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL LISTVIEW_BuffersParentBkgnd(const LISTVIEW_INFO *infoPtr)
+{
+    return infoPtr->clrBk == CLR_NONE && (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) &&
+           (infoPtr->dwLvExStyle & LVS_EX_TRANSPARENTBKGND);
+}
+#endif
+
 #if __WINE_COMCTL32_VERSION == 6
 static BOOL LISTVIEW_DrawTileLabel(const LISTVIEW_INFO *infoPtr, const LVITEMW *item,
                                    HDC hdc, RECT label, UINT format)
@@ -6230,6 +6238,47 @@ static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
 }
 #endif
 
+#ifdef __LIBERNT__
+static BOOL LISTVIEW_CreateBuffer(const LISTVIEW_INFO *infoPtr, HDC hdcOrig, RECT *prcBuffer, HDC *phdc, HBITMAP *phbmp)
+{
+    RECT rcClient;
+    POINT ptOrigin, ptBuffer;
+    HRGN hrgn;
+    HDC hdc;
+    INT rgntype = GetClipBox(hdcOrig, prcBuffer);
+
+    GetClientRect(infoPtr->hwndSelf, &rcClient);
+    if (rgntype <= NULLREGION || !IntersectRect(prcBuffer, prcBuffer, &rcClient) || (GetLayout(hdcOrig) & LAYOUT_RTL))
+        return FALSE;
+
+    if (!(hdc = CreateCompatibleDC(hdcOrig)))
+        return FALSE;
+    *phbmp = CreateCompatibleBitmap(hdcOrig, prcBuffer->right - prcBuffer->left, prcBuffer->bottom - prcBuffer->top);
+    if (!*phbmp)
+    {
+        DeleteDC(hdc);
+        return FALSE;
+    }
+    SelectObject(hdc, *phbmp);
+
+    if (rgntype == COMPLEXREGION && GetMapMode(hdcOrig) == MM_TEXT && (hrgn = CreateRectRgn(0, 0, 0, 0)))
+    {
+        ptBuffer.x = prcBuffer->left;
+        ptBuffer.y = prcBuffer->top;
+        if (GetRandomRgn(hdcOrig, hrgn, SYSRGN) == 1 && GetDCOrgEx(hdcOrig, &ptOrigin) && LPtoDP(hdcOrig, &ptBuffer, 1))
+        {
+            OffsetRgn(hrgn, -ptOrigin.x - ptBuffer.x, -ptOrigin.y - ptBuffer.y);
+            SelectClipRgn(hdc, hrgn);
+        }
+        DeleteObject(hrgn);
+    }
+
+    SetWindowOrgEx(hdc, prcBuffer->left, prcBuffer->top, NULL);
+    *phdc = hdc;
+    return TRUE;
+}
+#endif
+
 static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
 {
     COLORREF oldTextColor = 0, oldBkColor = 0;
@@ -6242,9 +6291,18 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     HDC hdcOrig = hdc;
     HBITMAP hbmp = NULL;
     RANGE range;
+#ifdef __LIBERNT__
+    RECT rcBuffer;
+#endif
 
     LISTVIEW_DUMP(infoPtr);
 
+#ifdef __LIBERNT__
+    if ((infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) &&
+        LISTVIEW_CreateBuffer(infoPtr, hdcOrig, &rcBuffer, &hdc, &hbmp))
+    {
+        SelectObject(hdc, infoPtr->hFont);
+#else
     if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) {
         TRACE("double buffering\n");
 
@@ -6266,6 +6324,7 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
 
         if(GetClipBox(hdcOrig, &rcClient))
             IntersectClipRect(hdc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
+#endif
     } else {
         /* Save dc values we're gonna trash while drawing
          * FIXME: Should be done in LISTVIEW_DrawItem() */
@@ -6278,7 +6337,21 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     infoPtr->bIsDrawing = TRUE;
 
     if (prcErase) {
+#ifdef __LIBERNT__
+        if (LISTVIEW_BuffersParentBkgnd(infoPtr))
+        {
+            SendMessageW(infoPtr->hwndNotify, WM_PRINTCLIENT, (WPARAM)hdc, PRF_ERASEBKGND);
+            LISTVIEW_DrawBackgroundBitmap(infoPtr, hdc, prcErase);
+        }
+        else
+#endif
         LISTVIEW_FillBkgnd(infoPtr, hdc, prcErase);
+#ifdef __LIBERNT__
+    } else if (hbmp) {
+        BitBlt(hdc, rcBuffer.left, rcBuffer.top, rcBuffer.right - rcBuffer.left, rcBuffer.bottom - rcBuffer.top,
+               hdcOrig, rcBuffer.left, rcBuffer.top, SRCCOPY);
+    }
+#else
     } else if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) {
         /* If no erasing was done (usually because RedrawWindow was called
          * with RDW_INVALIDATE only) we need to copy the old contents into
@@ -6288,6 +6361,7 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
                infoPtr->rcList.bottom - infoPtr->rcList.top,
                hdcOrig, infoPtr->rcList.left, infoPtr->rcList.top, SRCCOPY);
     }
+#endif
 
     SetBkMode(hdc, TRANSPARENT);
     GetClientRect(infoPtr->hwndSelf, &rcClient);
@@ -6369,10 +6443,15 @@ enddraw:
 #endif
 
     if(hbmp) {
+#ifdef __LIBERNT__
+        BitBlt(hdcOrig, rcBuffer.left, rcBuffer.top, rcBuffer.right - rcBuffer.left, rcBuffer.bottom - rcBuffer.top,
+               hdc, rcBuffer.left, rcBuffer.top, SRCCOPY);
+#else
         BitBlt(hdcOrig, infoPtr->rcList.left, infoPtr->rcList.top,
                infoPtr->rcList.right - infoPtr->rcList.left,
                infoPtr->rcList.bottom - infoPtr->rcList.top,
                hdc, infoPtr->rcList.left, infoPtr->rcList.top, SRCCOPY);
+#endif
     }
 
     infoPtr->bIsDrawing = FALSE;
@@ -11443,6 +11522,14 @@ static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
     TRACE("(hdc=%p)\n", hdc);
 
     if (!GetClipBox(hdc, &rc)) return FALSE;
+
+#ifdef __LIBERNT__
+    if (LISTVIEW_BuffersParentBkgnd(infoPtr))
+    {
+        infoPtr->bEraseDeferred = TRUE;
+        return TRUE;
+    }
+#endif
 
     if (infoPtr->clrBk == CLR_NONE)
     {
