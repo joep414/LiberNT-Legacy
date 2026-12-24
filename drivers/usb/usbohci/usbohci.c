@@ -376,8 +376,35 @@ OHCI_OpenIsoEndpoint(IN POHCI_EXTENSION OhciExtension,
                      IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
                      IN POHCI_ENDPOINT OhciEndpoint)
 {
-    DPRINT1("OHCI_OpenIsoEndpoint: UNIMPLEMENTED.\n");
-    return MP_STATUS_NOT_SUPPORTED;
+    POHCI_HCD_ED ED;
+
+    DPRINT_OHCI("OHCI_OpenIsoEndpoint: ... \n");
+
+    if (EndpointProperties->Period != ENDPOINT_INTERRUPT_1ms)
+    {
+        DPRINT1("OHCI_OpenIsoEndpoint: period %u\n", EndpointProperties->Period);
+        return MP_STATUS_NOT_SUPPORTED;
+    }
+
+    ED = (POHCI_HCD_ED)EndpointProperties->BufferVA;
+
+    OhciEndpoint->FirstTD = (POHCI_HCD_TD)((ULONG_PTR)ED + sizeof(OHCI_HCD_ED));
+    OhciEndpoint->HeadED = &OhciExtension->IntStaticED[ENDPOINT_INTERRUPT_1ms - 1];
+
+    OHCI_InitializeTDs(OhciEndpoint, EndpointProperties);
+
+    ASSERT((OhciEndpoint->FirstTD->PhysicalAddress & (sizeof(OHCI_ISO_TRANSFER_DESCRIPTOR) - 1)) == 0);
+
+    OhciEndpoint->HcdED = OHCI_InitializeED(OhciEndpoint,
+                                            ED,
+                                            OhciEndpoint->FirstTD,
+                                            EndpointProperties->BufferPA);
+
+    ASSERT(ED->HwED.EndpointControl.Format == OHCI_ENDPOINT_ISOCHRONOUS_FORMAT);
+
+    OHCI_InsertEndpointInSchedule(OhciEndpoint);
+
+    return MP_STATUS_SUCCESS;
 }
 
 MPSTATUS
@@ -1568,6 +1595,118 @@ OHCI_SubmitTransfer(IN PVOID ohciExtension,
     return MP_STATUS_FAILURE;
 }
 
+static
+ULONG
+OHCI_GetIsoAddress(IN PUSBPORT_SCATTER_GATHER_LIST SGList,
+                   IN ULONG Offset)
+{
+    PUSBPORT_SCATTER_GATHER_ELEMENT SgElement;
+    ULONG ix;
+
+    for (ix = 0; ix < SGList->SgElementCount; ix++)
+    {
+        SgElement = &SGList->SgElement[ix];
+
+        if (Offset >= SgElement->SgOffset &&
+            Offset - SgElement->SgOffset < SgElement->SgTransferLength)
+        {
+            ASSERT(SgElement->SgPhysicalAddress.HighPart == 0);
+            return SgElement->SgPhysicalAddress.LowPart + Offset - SgElement->SgOffset;
+        }
+    }
+
+    ASSERT(FALSE);
+    return 0;
+}
+
+/* A descriptor has up to 8 packets that follow each other in at most two pages */
+static
+ULONG
+OHCI_GetIsoPacketsInTD(IN PUSBPORT_ISO_BLOCK IsoBlock,
+                       IN ULONG FirstPacket)
+{
+    PUSBPORT_ISO_BLOCK_PACKET Packet;
+    ULONG PageOffset;
+    ULONG MaxCount;
+    ULONG Length = 0;
+    ULONG Count;
+
+    ASSERT(FirstPacket < IsoBlock->NumberOfPackets);
+
+    if (IsoBlock->Packets[FirstPacket].Length == 0)
+        return 1;
+
+    PageOffset = OHCI_GetIsoAddress(IsoBlock->SgList, IsoBlock->Packets[FirstPacket].Offset) & (PAGE_SIZE - 1);
+    MaxCount = min(IsoBlock->NumberOfPackets - FirstPacket, OHCI_ISO_PACKETS_PER_TD);
+
+    for (Count = 0; Count < MaxCount; Count++)
+    {
+        Packet = &IsoBlock->Packets[FirstPacket + Count];
+
+        if (Packet->Length == 0 || PageOffset + Length + Packet->Length > 2 * PAGE_SIZE)
+            break;
+
+        Length += Packet->Length;
+    }
+
+    ASSERT(Count != 0);
+    return Count;
+}
+
+static
+VOID
+OHCI_FillIsoTD(IN POHCI_ENDPOINT OhciEndpoint,
+               IN POHCI_HCD_TD TD,
+               IN PUSBPORT_ISO_BLOCK IsoBlock,
+               IN ULONG PacketCount)
+{
+    PUSBPORT_ISO_BLOCK_PACKET Packet = &IsoBlock->Packets[TD->FirstPacket];
+    POHCI_ISO_TRANSFER_DESCRIPTOR iTD = &TD->HwTD.iTD;
+    ULONG FirstOffset = Packet->Offset;
+    ULONG Address;
+    ULONG Offset;
+    ULONG ix;
+
+    ASSERT(PacketCount >= 1);
+    ASSERT(PacketCount <= OHCI_ISO_PACKETS_PER_TD);
+
+    iTD->Control.AsULONG = 0;
+    iTD->Control.StartingFrame = (USHORT)(IsoBlock->StartFrame + TD->FirstPacket);
+    iTD->Control.FrameCount = PacketCount - 1;
+    iTD->Control.DelayInterrupt = OHCI_TD_INTERRUPT_NONE;
+    iTD->Control.ConditionCode = OHCI_TD_CONDITION_NOT_ACCESSED;
+
+    if (Packet->Length == 0)
+    {
+        /* The size is BufferEnd + 1 less the offset, on a page that is there */
+        ASSERT(PacketCount == 1);
+        iTD->BufferPage0 = OhciEndpoint->HcdED->PhysicalAddress & ~(PAGE_SIZE - 1);
+        iTD->BufferEnd = iTD->BufferPage0;
+        iTD->Offset[0] = OHCI_ISO_PACKET_NOT_ACCESSED | 1;
+        TD->TransferLen = 0;
+        return;
+    }
+
+    Address = OHCI_GetIsoAddress(IsoBlock->SgList, FirstOffset);
+    iTD->BufferPage0 = Address & ~(PAGE_SIZE - 1);
+
+    for (ix = 0; ix < PacketCount; ix++)
+    {
+        Offset = (Address & (PAGE_SIZE - 1)) + Packet[ix].Offset - FirstOffset;
+
+        ASSERT(Packet[ix].Length != 0);
+        ASSERT(Offset <= OHCI_ISO_PACKET_OFFSET_MASK);
+        ASSERT(ix == 0 || Packet[ix].Offset == Packet[ix - 1].Offset + Packet[ix - 1].Length);
+
+        iTD->Offset[ix] = OHCI_ISO_PACKET_NOT_ACCESSED | (USHORT)Offset;
+    }
+
+    TD->TransferLen = Packet[PacketCount - 1].Offset + Packet[PacketCount - 1].Length - FirstOffset;
+    iTD->BufferEnd = OHCI_GetIsoAddress(IsoBlock->SgList, FirstOffset + TD->TransferLen - 1);
+
+    ASSERT(((Address + TD->TransferLen - 1 - iTD->BufferEnd) & (PAGE_SIZE - 1)) == 0);
+}
+
 MPSTATUS
 NTAPI
 OHCI_SubmitIsoTransfer(IN PVOID ohciExtension,
@@ -1576,14 +1715,103 @@ OHCI_SubmitIsoTransfer(IN PVOID ohciExtension,
                        IN PVOID ohciTransfer,
                        IN PUSBPORT_ISO_BLOCK IsoBlock)
 {
-    UNREFERENCED_PARAMETER(ohciExtension);
-    UNREFERENCED_PARAMETER(ohciEndpoint);
-    UNREFERENCED_PARAMETER(TransferParameters);
-    UNREFERENCED_PARAMETER(ohciTransfer);
-    UNREFERENCED_PARAMETER(IsoBlock);
+    POHCI_EXTENSION OhciExtension = ohciExtension;
+    POHCI_ENDPOINT OhciEndpoint = ohciEndpoint;
+    POHCI_TRANSFER OhciTransfer = ohciTransfer;
+    POHCI_HCD_TD TD;
+    POHCI_HCD_TD PrevTD = NULL;
+    ULONG CurrentFrame;
+    ULONG StartFrame;
+    ULONG CountTDs = 0;
+    ULONG PacketCount;
+    ULONG ix;
+    BOOLEAN IsQueued;
 
-    DPRINT1("OHCI_SubmitIsoTransfer: UNIMPLEMENTED.\n");
-    return MP_STATUS_NOT_SUPPORTED;
+    DPRINT_OHCI("OHCI_SubmitIsoTransfer: ... \n");
+
+    ASSERT(OhciEndpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS);
+    ASSERT(IsoBlock->NumberOfPackets != 0);
+
+    IsQueued = OhciEndpoint->HcdHeadP != OhciEndpoint->HcdTailP;
+
+    for (ix = 0; ix < IsoBlock->NumberOfPackets; ix++)
+    {
+        if (IsoBlock->Packets[ix].Length > OhciEndpoint->EndpointProperties.TotalMaxPacketSize)
+        {
+            DPRINT1("OHCI_SubmitIsoTransfer: packet %lu has %lu bytes\n", ix, IsoBlock->Packets[ix].Length);
+            return MP_STATUS_FAILURE;
+        }
+    }
+
+    for (ix = 0; ix < IsoBlock->NumberOfPackets; ix += OHCI_GetIsoPacketsInTD(IsoBlock, ix))
+        CountTDs++;
+
+    if (CountTDs > OHCI_RemainTDs(OhciExtension, OhciEndpoint))
+        return IsQueued ? MP_STATUS_NO_RESOURCES : MP_STATUS_FAILURE;
+
+    CurrentFrame = OHCI_Get32BitFrameNumber(OhciExtension);
+
+    if (IsoBlock->TransferFlags & USBD_START_ISO_TRANSFER_ASAP)
+    {
+        StartFrame = CurrentFrame + 2;
+
+        if (IsQueued && (LONG)(OhciEndpoint->NextIsoFrame - StartFrame) > 0)
+            StartFrame = OhciEndpoint->NextIsoFrame;
+    }
+    else
+    {
+        StartFrame = IsoBlock->StartFrame;
+
+        if (StartFrame - CurrentFrame - 1 >= OHCI_MAX_ISO_FRAMES_AHEAD ||
+            (IsQueued && (LONG)(StartFrame - OhciEndpoint->NextIsoFrame) < 0))
+        {
+            DPRINT1("OHCI_SubmitIsoTransfer: start frame %lx is out of reach at %lx\n", StartFrame, CurrentFrame);
+            return MP_STATUS_FAILURE;
+        }
+    }
+
+    IsoBlock->StartFrame = StartFrame;
+    OhciEndpoint->NextIsoFrame = StartFrame + IsoBlock->NumberOfPackets;
+
+    RtlZeroMemory(OhciTransfer, sizeof(OHCI_TRANSFER));
+
+    OhciTransfer->TransferParameters = TransferParameters;
+    OhciTransfer->OhciEndpoint = OhciEndpoint;
+    OhciTransfer->IsoBlock = IsoBlock;
+    OhciTransfer->PendingTDs = CountTDs;
+
+    TD = OhciEndpoint->HcdTailP;
+
+    for (ix = 0; ix < IsoBlock->NumberOfPackets; ix += PacketCount)
+    {
+        ASSERT(TD->Flags & OHCI_HCD_TD_FLAG_ALLOCATED);
+        ASSERT(TD->OhciTransfer == NULL);
+
+        PacketCount = OHCI_GetIsoPacketsInTD(IsoBlock, ix);
+
+        TD->Flags |= OHCI_HCD_TD_FLAG_PROCESSED;
+        TD->OhciTransfer = OhciTransfer;
+        TD->FirstPacket = ix;
+        OHCI_FillIsoTD(OhciEndpoint, TD, IsoBlock, PacketCount);
+
+        PrevTD = TD;
+        TD = OHCI_AllocateTD(OhciExtension, OhciEndpoint);
+
+        PrevTD->HwTD.iTD.NextTD = TD->PhysicalAddress;
+        PrevTD->NextTDVa = TD;
+    }
+
+    PrevTD->HwTD.iTD.Control.DelayInterrupt = OHCI_TD_INTERRUPT_IMMEDIATE;
+
+    TD->NextTDVa = NULL;
+
+    OhciTransfer->NextTD = TD;
+    OhciEndpoint->HcdTailP = TD;
+
+    KeMemoryBarrier();
+    OhciEndpoint->HcdED->HwED.TailPointer = TD->PhysicalAddress;
+
+    return MP_STATUS_SUCCESS;
 }
 
 VOID
@@ -1663,7 +1891,61 @@ OHCI_ProcessDoneIsoTD(IN POHCI_EXTENSION OhciExtension,
                       IN POHCI_HCD_TD TD,
                       IN BOOLEAN IsPortComplete)
 {
-    DPRINT1("OHCI_ProcessDoneIsoTD: UNIMPLEMENTED.\n");
+    POHCI_TRANSFER OhciTransfer = TD->OhciTransfer;
+    POHCI_ISO_TRANSFER_DESCRIPTOR iTD = &TD->HwTD.iTD;
+    PUSBPORT_ISO_BLOCK_PACKET Packet;
+    ULONG ConditionCode;
+    USHORT PacketStatus;
+    ULONG ix;
+
+    DPRINT_OHCI("OHCI_ProcessDoneIsoTD: ... \n");
+
+    ASSERT(OhciTransfer != NULL);
+    ASSERT(OhciTransfer->PendingTDs != 0);
+    ASSERT(TD->FirstPacket + iTD->Control.FrameCount < OhciTransfer->IsoBlock->NumberOfPackets);
+
+    for (ix = 0; ix <= iTD->Control.FrameCount; ix++)
+    {
+        Packet = &OhciTransfer->IsoBlock->Packets[TD->FirstPacket + ix];
+        ASSERT(Packet->ActualLength == 0);
+
+        PacketStatus = iTD->Offset[ix];
+        ConditionCode = PacketStatus >> OHCI_ISO_PACKET_CONDITION_SHIFT;
+
+        /* The controller did not come to this packet: it keeps the status it has */
+        if (ConditionCode >= OHCI_TD_CONDITION_NOT_ACCESSED)
+            continue;
+
+        if (ConditionCode != OHCI_TD_CONDITION_NO_ERROR &&
+            ConditionCode != OHCI_TD_CONDITION_DATA_UNDERRUN)
+        {
+            Packet->Status = USBD_STATUS_HALTED | ConditionCode;
+            continue;
+        }
+
+        Packet->Status = USBD_STATUS_SUCCESS;
+
+        if (OhciTransfer->OhciEndpoint->EndpointProperties.Direction == USBPORT_TRANSFER_DIRECTION_OUT)
+            Packet->ActualLength = Packet->Length;
+        else
+            Packet->ActualLength = min(PacketStatus & OHCI_ISO_PACKET_SIZE_MASK, Packet->Length);
+
+        OhciTransfer->TransferLen += Packet->ActualLength;
+    }
+
+    TD->Flags = 0;
+    TD->HwTD.iTD.NextTD = 0;
+    TD->OhciTransfer = NULL;
+
+    OhciTransfer->PendingTDs--;
+
+    if (IsPortComplete && OhciTransfer->PendingTDs == 0)
+    {
+        RegPacket.UsbPortCompleteIsoTransfer(OhciExtension,
+                                             OhciTransfer->OhciEndpoint,
+                                             OhciTransfer->TransferParameters,
+                                             OhciTransfer->TransferLen);
+    }
 }
 
 /**
@@ -1685,10 +1967,8 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
     POHCI_ENDPOINT OhciEndpoint = ohciEndpoint;
     POHCI_TRANSFER OhciTransfer = ohciTransfer;
     POHCI_HCD_ED ED = OhciEndpoint->HcdED;
-    POHCI_HCD_TD TD, NextTD, LastTD;
-    ULONG ix;
+    POHCI_HCD_TD TD, NextTD, LastTD = NULL;
     BOOLEAN IsIsoEndpoint;
-    BOOLEAN IsProcessed = FALSE;
 
     DPRINT("OHCI_AbortTransfer: ohciEndpoint - %p, ohciTransfer - %p\n",
            OhciEndpoint,
@@ -1701,81 +1981,39 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
 
     if (NextTD->OhciTransfer == OhciTransfer)
     {
-        LastTD = OhciTransfer->NextTD;
-
         /* Keeping the carry bit from previous pointer value */
-        ED->HwED.HeadPointer = LastTD->PhysicalAddress |
+        ED->HwED.HeadPointer = OhciTransfer->NextTD->PhysicalAddress |
                                (ED->HwED.HeadPointer & OHCI_ED_HEAD_POINTER_CARRY);
-
-        OhciEndpoint->HcdHeadP = LastTD;
-
-        for (ix = 0; ix < OhciEndpoint->MaxTransferDescriptors; ix++)
-        {
-            TD = &OhciEndpoint->FirstTD[ix];
-
-            if (TD->OhciTransfer != OhciTransfer)
-                continue;
-
-            if (IsIsoEndpoint)
-                OHCI_ProcessDoneIsoTD(OhciExtension, TD, FALSE);
-            else
-                OHCI_ProcessDoneTD(OhciExtension, TD, FALSE);
-        }
-
-        *CompletedLength = OhciTransfer->TransferLen;
-        return;
     }
 
-    if (NextTD == OhciEndpoint->HcdHeadP)
-        IsProcessed = TRUE;
-
-    for (TD = OhciEndpoint->HcdHeadP; TD != NextTD; TD = TD->NextTDVa)
+    for (TD = OhciEndpoint->HcdHeadP; TD != OhciEndpoint->HcdTailP; TD = NextTD)
     {
-        if (TD->OhciTransfer != OhciTransfer)
-            continue;
+        ASSERT(TD->OhciTransfer != NULL);
+        ASSERT(TD->NextTDVa != NULL);
 
-        if (OhciEndpoint->HcdHeadP == TD)
-            OhciEndpoint->HcdHeadP = TD->NextTDVa;
+        NextTD = TD->NextTDVa;
+
+        if (TD->OhciTransfer != OhciTransfer)
+        {
+            LastTD = TD;
+            continue;
+        }
+
+        if (LastTD)
+        {
+            LastTD->OhciTransfer->NextTD = NextTD;
+            LastTD->NextTDVa = NextTD;
+            LastTD->HwTD.gTD.NextTD = NextTD->PhysicalAddress;
+        }
+        else
+        {
+            OhciEndpoint->HcdHeadP = NextTD;
+        }
 
         if (IsIsoEndpoint)
             OHCI_ProcessDoneIsoTD(OhciExtension, TD, FALSE);
         else
             OHCI_ProcessDoneTD(OhciExtension, TD, FALSE);
-
-        IsProcessed = TRUE;
-    }
-
-    if (!IsProcessed)
-    {
-        LastTD = NULL;
-        for (TD = OhciEndpoint->HcdHeadP; TD->OhciTransfer != OhciTransfer; TD = TD->NextTDVa)
-        {
-            if (TD == OhciEndpoint->HcdTailP)
-            {
-                TD = NULL;
-                break;
-            }
-            LastTD = TD;
-        }
-
-        /* Without a TD there is nothing left to take off the endpoint */
-        for (; TD && TD->OhciTransfer == OhciTransfer; TD = TD->NextTDVa)
-        {
-            if (TD == OhciEndpoint->HcdTailP)
-                break;
-
-            if (IsIsoEndpoint)
-                OHCI_ProcessDoneIsoTD(OhciExtension, TD, FALSE);
-            else
-                OHCI_ProcessDoneTD(OhciExtension, TD, FALSE);
-        }
-
-        if (TD && LastTD)
-        {
-            LastTD->OhciTransfer->NextTD = TD;
-            LastTD->NextTDVa = TD;
-            LastTD->HwTD.gTD.NextTD = TD->PhysicalAddress;
-        }
     }
 
     *CompletedLength = OhciTransfer->TransferLen;
@@ -2091,7 +2329,28 @@ NTAPI
 OHCI_PollIsoEndpoint(IN POHCI_EXTENSION OhciExtension,
                      IN POHCI_ENDPOINT OhciEndpoint)
 {
-    DPRINT1("OHCI_PollIsoEndpoint: UNIMPLEMENTED.\n");
+    ULONG NextTdPA;
+    POHCI_HCD_TD NextTD;
+    POHCI_HCD_TD TD;
+
+    NextTdPA = *(volatile ULONG *)&OhciEndpoint->HcdED->HwED.HeadPointer & OHCI_ED_HEAD_POINTER_MASK;
+    ASSERT(NextTdPA != 0);
+
+    KeMemoryBarrier();
+
+    NextTD = RegPacket.UsbPortGetMappedVirtualAddress(NextTdPA,
+                                                      OhciExtension,
+                                                      OhciEndpoint);
+
+    while (OhciEndpoint->HcdHeadP != NextTD)
+    {
+        TD = OhciEndpoint->HcdHeadP;
+        ASSERT(TD != OhciEndpoint->HcdTailP);
+        ASSERT(TD->NextTDVa != NULL);
+
+        OhciEndpoint->HcdHeadP = TD->NextTDVa;
+        OHCI_ProcessDoneIsoTD(OhciExtension, TD, TRUE);
+    }
 }
 
 VOID
@@ -2592,7 +2851,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     RegPacket.InterruptService = OHCI_InterruptService;
     RegPacket.InterruptDpc = OHCI_InterruptDpc;
     RegPacket.SubmitTransfer = OHCI_SubmitTransfer;
-    RegPacket.SubmitIsoTransfer = NULL;
+    RegPacket.SubmitIsoTransfer = OHCI_SubmitIsoTransfer;
     RegPacket.AbortTransfer = OHCI_AbortTransfer;
     RegPacket.GetEndpointState = OHCI_GetEndpointState;
     RegPacket.SetEndpointState = OHCI_SetEndpointState;
