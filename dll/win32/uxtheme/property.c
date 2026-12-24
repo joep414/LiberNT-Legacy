@@ -42,6 +42,9 @@ PTHEME_PROPERTY
 UXTHEME_FindPropertyValue(HTHEME hTheme, int iPartId, int iStateId, int iPrimitive, int iPropId,
                           PTHEME_PROPERTY pEngine, LPWSTR pszValue)
 {
+    /* The class keeps the values it has looked up. A font can change while the theme stays the same. */
+    if (iPrimitive != TMT_FONT && iPropId != TMT_FONT)
+        return MSSTYLES_FindProperty((PTHEME_CLASS)hTheme, iPartId, iStateId, iPrimitive, iPropId);
     if (UXTHEME_DefaultPropertyValue((PTHEME_CLASS)hTheme, iPartId, iStateId, iPrimitive, iPropId, pEngine, pszValue,
                                      UXTHEME_VALUE_LENGTH))
         return pEngine;

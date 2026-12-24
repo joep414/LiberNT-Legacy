@@ -1482,6 +1482,22 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
 };
 
 #ifdef __LIBERNT__
+/* The names in mapClass are upper case ASCII */
+static BOOL IsMapClass(LPCWSTR pszMapClass, LPCWSTR pszClass)
+{
+    WCHAR ch;
+
+    do
+    {
+        ch = *pszClass++;
+        if (ch >= 'a' && ch <= 'z')
+            ch -= 'a' - 'A';
+        if (ch != *pszMapClass++)
+            return FALSE;
+    } while (ch);
+    return TRUE;
+}
+
 BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState)
 {
     unsigned int i;
@@ -1495,7 +1511,7 @@ BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, 
             return TRUE;
         for (i = 0; i < ARRAY_SIZE(mapClass); i++)
         {
-            if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+            if (!IsMapClass(mapClass[i].pszClass, pszClass))
                 continue;
             for (map = mapClass[i].lpMap; *map->szName && !*ppszState; map++)
             {
@@ -1517,7 +1533,7 @@ BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, 
     }
     for (i = 0; i < ARRAY_SIZE(mapClass); i++)
     {
-        if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+        if (!IsMapClass(mapClass[i].pszClass, pszClass))
             continue;
         for (map = mapClass[i].lpMap; *map->szName; map++)
         {
