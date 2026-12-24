@@ -48,13 +48,23 @@ struct PerformancePage : Page
     RECT railClip;
     RECT rcPane;
 
+    /* What each part of the page shows on the screen, in drawing order */
+    struct Part { RECT r; ULONG hash; };
+    Vec<Part> parts;
+    int  part;
+    BOOL comparing;
+    RECT area;
+    HRGN update;
+
     PerformancePage() : sel(0), hotTile(-1), railScroll(0), paneScroll(0),
                         paneContent(0), wheelRemainder(0), railCompact(FALSE),
                         cpuGraphMode(CPU_GRAPH_DEFAULT),
                         gpuGraphMode(GPU_GRAPH_ALL_ENGINES),
                         showKernelTimes(FALSE), trackingMouse(FALSE),
-                        selectionRestored(FALSE)
+                        selectionRestored(FALSE), part(0), comparing(FALSE),
+                        update(NULL)
     {
+        SetRect(&area, -32768, -32768, 32767, 32767);
         ZeroMemory(tiles, sizeof(tiles));
         SetRectEmpty(&railClip);
         SetRectEmpty(&rcPane);
@@ -509,6 +519,102 @@ struct PerformancePage : Page
         }
     }
 
+    /* ---------- parts ---------- */
+
+    BOOL Covered(const RECT& r) const
+    {
+        HRGN rest = update ? CreateRectRgnIndirect(&r) : NULL;
+        BOOL covered = rest && CombineRgn(rest, rest, update, RGN_DIFF) == NULLREGION;
+
+        if (rest)
+            DeleteObject(rest);
+        return covered;
+    }
+
+    /* Everything on the page is drawn through here: TRUE when the part has to be
+     * drawn now. While comparing, a part with new content is invalidated instead. */
+    BOOL Show(HDC dc, const RECT& r, ULONG hash)
+    {
+        RECT seen, both;
+        BOOL changed;
+
+        if (!hash)
+            hash = 1;
+        IntersectRect(&seen, &r, &area);
+        if (part >= parts.n && !parts.Add())
+        {
+            if (comparing)
+                InvalidateRect(hwnd, NULL, FALSE);
+            return !comparing;
+        }
+        Part& p = parts[part++];
+        changed = p.hash != hash || !EqualRect(&p.r, &seen);
+        if (comparing)
+        {
+            if (changed && !IsRectEmpty(&p.r))
+                InvalidateRect(hwnd, &p.r, FALSE);
+            if (changed && !IsRectEmpty(&seen))
+                InvalidateRect(hwnd, &seen, FALSE);
+            return FALSE;
+        }
+        if (changed)
+        {
+            UnionRect(&both, &p.r, &seen);
+            if (IsRectEmpty(&both) || Covered(both))
+            {
+                p.r = seen;
+                p.hash = hash;
+            }
+            else
+            {
+                p.r = both;
+                p.hash = 0;
+            }
+        }
+        return !IsRectEmpty(&seen) && RectVisible(dc, &seen);
+    }
+
+    void Text(HDC dc, const WCHAR* txt, const RECT& r, HFONT f, COLORREF c, UINT dtFlags)
+    {
+        ULONG hash = MixText(MIX_SEED, txt);
+
+        hash = MixValue(hash, r);
+        hash = MixValue(hash, f);
+        hash = MixValue(hash, c);
+        hash = MixValue(hash, dtFlags);
+        if (Show(dc, r, hash))
+            DrawTextClip(dc, txt, r, f, c, dtFlags);
+    }
+
+    static ULONG MixRing(ULONG hash, const HistRing* ring)
+    {
+        return ring ? Mix(MixValue(hash, ring->count), ring->v, ring->count * sizeof(ring->v[0])) : hash;
+    }
+
+    void Graph(HDC dc, const RECT& r, const HistRing* h, const GraphStyle& gs)
+    {
+        ULONG hash = MixRing(MixRing(MIX_SEED, h), gs.second);
+
+        hash = MixValue(hash, r);
+        hash = MixValue(hash, gs.line);
+        hash = MixValue(hash, gs.secondLine);
+        hash = MixValue(hash, gs.grid);
+        hash = MixValue(hash, gs.border);
+        hash = MixValue(hash, gs.gridColumns);
+        hash = MixValue(hash, gs.gridRows);
+        hash = MixValue(hash, gs.minPositiveHeight);
+        hash = MixValue(hash, gs.neutralGrid);
+        hash = MixValue(hash, gs.yMax);
+        if (Show(dc, r, hash))
+            DrawGraph(dc, r, h, gs);
+    }
+
+    void Thumb(HDC dc, const RECT& r)
+    {
+        if (Show(dc, r, MixValue(MIX_SEED, g_t.scrollThumb)))
+            FillRoundRect(dc, r, g_t.scrollThumb, CLR_NONE, S(2));
+    }
+
     /* ---------- painting ---------- */
 
     void PaintTile(HDC dc, int tile)
@@ -518,15 +624,18 @@ struct PerformancePage : Page
         BOOL isSel = (sel == tile);
         BOOL isHot = (hotTile == tile);
 
-        if (isSel)
+        RECT outline = { r.left - 1, r.top - 1, r.right, r.bottom };
+        BOOL back = Show(dc, outline, MixValue(MIX_SEED, isSel ? 1 : isHot ? 2 : 3));
+
+        if (back && isSel)
             FillRoundRect(dc, r, g_t.dark ? Blend(g_t.winBg, RGB(255,255,255), 5)
                                           : RGB(0xFF, 0xFF, 0xFF),
                           g_t.cardBorder, S(6));
-        else if (isHot)
+        else if (back && isHot)
             FillRoundRect(dc, r, g_t.hoverBg, CLR_NONE, S(6));
 
         /* selection accent bar */
-        if (isSel)
+        if (back && isSel)
         {
             RECT bar = { r.left, r.top + S(24), r.left + S(3), r.bottom - S(24) };
             FillRoundRect(dc, bar, g_t.accent, CLR_NONE, S(2));
@@ -545,14 +654,14 @@ struct PerformancePage : Page
                    (res == RES_DISK && TileDisk(tile) &&
                     TileDisk(tile)->hActive.count)) ? 100.0 : 0.0;
         if (!railCompact)
-            DrawGraph(dc, gr, Ring(tile), gs);
+            Graph(dc, gr, Ring(tile), gs);
 
         /* labels */
         RECT tr = { railCompact ? r.left + S(12) : gr.right + S(12), r.top + S(12), r.right - S(6), r.top + S(32) };
         WCHAR name[160];
         ResourceName(tile, name, _countof(name));
-        DrawTextClip(dc, name, tr, g_t.fBodySemi, g_t.textMain,
-                     DT_LEFT | DT_SINGLELINE);
+        Text(dc, name, tr, g_t.fBodySemi, g_t.textMain,
+             DT_LEFT | DT_SINGLELINE);
         WCHAR val[96];
         WCHAR subtitle[160];
         TileValue(tile, val, _countof(val));
@@ -560,14 +669,14 @@ struct PerformancePage : Page
         {
             RECT sr = { tr.left, r.top + S(32), r.right - S(4), r.top + S(48) };
             RECT vr = { tr.left, r.top + S(48), r.right - S(4), r.bottom - S(8) };
-            DrawTextClip(dc, subtitle, sr, g_t.fSmall, g_t.textSec,
-                         DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-            DrawTextClip(dc, val, vr, g_t.fSmall, g_t.textSec,
-                         DT_LEFT | DT_SINGLELINE);
+            Text(dc, subtitle, sr, g_t.fSmall, g_t.textSec,
+                 DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, val, vr, g_t.fSmall, g_t.textSec,
+                 DT_LEFT | DT_SINGLELINE);
             return;
         }
         RECT vr = { tr.left, r.top + S(34), r.right - S(4), r.bottom - S(8) };
-        DrawTextClip(dc, val, vr, g_t.fSmall, g_t.textSec, DT_LEFT | DT_WORDBREAK);
+        Text(dc, val, vr, g_t.fSmall, g_t.textSec, DT_LEFT | DT_WORDBREAK);
     }
 
     static const WCHAR* FormFactorName(BYTE ff)
@@ -853,10 +962,10 @@ struct PerformancePage : Page
     {
         RECT axisRect = { graph.left, graph.top - S(18),
                           graph.right, graph.top - S(2) };
-        DrawTextClip(dc, axis, axisRect, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE);
-        DrawTextClip(dc, maximumLabel, axisRect, g_t.fSmall, g_t.textSec,
-                     DT_RIGHT | DT_SINGLELINE);
+        Text(dc, axis, axisRect, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE);
+        Text(dc, maximumLabel, axisRect, g_t.fSmall, g_t.textSec,
+             DT_RIGHT | DT_SINGLELINE);
 
         GraphStyle style;
         ZeroMemory(&style, sizeof(style));
@@ -873,22 +982,22 @@ struct PerformancePage : Page
         style.yMax = maximum;
         style.minPositiveHeight = minPositiveHeight;
         style.second = second;
-        DrawGraph(dc, graph, history, style);
+        Graph(dc, graph, history, style);
 
         if (unavailable)
         {
             RECT textRect = graph;
-            DrawTextClip(dc, L"Performance counters unavailable", textRect,
-                         g_t.fBody, g_t.textSec,
-                         DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            Text(dc, L"Performance counters unavailable", textRect,
+                 g_t.fBody, g_t.textSec,
+                 DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         }
 
         RECT bottomRect = { graph.left, graph.bottom + S(2),
                             graph.right, graph.bottom + S(18) };
-        DrawTextClip(dc, L"60 seconds", bottomRect, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE);
-        DrawTextClip(dc, L"0", bottomRect, g_t.fSmall, g_t.textSec,
-                     DT_RIGHT | DT_SINGLELINE);
+        Text(dc, L"60 seconds", bottomRect, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE);
+        Text(dc, L"0", bottomRect, g_t.fSmall, g_t.textSec,
+             DT_RIGHT | DT_SINGLELINE);
     }
 
     COLORREF KernelLineColor(void)
@@ -915,10 +1024,10 @@ struct PerformancePage : Page
 
         RECT axisRect = { graph.left, graph.top - S(18),
                           graph.right, graph.top - S(2) };
-        DrawTextClip(dc, L"% Utilization", axisRect, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE);
-        DrawTextClip(dc, L"100%", axisRect, g_t.fSmall, g_t.textSec,
-                     DT_RIGHT | DT_SINGLELINE);
+        Text(dc, L"% Utilization", axisRect, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE);
+        Text(dc, L"100%", axisRect, g_t.fSmall, g_t.textSec,
+             DT_RIGHT | DT_SINGLELINE);
 
         for (int i = 0; i < processorCount; i++)
         {
@@ -938,15 +1047,15 @@ struct PerformancePage : Page
             style.border = TRUE;
             style.yMax = 100.0;
             style.second = showKernelTimes ? &d.hCpuLogicalKernel[i] : NULL;
-            DrawGraph(dc, cell, &d.hCpuLogical[i], style);
+            Graph(dc, cell, &d.hCpuLogical[i], style);
         }
 
         RECT bottomRect = { graph.left, graph.bottom + S(2),
                             graph.right, graph.bottom + S(18) };
-        DrawTextClip(dc, L"60 seconds", bottomRect, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE);
-        DrawTextClip(dc, L"0", bottomRect, g_t.fSmall, g_t.textSec,
-                     DT_RIGHT | DT_SINGLELINE);
+        Text(dc, L"60 seconds", bottomRect, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE);
+        Text(dc, L"0", bottomRect, g_t.fSmall, g_t.textSec,
+             DT_RIGHT | DT_SINGLELINE);
     }
 
     void PaintMetric(HDC dc,
@@ -957,11 +1066,11 @@ struct PerformancePage : Page
                      HFONT valueFont)
     {
         RECT label = { x, y, x + width - S(6), y + S(15) };
-        DrawTextClip(dc, stat.label, label, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE);
+        Text(dc, stat.label, label, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE);
         RECT value = { x, label.bottom, x + width - S(6), label.bottom + S(31) };
-        DrawTextClip(dc, stat.value, value, valueFont, g_t.textMain,
-                     DT_LEFT | DT_SINGLELINE | DT_TOP);
+        Text(dc, stat.value, value, valueFont, g_t.textMain,
+             DT_LEFT | DT_SINGLELINE | DT_TOP);
     }
 
     void PaintPair(HDC dc,
@@ -972,11 +1081,11 @@ struct PerformancePage : Page
                    const Stat& stat)
     {
         RECT label = { x, y, x + labelWidth, y + S(19) };
-        DrawTextClip(dc, stat.label, label, g_t.fSmall, g_t.textSec,
-                     DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        Text(dc, stat.label, label, g_t.fSmall, g_t.textSec,
+             DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         RECT value = { label.right, label.top, x + width, label.bottom };
-        DrawTextClip(dc, stat.value, value, g_t.fSmall, g_t.textMain,
-                     DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        Text(dc, stat.value, value, g_t.fSmall, g_t.textMain,
+             DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     }
 
     int GetStats(Stat* stats, Stat* rightStats)
@@ -1032,24 +1141,33 @@ struct PerformancePage : Page
     {
         SysSnapshot& d = Data::g;
         RECT title = { pane.left, y, pane.right, y + S(16) };
-        DrawTextClip(dc, L"Memory composition", title,
-                     g_t.fSmall, g_t.textSec, DT_LEFT | DT_SINGLELINE);
+        Text(dc, L"Memory composition", title,
+             g_t.fSmall, g_t.textSec, DT_LEFT | DT_SINGLELINE);
 
         RECT composition = { pane.left, title.bottom + S(3),
                              pane.right, title.bottom + S(29) };
+        RECT outline = { composition.left - 1, composition.top - 1,
+                         composition.right, composition.bottom };
+        int totalWidth = composition.right - composition.left;
+        int inUseWidth = 0, cachedWidth = 0;
         if (d.memTotal)
         {
             ULONGLONG cachedAvailable = d.memCached < d.memAvail ?
                                         d.memCached : d.memAvail;
-            int totalWidth = composition.right - composition.left;
-            int inUseWidth = (int)((double)totalWidth * d.memInUse / d.memTotal);
-            int cachedWidth = (int)((double)totalWidth * cachedAvailable / d.memTotal);
+            inUseWidth = (int)((double)totalWidth * d.memInUse / d.memTotal);
+            cachedWidth = (int)((double)totalWidth * cachedAvailable / d.memTotal);
             if (inUseWidth < 0) inUseWidth = 0;
             if (inUseWidth > totalWidth) inUseWidth = totalWidth;
             if (cachedWidth < 0) cachedWidth = 0;
             if (inUseWidth + cachedWidth > totalWidth)
                 cachedWidth = totalWidth - inUseWidth;
+        }
 
+        *statsY = composition.bottom + S(14);
+        if (!Show(dc, outline, MixValue(MixValue(MixValue(MIX_SEED, inUseWidth), cachedWidth), d.memTotal != 0)))
+            return;
+        if (d.memTotal)
+        {
             RECT inUse = { composition.left, composition.top,
                            composition.left + inUseWidth, composition.bottom };
             RECT cached = { inUse.right, composition.top,
@@ -1067,7 +1185,6 @@ struct PerformancePage : Page
                           g_t.graph[RES_MEM]);
         }
         FillRoundRect(dc, composition, CLR_NONE, g_t.graph[RES_MEM], 0);
-        *statsY = composition.bottom + S(14);
     }
 
     void PaintMemoryStats(HDC dc, const RECT& pane, int y)
@@ -1134,8 +1251,8 @@ struct PerformancePage : Page
 
         if (count <= 0)
         {
-            DrawTextClip(dc, L"No GPU engines reported", area, g_t.fBody,
-                         g_t.textSec, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            Text(dc, L"No GPU engines reported", area, g_t.fBody,
+                 g_t.textSec, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
             return;
         }
 
@@ -1161,7 +1278,7 @@ struct PerformancePage : Page
             style.border = TRUE;
             style.yMax = 100.0;
             style.minPositiveHeight = 1;
-            DrawGraph(dc, cell, &gpu->engines[gpu->graphEngines[i]].history, style);
+            Graph(dc, cell, &gpu->engines[gpu->graphEngines[i]].history, style);
         }
 
         for (int i = 0; i < count; i++)
@@ -1175,14 +1292,14 @@ struct PerformancePage : Page
 
             const GpuEngineSnapshot* engine = &gpu->engines[gpu->graphEngines[i]];
 
-            DrawTextClip(dc, engine->name, label, g_t.fSmall, g_t.textSec,
-                         DT_LEFT | DT_SINGLELINE | DT_BOTTOM);
+            Text(dc, engine->name, label, g_t.fSmall, g_t.textSec,
+                 DT_LEFT | DT_SINGLELINE | DT_BOTTOM);
             if (engine->hasUtilization)
                 FormatGpuUsage(engine->utilPct, percent, _countof(percent));
             else
                 StringCchCopyW(percent, _countof(percent), L"N/A");
-            DrawTextClip(dc, percent, label, g_t.fSmall, g_t.textSec,
-                         DT_RIGHT | DT_SINGLELINE | DT_BOTTOM);
+            Text(dc, percent, label, g_t.fSmall, g_t.textSec,
+                 DT_RIGHT | DT_SINGLELINE | DT_BOTTOM);
         }
     }
 
@@ -1279,8 +1396,8 @@ struct PerformancePage : Page
         WCHAR resource[160];
         ResourceName(sel, resource, _countof(resource));
         RECT header = { pane.left, pane.top, pane.right, pane.top + S(40) };
-        DrawTextClip(dc, resource, header, g_t.fPerfTitle, g_t.textMain,
-                     DT_LEFT | DT_SINGLELINE | DT_TOP);
+        Text(dc, resource, header, g_t.fPerfTitle, g_t.textMain,
+             DT_LEFT | DT_SINGLELINE | DT_TOP);
 
         const WCHAR* hardware = L"";
         WCHAR hardwareBuffer[160];
@@ -1316,8 +1433,8 @@ struct PerformancePage : Page
         GetTextExtentPoint32W(dc, resource, lstrlenW(resource), &titleSize);
         SelectObject(dc, oldFont);
         hardwareHeader.left += max((int)S(110), (int)titleSize.cx + S(12));
-        DrawTextClip(dc, hardware, hardwareHeader, g_t.fPerfHardware, g_t.textMain,
-                     DT_RIGHT | DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS);
+        Text(dc, hardware, hardwareHeader, g_t.fPerfHardware, g_t.textMain,
+             DT_RIGHT | DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS);
 
         int graphTop = pane.top + S(62);
         if (resourceType == RES_CPU)
@@ -1496,7 +1613,7 @@ struct PerformancePage : Page
         int top = railClip.top + (maxScroll ? railScroll * travel / maxScroll : 0);
         RECT thumb = { railClip.right - S(5), top,
                        railClip.right - S(2), top + thumbHeight };
-        FillRoundRect(dc, thumb, g_t.scrollThumb, CLR_NONE, S(2));
+        Thumb(dc, thumb);
     }
 
     void PaintPaneScrollThumb(HDC dc)
@@ -1509,15 +1626,18 @@ struct PerformancePage : Page
         int height = max(viewport * viewport / paneContent, S(24));
         int top = rcPane.top + paneScroll * (viewport - height) / range;
         RECT thumb = { rcPane.right + S(7), top, rcPane.right + S(10), top + height };
-        FillRoundRect(dc, thumb, g_t.scrollThumb, CLR_NONE, S(2));
+        Thumb(dc, thumb);
     }
 
-    void Paint(HDC dc, const RECT& rcPaint)
+    void PaintParts(HDC dc)
     {
-        FillRect32(dc, rcPaint, g_t.listBg);
         RestoreSelection();
         Layout();
+        part = 0;
+
+        RECT all = area;
         int saved = SaveDC(dc);
+        area = railClip;
         IntersectClipRect(dc, railClip.left, railClip.top,
                          railClip.right, railClip.bottom);
         for (int i = 0; i < TileCount(); i++)
@@ -1527,13 +1647,46 @@ struct PerformancePage : Page
                 PaintTile(dc, i);
         }
         RestoreDC(dc, saved);
+        area = all;
         PaintRailScrollThumb(dc);
-        DrawVLine(dc, tiles[0].right + S(4), rcPane.top, rcPane.bottom, g_t.divider);
+        RECT divider = { tiles[0].right + S(4), rcPane.top,
+                         tiles[0].right + S(4) + 1, rcPane.bottom };
+        if (Show(dc, divider, MixValue(MIX_SEED, g_t.divider)))
+            FillRect32(dc, divider, g_t.divider);
         saved = SaveDC(dc);
+        area = rcPane;
         IntersectClipRect(dc, rcPane.left, rcPane.top, rcPane.right, rcPane.bottom);
         PaintPane(dc);
         RestoreDC(dc, saved);
+        area = all;
         PaintPaneScrollThumb(dc);
+    }
+
+    void Paint(HDC dc, const RECT& rcPaint)
+    {
+        FillRect32(dc, rcPaint, g_t.listBg);
+        PaintParts(dc);
+        while (parts.n > part && (IsRectEmpty(&parts[parts.n - 1].r) || Covered(parts[parts.n - 1].r)))
+            parts.RemoveAt(parts.n - 1);
+    }
+
+    /* Invalidates only the parts whose content is no longer what the screen shows */
+    void InvalidateChanged(void)
+    {
+        HDC dc = GetDC(hwnd);
+
+        if (!dc)
+        {
+            InvalidateRect(hwnd, NULL, FALSE);
+            return;
+        }
+        comparing = TRUE;
+        PaintParts(dc);
+        comparing = FALSE;
+        for (int i = part; i < parts.n; i++)
+            if (!IsRectEmpty(&parts[i].r))
+                InvalidateRect(hwnd, &parts[i].r, FALSE);
+        ReleaseDC(hwnd, dc);
     }
 
     /* ---------- clipboard ---------- */
@@ -1699,7 +1852,7 @@ struct PerformancePage : Page
     void OnTick()
     {
         if (IsWindowVisible(hwnd))
-            InvalidateRect(hwnd, NULL, FALSE);
+            InvalidateChanged();
     }
 
     void OnThemeChanged()
@@ -1724,12 +1877,28 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT:
     {
         PAINTSTRUCT ps;
+        HRGN update = CreateRectRgn(0, 0, 0, 0);
+        if (update && GetUpdateRgn(hwnd, update, FALSE) <= NULLREGION)
+        {
+            DeleteObject(update);
+            update = NULL;
+        }
         HDC hdc = BeginPaint(hwnd, &ps);
         BufPaint bp;
         HDC dc = bp.Begin(hdc, &ps.rcPaint);
+        if (update && dc != hdc)
+        {
+            OffsetRgn(update, -ps.rcPaint.left, -ps.rcPaint.top);
+            SelectClipRgn(dc, update);
+            OffsetRgn(update, ps.rcPaint.left, ps.rcPaint.top);
+        }
+        pg->update = update;
         pg->Paint(dc, ps.rcPaint);
+        pg->update = NULL;
         bp.End();
         EndPaint(hwnd, &ps);
+        if (update)
+            DeleteObject(update);
         if (pg->SelectedResource() == RES_CPU)
             App_SmpDiagGraphPaint();
         return 0;
@@ -1757,14 +1926,14 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (hot != pg->hotTile)
         {
             pg->hotTile = hot;
-            InvalidateRect(hwnd, NULL, FALSE);
+            pg->InvalidateChanged();
         }
         return 0;
     }
     case WM_MOUSELEAVE:
         pg->trackingMouse = FALSE;
         pg->hotTile = -1;
-        InvalidateRect(hwnd, NULL, FALSE);
+        pg->InvalidateChanged();
         return 0;
     case WM_LBUTTONDOWN:
     {

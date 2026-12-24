@@ -16,6 +16,7 @@ extern void func_hardware_text(void);
 extern void func_launch(void);
 extern void func_performance_graph(void);
 extern void func_performance_layout(void);
+extern void func_performance_repaint(void);
 extern void func_process_data(void);
 extern void func_shortcuts(void);
 extern void func_small_layout(void);
@@ -33,6 +34,7 @@ const struct test winetest_testlist[] =
     { "launch", func_launch },
     { "performance_graph", func_performance_graph },
     { "performance_layout", func_performance_layout },
+    { "performance_repaint", func_performance_repaint },
     { "process_data", func_process_data },
     { "shortcuts", func_shortcuts },
     { "small_layout", func_small_layout },

@@ -338,6 +338,161 @@ START_TEST(gpu_graph)
     CheckSmallSamples(Data::g.gpus[0], 192);
     CheckListedAdapters();
 }
+
+static HRGN UpdateRegion(HWND Window)
+{
+    HRGN Update = CreateRectRgn(0, 0, 0, 0);
+
+    GetUpdateRgn(Window, Update, FALSE);
+    return Update;
+}
+
+/* Paints what is out of date, then checks that a full repaint shows the same picture */
+static void CheckPicture(HWND Window, const char *What)
+{
+    RECT Client;
+    HDC Dc[2], Screen;
+    HBITMAP Bitmap[2];
+    HGDIOBJ Old[2];
+    BITMAPINFO Info = {};
+    DWORD *Pixels[2];
+    int Different = 0;
+
+    GetClientRect(Window, &Client);
+    Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    Info.bmiHeader.biWidth = Client.right;
+    Info.bmiHeader.biHeight = -Client.bottom;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Screen = GetDC(Window);
+    for (int i = 0; i < 2; i++)
+    {
+        Dc[i] = CreateCompatibleDC(NULL);
+        Bitmap[i] = CreateDIBSection(Dc[i], &Info, DIB_RGB_COLORS, (void **)&Pixels[i], NULL, 0);
+        Old[i] = SelectObject(Dc[i], Bitmap[i]);
+        if (i)
+            InvalidateRect(Window, NULL, FALSE);
+        UpdateWindow(Window);
+        ok(BitBlt(Dc[i], 0, 0, Client.right, Client.bottom, Screen, 0, 0, SRCCOPY), "%s: cannot read the page\n", What);
+    }
+    GdiFlush();
+    for (int i = 0; i < Client.right * Client.bottom; i++)
+        Different += ((Pixels[0][i] ^ Pixels[1][i]) & 0xffffff) != 0;
+    ok(!Different, "%s: %d pixels are out of date\n", What, Different);
+    for (int i = 0; i < 2; i++)
+    {
+        SelectObject(Dc[i], Old[i]);
+        DeleteObject(Bitmap[i]);
+        DeleteDC(Dc[i]);
+    }
+    ReleaseDC(Window, Screen);
+}
+
+static void CheckParts(PerformancePage *Page, UINT Tiles, BOOL Pane, const char *What)
+{
+    HRGN Update = UpdateRegion(Page->hwnd);
+
+    for (int i = 0; i < Page->TileCount(); i++)
+    {
+        ok(!RectInRegion(Update, &Page->tiles[i]) == !(Tiles & (1 << i)), "%s: tile %d is %s\n", What, i,
+           Tiles & (1 << i) ? "not repainted" : "repainted");
+    }
+    ok(!RectInRegion(Update, &Page->rcPane) == !Pane, "%s: the pane is %s\n", What,
+       Pane ? "not repainted" : "repainted");
+    DeleteObject(Update);
+    CheckPicture(Page->hwnd, What);
+}
+
+START_TEST(performance_repaint)
+{
+    Gdiplus::GdiplusStartupInput Input;
+    ULONG_PTR Token;
+    SysSnapshot &Sys = Data::g;
+    PerformancePage *Page;
+    HWND Parent;
+    HRGN Update;
+    RECT Title, Box;
+
+    if (Gdiplus::GdiplusStartup(&Token, &Input, NULL) != Gdiplus::Ok)
+    {
+        ok(0, "GDI+ startup failed\n");
+        return;
+    }
+    g_app.hInst = GetModuleHandleW(NULL);
+    g_app.dpi = 96;
+    Theme_Apply(TRUE, 96);
+    Sys.nCpu = 1;
+    Sys.cpuMHz = 1000;
+    Sys.memTotal = 1024 * 1024 * 1024;
+    Sys.memInUse = Sys.memTotal / 4;
+    Sys.diskCount = 2;
+    for (int i = 0; i < HIST_N; i++)
+    {
+        Sys.hCpu.Push(20.0f);
+        Sys.hMem.Push(25.0f);
+        Sys.disks[0].hActive.Push(0.0f);
+        Sys.disks[1].hActive.Push(0.0f);
+    }
+    Sys.cpuTotalPct = 20;
+
+    Parent = CreateWindowExW(WS_EX_TOPMOST, L"Static", L"", WS_POPUP | WS_VISIBLE, 0, 0, 780, 500, NULL, NULL,
+                             g_app.hInst, NULL);
+    Page = (PerformancePage *)CreatePerformancePage();
+    Page->Create(Parent);
+    ok(Page->hwnd != NULL, "no page, error %lu\n", GetLastError());
+    if (!Page->hwnd)
+        return;
+    Page->selectionRestored = TRUE;
+    MoveWindow(Page->hwnd, 0, 0, 780, 500, FALSE);
+    ShowWindow(Page->hwnd, SW_SHOW);
+    UpdateWindow(Page->hwnd);
+
+    Page->OnTick();
+    CheckParts(Page, 0, FALSE, "same content");
+
+    Sys.hCpu.Push(80.0f);
+    Sys.cpuTotalPct = 80;
+    Page->OnTick();
+    Update = UpdateRegion(Page->hwnd);
+    SetRect(&Title, Page->rcPane.left, Page->rcPane.top, Page->rcPane.right, Page->rcPane.top + S(40));
+    ok(!RectInRegion(Update, &Title), "The title is repainted with the graph\n");
+    DeleteObject(Update);
+    CheckParts(Page, 1, TRUE, "changed CPU load");
+
+    Sys.disks[1].hActive.Push(50.0f);
+    Page->OnTick();
+    CheckParts(Page, 8, FALSE, "changed disk load");
+
+    SendMessageW(Page->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(Page->tiles[1].left + 1, Page->tiles[1].top + 9));
+    CheckParts(Page, 2, FALSE, "pointer on the memory");
+    SendMessageW(Page->hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(Page->tiles[2].left + 1, Page->tiles[2].top + 9));
+    CheckParts(Page, 6, FALSE, "pointer on the first disk");
+    SendMessageW(Page->hwnd, WM_MOUSELEAVE, 0, 0);
+    CheckParts(Page, 4, FALSE, "pointer gone");
+
+    SendMessageW(Page->hwnd, WM_LBUTTONDOWN, 0, MAKELPARAM(Page->tiles[1].left + 1, Page->tiles[1].top + 9));
+    UpdateWindow(Page->hwnd);
+    Sys.memInUse = Sys.memTotal / 2;
+    Sys.hMem.Push(50.0f);
+    Page->OnTick();
+    CheckParts(Page, 2, TRUE, "changed memory load");
+
+    /* Only half of the tile is painted with its new content, so the tile is still out of date */
+    Sys.disks[1].hActive.Push(90.0f);
+    Box = Page->tiles[3];
+    Box.right = Box.left + S(52);
+    InvalidateRect(Page->hwnd, &Box, FALSE);
+    UpdateWindow(Page->hwnd);
+    Page->OnTick();
+    CheckParts(Page, 8, FALSE, "tile painted in part");
+
+    Sys.diskCount = 1;
+    Page->OnTick();
+    CheckPicture(Page->hwnd, "a disk less");
+    DestroyWindow(Parent);
+    Gdiplus::GdiplusShutdown(Token);
+}
+
 static BOOL Near(DWORD Pixel, COLORREF Color)
 {
     return abs((int)(Pixel >> 16 & 0xff) - GetRValue(Color)) <= 3 && abs((int)(Pixel >> 8 & 0xff) - GetGValue(Color)) <= 3 &&

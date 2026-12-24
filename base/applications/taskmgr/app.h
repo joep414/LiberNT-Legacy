@@ -281,6 +281,28 @@ void FmtUptime(ULONGLONG secs, WCHAR* buf, int cch);        /* 0:03:44:12*/
 void FmtThousands(ULONGLONG v, WCHAR* buf, int cch);        /* 71,053    */
 
 /* ------------------------------------------------------------------ */
+/*  Content signatures (FNV-1a)                                        */
+/* ------------------------------------------------------------------ */
+
+#define MIX_SEED 2166136261u
+
+static inline ULONG Mix(ULONG hash, const void* data, SIZE_T size)
+{
+    const BYTE* bytes = (const BYTE*)data;
+    for (SIZE_T i = 0; i < size; i++)
+        hash = (hash ^ bytes[i]) * 16777619u;
+    return hash;
+}
+
+template <typename T>
+static inline ULONG MixValue(ULONG hash, T value) { return Mix(hash, &value, sizeof(value)); }
+
+static inline ULONG MixText(ULONG hash, const WCHAR* text)
+{
+    return Mix(hash, text, (lstrlenW(text) + 1) * sizeof(WCHAR));
+}
+
+/* ------------------------------------------------------------------ */
 /*  Rendering helpers                                                  */
 /* ------------------------------------------------------------------ */
 

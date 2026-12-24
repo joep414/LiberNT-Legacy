@@ -784,6 +784,17 @@ static int RailHit(HWND hwnd, POINT pt)
     return -1;
 }
 
+static void InvalidateRailItem(HWND hwnd, int item)
+{
+    RECT r;
+    if (item < 0) return;
+    if (item == 100)
+        HamburgerRect(hwnd, &r);
+    else
+        RailItemRect(hwnd, item, &r);
+    InvalidateRect(hwnd, &r, FALSE);
+}
+
 static void FitToWork(RECT* r, const RECT& work)
 {
     TmFitSpan(&r->left, &r->right, S(TM_FRAME_MIN_WIDTH), work.left, work.right);
@@ -891,7 +902,10 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int oldRail = s_hotRail;
         s_hotRail = RailHit(hwnd, pt);
         if (oldRail != s_hotRail)
-            InvalidateRect(hwnd, NULL, FALSE);
+        {
+            InvalidateRailItem(hwnd, oldRail);
+            InvalidateRailItem(hwnd, s_hotRail);
+        }
         s_strip.OnMouse(msg, pt);
         return 0;
     }
@@ -900,8 +914,8 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         s_tracking = FALSE;
         if (s_hotRail != -1)
         {
+            InvalidateRailItem(hwnd, s_hotRail);
             s_hotRail = -1;
-            InvalidateRect(hwnd, NULL, FALSE);
         }
         s_strip.ClearHot();
         return 0;

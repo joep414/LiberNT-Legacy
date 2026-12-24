@@ -103,6 +103,27 @@ static void AddRoundPath(GraphicsPath& path, const RectF& r, float rad)
 
 void FillRoundRect(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radius)
 {
+    RECT clip, part;
+    RECT outline = { r.left - 1, r.top - 1, r.right, r.bottom };
+
+    int saved = SaveDC(dc);
+    IntersectClipRect(dc, outline.left, outline.top, outline.right, outline.bottom);
+    int visible = GetClipBox(dc, &clip);
+    RestoreDC(dc, saved);
+    if (visible != ERROR)
+    {
+        if (!IntersectRect(&part, &clip, &outline))
+            return;
+        /* Nothing but the fill lies between the corners */
+        if (part.left > r.left && part.right < r.right - 1 &&
+            part.top > r.top + radius && part.bottom < r.bottom - 1 - radius)
+        {
+            if (fill != CLR_NONE)
+                FillRect32(dc, part, fill);
+            return;
+        }
+    }
+
     Graphics g(dc);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
