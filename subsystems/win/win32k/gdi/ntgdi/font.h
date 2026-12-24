@@ -55,6 +55,7 @@ typedef struct _FONT_CACHE_HASHED
 typedef struct _FONT_CACHE_ENTRY
 {
     LIST_ENTRY ListEntry;
+    struct _FONT_CACHE_ENTRY *HashNext;
     FT_BitmapGlyph BitmapGlyph;
     DWORD dwHash;
     FONT_CACHE_HASHED Hashed;

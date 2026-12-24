@@ -256,10 +256,24 @@ do { \
     ExReleaseFastMutexUnsafeAndLeaveCriticalRegion(g_FreeTypeLock); \
 } while(0)
 
-#define MAX_FONT_CACHE 256
+#define MAX_FONT_CACHE 1024
 
 static RTL_STATIC_LIST_HEAD(g_FontCacheListHead);
 static UINT g_FontCacheNumEntries;
+
+#define FONT_CACHE_BUCKETS 256
+
+static PFONT_CACHE_ENTRY g_FontCacheBuckets[FONT_CACHE_BUCKETS];
+
+#define ADVANCE_CACHE_SIZE 1024
+
+typedef struct _ADVANCE_CACHE_ENTRY
+{
+    FONT_CACHE_HASHED Hashed;
+    FT_Pos Advance64;
+} ADVANCE_CACHE_ENTRY, *PADVANCE_CACHE_ENTRY;
+
+static ADVANCE_CACHE_ENTRY g_AdvanceCache[ADVANCE_CACHE_SIZE];
 
 static PWCHAR g_ElfScripts[32] =   /* These are in the order of the fsCsb[0] bits */
 {
@@ -508,7 +522,16 @@ SharedFace_AddRef(PSHARED_FACE Ptr)
 static void
 RemoveCachedEntry(PFONT_CACHE_ENTRY Entry)
 {
+    PFONT_CACHE_ENTRY *Link = &g_FontCacheBuckets[Entry->dwHash % FONT_CACHE_BUCKETS];
+
     ASSERT_FREETYPE_LOCK_HELD();
+
+    while (*Link != Entry)
+    {
+        ASSERT(*Link != NULL);
+        Link = &(*Link)->HashNext;
+    }
+    *Link = Entry->HashNext;
 
     FT_Done_Glyph((FT_Glyph)Entry->BitmapGlyph);
     RemoveEntryList(&Entry->ListEntry);
@@ -522,6 +545,7 @@ RemoveCacheEntries(FT_Face Face)
 {
     PLIST_ENTRY CurrentEntry, NextEntry;
     PFONT_CACHE_ENTRY FontEntry;
+    ULONG i;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -536,6 +560,12 @@ RemoveCacheEntries(FT_Face Face)
         {
             RemoveCachedEntry(FontEntry);
         }
+    }
+
+    for (i = 0; i < ADVANCE_CACHE_SIZE; i++)
+    {
+        if (g_AdvanceCache[i].Hashed.Face == Face)
+            g_AdvanceCache[i].Hashed.Face = NULL;
     }
 }
 
@@ -4753,41 +4783,42 @@ IntGetHash(IN LPCVOID pv, IN DWORD cdw)
     return dwHash;
 }
 
+static inline BOOL
+IntIsSameGlyph(
+    _In_ const FONT_CACHE_HASHED *pFirst,
+    _In_ const FONT_CACHE_HASHED *pSecond)
+{
+    return pFirst->GlyphIndex == pSecond->GlyphIndex &&
+           pFirst->Face == pSecond->Face &&
+           pFirst->lfHeight == pSecond->lfHeight &&
+           pFirst->lfWidth == pSecond->lfWidth &&
+           pFirst->AspectValue == pSecond->AspectValue &&
+           pFirst->matTransform.xx == pSecond->matTransform.xx &&
+           pFirst->matTransform.xy == pSecond->matTransform.xy &&
+           pFirst->matTransform.yx == pSecond->matTransform.yx &&
+           pFirst->matTransform.yy == pSecond->matTransform.yy;
+}
+
 static FT_BitmapGlyph
 IntFindGlyphCache(IN const FONT_CACHE_ENTRY *pCache)
 {
-    PLIST_ENTRY CurrentEntry;
     PFONT_CACHE_ENTRY FontEntry;
-    DWORD dwHash = pCache->dwHash;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
-    for (CurrentEntry = g_FontCacheListHead.Flink;
-         CurrentEntry != &g_FontCacheListHead;
-         CurrentEntry = CurrentEntry->Flink)
+    for (FontEntry = g_FontCacheBuckets[pCache->dwHash % FONT_CACHE_BUCKETS];
+         FontEntry != NULL;
+         FontEntry = FontEntry->HashNext)
     {
-        FontEntry = CONTAINING_RECORD(CurrentEntry, FONT_CACHE_ENTRY, ListEntry);
-        if (FontEntry->dwHash == dwHash &&
-            FontEntry->Hashed.GlyphIndex == pCache->Hashed.GlyphIndex &&
-            FontEntry->Hashed.Face == pCache->Hashed.Face &&
-            FontEntry->Hashed.lfHeight == pCache->Hashed.lfHeight &&
-            FontEntry->Hashed.lfWidth == pCache->Hashed.lfWidth &&
-            FontEntry->Hashed.AspectValue == pCache->Hashed.AspectValue &&
-            memcmp(&FontEntry->Hashed.matTransform, &pCache->Hashed.matTransform,
-                   sizeof(FT_Matrix)) == 0)
+        if (FontEntry->dwHash == pCache->dwHash && IntIsSameGlyph(&FontEntry->Hashed, &pCache->Hashed))
         {
-            break;
+            RemoveEntryList(&FontEntry->ListEntry);
+            InsertHeadList(&g_FontCacheListHead, &FontEntry->ListEntry);
+            return FontEntry->BitmapGlyph;
         }
     }
 
-    if (CurrentEntry == &g_FontCacheListHead)
-    {
-        return NULL;
-    }
-
-    RemoveEntryList(CurrentEntry);
-    InsertHeadList(&g_FontCacheListHead, CurrentEntry);
-    return FontEntry->BitmapGlyph;
+    return NULL;
 }
 
 /* Enlarges an 8-bit glyph bitmap by whole factors, repeating its pixels */
@@ -5047,6 +5078,8 @@ IntGetBitmapGlyphWithCache(
     NewEntry->dwHash = Cache->dwHash;
     NewEntry->Hashed = Cache->Hashed;
 
+    NewEntry->HashNext = g_FontCacheBuckets[NewEntry->dwHash % FONT_CACHE_BUCKETS];
+    g_FontCacheBuckets[NewEntry->dwHash % FONT_CACHE_BUCKETS] = NewEntry;
     InsertHeadList(&g_FontCacheListHead, &NewEntry->ListEntry);
     if (++g_FontCacheNumEntries > MAX_FONT_CACHE)
     {
@@ -7065,6 +7098,7 @@ IntGetRealGlyphAdvance(
     _Inout_ PFONT_CACHE_ENTRY Cache,
     _Out_ FT_Pos *pAdvance64)
 {
+    PADVANCE_CACHE_ENTRY Entry;
     FT_BitmapGlyph realglyph;
     FT_GlyphSlot glyph;
     FT_WinFNT_HeaderRec WinFNT;
@@ -7074,14 +7108,24 @@ IntGetRealGlyphAdvance(
 
     ASSERT_FREETYPE_LOCK_HELD();
     ASSERT(pAdvance64 != NULL);
+    ASSERT(Cache->Hashed.Face != NULL);
     ASSERT(RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)));
 
     Cache->dwHash = IntGetHash(&Cache->Hashed, sizeof(Cache->Hashed) / sizeof(DWORD));
+
+    Entry = &g_AdvanceCache[Cache->dwHash % ADVANCE_CACHE_SIZE];
+    if (IntIsSameGlyph(&Entry->Hashed, &Cache->Hashed))
+    {
+        *pAdvance64 = Entry->Advance64;
+        return TRUE;
+    }
 
     realglyph = IntFindGlyphCache(Cache);
     if (realglyph)
     {
         *pAdvance64 = realglyph->root.advance.x >> 10;
+        Entry->Hashed = Cache->Hashed;
+        Entry->Advance64 = *pAdvance64;
         return TRUE;
     }
 
@@ -7106,6 +7150,8 @@ IntGetRealGlyphAdvance(
         IntGetRasterFontScale(&WinFNT, Cache->Hashed.lfHeight, Cache->Hashed.lfWidth, &ScaleX, &ScaleY);
     ASSERT(ScaleX >= 1);
     *pAdvance64 *= ScaleX;
+    Entry->Hashed = Cache->Hashed;
+    Entry->Advance64 = *pAdvance64;
     return TRUE;
 }
 

@@ -69,6 +69,20 @@ target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_types.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
+    BLOCKS "typedef struct _FONT_ASPECT" "} FONT_CACHE_ENTRY")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    BLOCKS "#define FONT_CACHE_BUCKETS" "static PFONT_CACHE_ENTRY g_FontCacheBuckets"
+           "#define ADVANCE_CACHE_SIZE" "static ADVANCE_CACHE_ENTRY g_AdvanceCache"
+    FUNCTIONS RemoveCachedEntry RemoveCacheEntries IntGetHash IntIsSameGlyph IntFindGlyphCache IntGetRealGlyphAdvance)
+add_executable(win32k_glyph_advance t_glyph_advance.c ${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_code.h)
+target_compile_options(win32k_glyph_advance PRIVATE -std=gnu11 -g -O1 -Wall -fms-extensions)
+target_include_directories(win32k_glyph_advance PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.glyph_advance COMMAND win32k_glyph_advance)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/floatobj.h
     FUNCTIONS FLOATOBJ_GetFix FLOATOBJ_IsLong)
 add_executable(win32k_floatobj_shift t_floatobj_shift.c ${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h)
