@@ -26,8 +26,8 @@ extern USBPORT_REGISTRATION_PACKET RegPacket;
 #define EHCI_MAX_FS_ISO_TRANSFER_SIZE     0x40000
 #define EHCI_MAX_HS_ISO_TRANSFER_SIZE     0x180000
 
-#define EHCI_MAX_FS_ISO_HEADER_BUFFER_SIZE  0x1000
-#define EHCI_MAX_HS_ISO_HEADER_BUFFER_SIZE  0x40000
+#define EHCI_MAX_FS_ISO_HEADER_BUFFER_SIZE  0x10000 // 512 frames
+#define EHCI_MAX_HS_ISO_HEADER_BUFFER_SIZE  0x20000 // 1024 frames
 
 #define EHCI_MAX_CONTROL_TD_COUNT    6
 #define EHCI_MAX_INTERRUPT_TD_COUNT  4
@@ -76,6 +76,35 @@ typedef struct _EHCI_HCD_TD {
 } EHCI_HCD_TD, *PEHCI_HCD_TD;
 
 C_ASSERT(sizeof(EHCI_HCD_TD) == 0x100);
+
+/* Isochronous Transfer Descriptor */
+#define EHCI_ISO_TD_FLAG_IN_SCHEDULE  0x01
+
+typedef struct _EHCI_HCD_ISO_TD {
+  /* Hardware */
+  union {
+    EHCI_LINK_POINTER NextLink;
+    EHCI_ISOCHRONOUS_TD HwTD;
+    EHCI_SPLIT_ISOCHRONOUS_TD HwSplitTD;
+  };
+  /* Software */
+  ULONG PhysicalAddress;
+  struct _EHCI_TRANSFER * EhciTransfer;
+  struct _EHCI_HCD_ISO_TD * NextFrameTD;
+  ULONG Frame;
+  USHORT FirstPacket;
+  USHORT PacketCount;
+  ULONG TdFlags;
+#ifdef _WIN64
+  ULONG Pad[1];
+#else
+  ULONG Pad[3];
+#endif
+} EHCI_HCD_ISO_TD, *PEHCI_HCD_ISO_TD;
+
+C_ASSERT(sizeof(EHCI_HCD_ISO_TD) == 0x80);
+C_ASSERT(FIELD_OFFSET(EHCI_HCD_ISO_TD, HwTD.NextLink) == 0);
+C_ASSERT(FIELD_OFFSET(EHCI_HCD_ISO_TD, HwSplitTD.NextLink) == 0);
 
 /* Queue Head */
 #define EHCI_QH_FLAG_IN_SCHEDULE  0x01
@@ -150,6 +179,11 @@ typedef struct _EHCI_ENDPOINT {
   const EHCI_PERIOD * PeriodTable;
   PEHCI_STATIC_QH StaticQH;
   ULONG NextDataToggle;
+  /* Isochronous: a ring of MaxTDs descriptors, free running indexes */
+  PEHCI_HCD_ISO_TD FirstIsoTD;
+  ULONG IsoHead; // oldest that the controller may still hold
+  ULONG IsoDone; // oldest of a queued transfer
+  ULONG IsoTail; // next free one
 } EHCI_ENDPOINT, *PEHCI_ENDPOINT;
 
 /* EHCI Transfer follows USBPORT Transfer */
@@ -161,6 +195,7 @@ typedef struct _EHCI_TRANSFER {
   PEHCI_ENDPOINT EhciEndpoint;
   ULONG PendingTDs;
   ULONG TransferOnAsyncList;
+  PUSBPORT_ISO_BLOCK IsoBlock;
 } EHCI_TRANSFER, *PEHCI_TRANSFER;
 
 typedef struct _EHCI_HC_RESOURCES {
@@ -199,6 +234,7 @@ typedef struct _EHCI_EXTENSION {
   PEHCI_STATIC_QH PeriodicHead[64];
   PEHCI_HCD_QH IsoDummyQHListVA;
   ULONG IsoDummyQHListPA;
+  PEHCI_HCD_ISO_TD IsoFrameTD[EHCI_FRAME_LIST_MAX_ENTRIES];
   ULONG FrameIndex;
   ULONG FrameHighPart;
   /* Root Hub Bits */
@@ -239,6 +275,54 @@ VOID
 NTAPI
 EHCI_DumpHwQH(
   IN PEHCI_HCD_QH QH);
+
+/* iso.c */
+MPSTATUS
+NTAPI
+EHCI_OpenIsoEndpoint(
+  IN PEHCI_EXTENSION EhciExtension,
+  IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
+  IN PEHCI_ENDPOINT EhciEndpoint);
+
+MPSTATUS
+NTAPI
+EHCI_SubmitIsoTransfer(
+  IN PVOID ehciExtension,
+  IN PVOID ehciEndpoint,
+  IN PUSBPORT_TRANSFER_PARAMETERS TransferParameters,
+  IN PVOID ehciTransfer,
+  IN PUSBPORT_ISO_BLOCK IsoBlock);
+
+VOID
+NTAPI
+EHCI_AbortIsoTransfer(
+  IN PEHCI_EXTENSION EhciExtension,
+  IN PEHCI_ENDPOINT EhciEndpoint,
+  IN PEHCI_TRANSFER EhciTransfer);
+
+VOID
+NTAPI
+EHCI_SetIsoEndpointState(
+  IN PEHCI_EXTENSION EhciExtension,
+  IN PEHCI_ENDPOINT EhciEndpoint,
+  IN ULONG EndpointState);
+
+VOID
+NTAPI
+EHCI_PollIsoEndpoint(
+  IN PEHCI_EXTENSION EhciExtension,
+  IN PEHCI_ENDPOINT EhciEndpoint);
+
+/* usbehci.c */
+ULONG
+NTAPI
+EHCI_Get32BitFrameNumber(
+  IN PVOID ehciExtension);
+
+VOID
+NTAPI
+EHCI_EnablePeriodicList(
+  IN PEHCI_EXTENSION EhciExtension);
 
 /* roothub.c */
 MPSTATUS

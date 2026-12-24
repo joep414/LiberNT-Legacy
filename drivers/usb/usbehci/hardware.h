@@ -235,6 +235,11 @@ typedef union _EHCI_TRANSACTION_CONTROL {
 
 C_ASSERT(sizeof(EHCI_TRANSACTION_CONTROL) == sizeof(ULONG));
 
+#define EHCI_ISO_STATUS_ACTIVE             (1 << 3)
+#define EHCI_ISO_STATUS_DATA_BUFFER_ERROR  (1 << 2)
+#define EHCI_ISO_STATUS_BABBLE_DETECTED    (1 << 1)
+#define EHCI_ISO_STATUS_TRANSACTION_ERROR  (1 << 0)
+
 typedef union _EHCI_TRANSACTION_BUFFER {
   struct {
     ULONG DeviceAddress  : 7;
@@ -327,6 +332,11 @@ typedef union _EHCI_SPLIT_BUFFER_POINTER {
 } EHCI_SPLIT_BUFFER_POINTER;
 
 C_ASSERT(sizeof(EHCI_SPLIT_BUFFER_POINTER) == sizeof(ULONG));
+
+#define EHCI_SPLIT_DATA_BYTES      188 // full-speed bytes in a microframe
+#define EHCI_MAX_START_SPLITS      6
+#define EHCI_SPLIT_POSITION_ALL    0
+#define EHCI_SPLIT_POSITION_BEGIN  1
 
 typedef struct _EHCI_SPLIT_ISOCHRONOUS_TD { // must be aligned on a 32-byte boundary
   EHCI_LINK_POINTER NextLink;

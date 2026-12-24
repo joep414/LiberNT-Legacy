@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     debug.c
+    iso.c
     roothub.c
     usbehci.c
     usbehci.h)

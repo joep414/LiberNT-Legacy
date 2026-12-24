@@ -388,6 +388,22 @@ EHCI_OpenBulkOrControlEndpoint(IN PEHCI_EXTENSION EhciExtension,
     return MP_STATUS_SUCCESS;
 }
 
+static
+PEHCI_STATIC_QH
+EHCI_GetSplitInterruptStaticQH(IN PEHCI_EXTENSION EhciExtension,
+                               IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties)
+{
+    ULONG Period = EndpointProperties->Period;
+
+    ASSERT(EndpointProperties->DeviceSpeed != UsbHighSpeed);
+    ASSERT(Period != 0);
+    ASSERT(Period <= EHCI_FRAMES);
+    ASSERT((Period & (Period - 1)) == 0);
+    ASSERT(EndpointProperties->ScheduleOffset < Period);
+
+    return EhciExtension->PeriodicHead[Period - 1 + EndpointProperties->ScheduleOffset];
+}
+
 MPSTATUS
 NTAPI
 EHCI_OpenInterruptEndpoint(IN PEHCI_EXTENSION EhciExtension,
@@ -447,8 +463,8 @@ EHCI_OpenInterruptEndpoint(IN PEHCI_EXTENSION EhciExtension,
                EhciEndpoint,
                ClassicPeriod[Idx]);
 
-        EhciEndpoint->StaticQH = EhciExtension->PeriodicHead[ClassicPeriod[Idx] +
-                                                             ScheduleOffset];
+        EhciEndpoint->StaticQH = EHCI_GetSplitInterruptStaticQH(EhciExtension,
+                                                                EndpointProperties);
     }
 
     EhciEndpoint->DmaBufferVA = (PVOID)EndpointProperties->BufferVA;
@@ -539,26 +555,6 @@ EHCI_OpenInterruptEndpoint(IN PEHCI_EXTENSION EhciExtension,
 
 MPSTATUS
 NTAPI
-EHCI_OpenHsIsoEndpoint(IN PEHCI_EXTENSION EhciExtension,
-                       IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
-                       IN PEHCI_ENDPOINT EhciEndpoint)
-{
-    DPRINT_EHCI("EHCI_OpenHsIsoEndpoint: UNIMPLEMENTED\n");
-    return MP_STATUS_NOT_SUPPORTED;
-}
-
-MPSTATUS
-NTAPI
-EHCI_OpenIsoEndpoint(IN PEHCI_EXTENSION EhciExtension,
-                     IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
-                     IN PEHCI_ENDPOINT EhciEndpoint)
-{
-    DPRINT_EHCI("EHCI_OpenIsoEndpoint: UNIMPLEMENTED\n");
-    return MP_STATUS_NOT_SUPPORTED;
-}
-
-MPSTATUS
-NTAPI
 EHCI_OpenEndpoint(IN PVOID ehciExtension,
                   IN PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
                   IN PVOID ehciEndpoint)
@@ -579,19 +575,9 @@ EHCI_OpenEndpoint(IN PVOID ehciExtension,
     switch (TransferType)
     {
         case USBPORT_TRANSFER_TYPE_ISOCHRONOUS:
-            if (EndpointProperties->DeviceSpeed == UsbHighSpeed)
-            {
-                MPStatus = EHCI_OpenHsIsoEndpoint(EhciExtension,
-                                                  EndpointProperties,
-                                                  EhciEndpoint);
-            }
-            else
-            {
-                MPStatus = EHCI_OpenIsoEndpoint(EhciExtension,
-                                                EndpointProperties,
-                                                EhciEndpoint);
-            }
-
+            MPStatus = EHCI_OpenIsoEndpoint(EhciExtension,
+                                            EndpointProperties,
+                                            EhciEndpoint);
             break;
 
         case USBPORT_TRANSFER_TYPE_CONTROL:
@@ -647,17 +633,11 @@ EHCI_ReopenEndpoint(IN PVOID ehciExtension,
     switch (TransferType)
     {
         case USBPORT_TRANSFER_TYPE_ISOCHRONOUS:
-            if (EndpointProperties->DeviceSpeed == UsbHighSpeed)
-            {
-                DPRINT_EHCI("EHCI_ReopenEndpoint: HS Iso. UNIMPLEMENTED\n");
-                MPStatus = MP_STATUS_NOT_SUPPORTED;
-            }
-            else
-            {
-                DPRINT_EHCI("EHCI_ReopenEndpoint: Iso. UNIMPLEMENTED\n");
-                MPStatus = MP_STATUS_NOT_SUPPORTED;
-            }
+            RtlCopyMemory(&EhciEndpoint->EndpointProperties,
+                          EndpointProperties,
+                          sizeof(EhciEndpoint->EndpointProperties));
 
+            MPStatus = MP_STATUS_SUCCESS;
             break;
 
         case USBPORT_TRANSFER_TYPE_CONTROL:
@@ -1044,6 +1024,8 @@ EHCI_InitializeSchedule(IN PEHCI_EXTENSION EhciExtension,
 
         HcResourcesVA->PeriodicFrameList[Frame] = StaticHeadPA.AsULONG;
     }
+
+    RtlZeroMemory(EhciExtension->IsoFrameTD, sizeof(EhciExtension->IsoFrameTD));
 
     EhciExtension->IsoDummyQHListVA = &HcResourcesVA->IsoDummyQH[0];
     EhciExtension->IsoDummyQHListPA = (ULONG)(HcResourcesPA + FIELD_OFFSET(EHCI_HC_RESOURCES, IsoDummyQH[0]));
@@ -2958,32 +2940,6 @@ EHCI_SubmitTransfer(IN PVOID ehciExtension,
     return MPStatus;
 }
 
-MPSTATUS
-NTAPI
-EHCI_SubmitIsoTransfer(IN PVOID ehciExtension,
-                       IN PVOID ehciEndpoint,
-                       IN PUSBPORT_TRANSFER_PARAMETERS TransferParameters,
-                       IN PVOID ehciTransfer,
-                       IN PUSBPORT_ISO_BLOCK IsoBlock)
-{
-    UNREFERENCED_PARAMETER(ehciExtension);
-    UNREFERENCED_PARAMETER(ehciEndpoint);
-    UNREFERENCED_PARAMETER(TransferParameters);
-    UNREFERENCED_PARAMETER(ehciTransfer);
-    UNREFERENCED_PARAMETER(IsoBlock);
-
-    DPRINT_EHCI("EHCI_SubmitIsoTransfer: not supported (ISO transfers not implemented for EHCI)\n");
-    return MP_STATUS_NOT_SUPPORTED;
-}
-
-VOID
-NTAPI
-EHCI_AbortIsoTransfer(IN PEHCI_EXTENSION EhciExtension,
-                      IN PEHCI_ENDPOINT EhciEndpoint,
-                      IN PEHCI_TRANSFER EhciTransfer)
-{
-}
-
 VOID
 NTAPI
 EHCI_AbortAsyncTransfer(IN PEHCI_EXTENSION EhciExtension,
@@ -3338,17 +3294,6 @@ EHCI_InsertQhInAsyncList(IN PEHCI_EXTENSION EhciExtension,
     AsyncHead->NextHead = QH;
     KeMemoryBarrier();
     AsyncHead->HwQH.HorizontalLink.AsULONG = QhPA;
-}
-
-VOID
-NTAPI
-EHCI_SetIsoEndpointState(IN PEHCI_EXTENSION EhciExtension,
-                         IN PEHCI_ENDPOINT EhciEndpoint,
-                         IN ULONG EndpointState)
-{
-    DPRINT("EHCI_SetIsoEndpointState: EhciEndpoint=%p state=%lu\n", EhciEndpoint, EndpointState);
-    /* Basic state book-keeping; full iTD/sITD schedule management TBD */
-    EhciEndpoint->EndpointState = EndpointState;
 }
 
 VOID
@@ -3908,13 +3853,6 @@ EHCI_PollAsyncEndpoint(IN PEHCI_EXTENSION EhciExtension,
 
 VOID
 NTAPI
-EHCI_PollIsoEndpoint(IN PEHCI_EXTENSION EhciExtension,
-                     IN PEHCI_ENDPOINT EhciEndpoint)
-{
-}
-
-VOID
-NTAPI
 EHCI_PollEndpoint(IN PVOID ehciExtension,
                   IN PVOID ehciEndpoint)
 {
@@ -4222,7 +4160,10 @@ EHCI_RebalanceEndpoint(IN PVOID ohciExtension,
 {
     PEHCI_EXTENSION EhciExtension = (PEHCI_EXTENSION)ohciExtension;
     PEHCI_ENDPOINT EhciEndpoint = (PEHCI_ENDPOINT)ohciEndpoint;
+    PEHCI_HCD_QH QH;
+    EHCI_QH_EP_CAPS EndpointCaps;
     ULONG TransferType;
+    BOOLEAN IsInSchedule;
 
     if (!EhciExtension || !EhciEndpoint || !EndpointProperties)
         return;
@@ -4235,22 +4176,47 @@ EHCI_RebalanceEndpoint(IN PVOID ohciExtension,
            EndpointProperties->Period,
            EndpointProperties->Reserved6);
 
-    /* Only interrupt endpoints are placed on periodic tree here */
-    if (TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT)
+    if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        /* If scheduled, remove, update props, and reinsert */
-        if (EhciEndpoint->QH && (EhciEndpoint->QH->sqh.QhFlags & EHCI_QH_FLAG_IN_SCHEDULE))
-        {
+        ASSERT(EhciEndpoint->EndpointProperties.Period == EndpointProperties->Period);
+
+        /* The transfers that follow use the new microframes */
+        EhciEndpoint->EndpointProperties.InterruptScheduleMask = EndpointProperties->InterruptScheduleMask;
+        EhciEndpoint->EndpointProperties.SplitCompletionMask = EndpointProperties->SplitCompletionMask;
+    }
+    else if (TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT)
+    {
+        QH = EhciEndpoint->QH;
+        ASSERT(QH != NULL);
+
+        IsInSchedule = (QH->sqh.QhFlags & EHCI_QH_FLAG_IN_SCHEDULE) != 0;
+
+        if (IsInSchedule)
             EHCI_RemoveQhFromPeriodicList(EhciExtension, EhciEndpoint);
-        }
 
         EhciEndpoint->EndpointProperties.Period = EndpointProperties->Period;
         EhciEndpoint->EndpointProperties.Reserved6 = EndpointProperties->Reserved6; /* Ordinal */
 
-        if (EhciEndpoint->QH)
+        if (EndpointProperties->DeviceSpeed != UsbHighSpeed)
         {
-            EHCI_InsertQhInPeriodicList(EhciExtension, EhciEndpoint);
+            EhciEndpoint->EndpointProperties.ScheduleOffset = EndpointProperties->ScheduleOffset;
+            EhciEndpoint->EndpointProperties.InterruptScheduleMask = EndpointProperties->InterruptScheduleMask;
+            EhciEndpoint->EndpointProperties.SplitCompletionMask = EndpointProperties->SplitCompletionMask;
+
+            EhciEndpoint->StaticQH = EHCI_GetSplitInterruptStaticQH(EhciExtension,
+                                                                    EndpointProperties);
+
+            EndpointCaps = QH->sqh.HwQH.EndpointCaps;
+            EndpointCaps.InterruptMask = EndpointProperties->InterruptScheduleMask;
+            EndpointCaps.SplitCompletionMask = EndpointProperties->SplitCompletionMask;
+
+            KeMemoryBarrier();
+            QH->sqh.HwQH.EndpointCaps.AsULONG = EndpointCaps.AsULONG;
+            KeMemoryBarrier();
         }
+
+        if (IsInSchedule)
+            EHCI_InsertQhInPeriodicList(EhciExtension, EhciEndpoint);
     }
 }
 
@@ -4508,7 +4474,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     RegPacket.InterruptService = EHCI_InterruptService;
     RegPacket.InterruptDpc = EHCI_InterruptDpc;
     RegPacket.SubmitTransfer = EHCI_SubmitTransfer;
-    RegPacket.SubmitIsoTransfer = NULL;
+    RegPacket.SubmitIsoTransfer = EHCI_SubmitIsoTransfer;
     RegPacket.AbortTransfer = EHCI_AbortTransfer;
     RegPacket.GetEndpointState = EHCI_GetEndpointState;
     RegPacket.SetEndpointState = EHCI_SetEndpointState;
