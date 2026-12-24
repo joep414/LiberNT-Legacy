@@ -16,6 +16,9 @@ host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_
 add_library(render_engine_threads STATIC render_engine_threads.c)
 host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT audioses
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
+add_library(render_engine_pages STATIC render_engine_pages.c)
+host_c_test(NAME audio.render_engine_mixing SOURCE t_render_engine_mixing.c COMPONENT audioses
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_pages m)
 host_c_test(NAME audio.dsound_resample SOURCE t_dsound_resample.c COMPONENT dsound
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m)
 host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT audioses)
