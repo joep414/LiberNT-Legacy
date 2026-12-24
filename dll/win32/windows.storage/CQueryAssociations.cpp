@@ -38,7 +38,7 @@ static HRESULT GetExtensionDefaultDescription(PCWSTR DotExt, PWSTR Buf, UINT cch
     return StringCchPrintfW(Buf, cchBuf, fmt, DotExt);
 }
 
-static HRESULT SHELL32_AssocGetExtensionDescription(PCWSTR DotExt, PWSTR Buf, UINT cchBuf)
+static HRESULT CALLBACK SHELL32_AssocGetExtensionDescription(PCWSTR DotExt, PCWSTR Name, PWSTR Buf, UINT cchBuf)
 {
     HRESULT hr;
     if (!DotExt[0] || (!DotExt[1] && DotExt[0] == '.'))
@@ -70,7 +70,7 @@ static HRESULT SHELL32_AssocGetExtensionDescription(PCWSTR DotExt, PWSTR Buf, UI
 
 EXTERN_C HRESULT SHELL32_AssocGetFileDescription(PCWSTR Name, PWSTR Buf, UINT cchBuf)
 {
-    return SHELL32_AssocGetExtensionDescription(PathFindExtensionW(Name), Buf, cchBuf);
+    return SHELL_GetFileTypeString(PathFindExtensionW(Name), L"Description", SHELL32_AssocGetExtensionDescription, Buf, cchBuf);
 }
 
 /**************************************************************************

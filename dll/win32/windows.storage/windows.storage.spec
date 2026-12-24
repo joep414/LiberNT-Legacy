@@ -270,6 +270,7 @@
 @ cdecl SHELL_FS_HideExtension(wstr)
 @ cdecl SHELL_FS_ProcessDisplayFilename(ptr long)
 @ cdecl SHELL_GetCachedGlobalCounter(ptr ptr)
+@ cdecl SHELL_GetFileTypeString(wstr wstr ptr ptr long)
 @ cdecl SHELL_RegisterShellFolders()
 @ stdcall SHELL_StrCmpLogical(wstr wstr)
 @ stub SHFileOperationWithAdditionalFlags

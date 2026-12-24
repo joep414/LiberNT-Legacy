@@ -2268,7 +2268,12 @@ VOID WINAPI SHGetSetSettings(LPSHELLSTATE lpss, DWORD dwMask, BOOL bSet)
         return;
     }
 
-    hKeyAdv = SHGetShellKey(SHKEY_Root_HKCU | SHKEY_Key_Explorer, L"Advanced", bSet);
+    if (!bSet && SHELL_GlobalCounterChanged(&g_ShellStateCounter, SHELL_GCOUNTER_SHELLSTATE))
+        g_CachedSSF = 0;
+
+    hKeyAdv = NULL;
+    if (bSet || (dwMask & ~g_CachedSSF))
+        hKeyAdv = SHGetShellKey(SHKEY_Root_HKCU | SHKEY_Key_Explorer, L"Advanced", bSet);
     if (!hKeyAdv && bSet)
         return;
 
@@ -2366,11 +2371,9 @@ VOID WINAPI SHGetSetSettings(LPSHELLSTATE lpss, DWORD dwMask, BOOL bSet)
     {
         DWORD read = 0, data, cb, dummy = 0;
         DBG_UNREFERENCED_LOCAL_VARIABLE(dummy);
-        if (SHELL_GlobalCounterChanged(&g_ShellStateCounter, SHELL_GCOUNTER_SHELLSTATE))
-            g_CachedSSF = 0;
 
 #define SHGSS_ReadAdv(name, SSF) ( \
-    (g_CachedSSF & (SSF)) != (SSF) && (cb = sizeof(DWORD)) != 0 && \
+    hKeyAdv && (g_CachedSSF & (SSF)) != (SSF) && (cb = sizeof(DWORD)) != 0 && \
     SHQueryValueEx(hKeyAdv, (name), NULL, NULL, &data, &cb) == ERROR_SUCCESS && \
     cb == sizeof(DWORD) && (read |= (SSF)) != 0 )
 #define SHGSS_GetFieldHelper(field, SSF, src, dst, cachevar) \

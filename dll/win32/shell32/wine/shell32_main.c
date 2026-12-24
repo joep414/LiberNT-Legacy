@@ -1639,19 +1639,25 @@ static DWORD shgfi_get_exe_type(LPCWSTR szFullPath)
  *
  * Decide if an item id list points to a shell shortcut
  */
+static HRESULT CALLBACK SHELL_ReadIsShortcut(PCWSTR Extension, PCWSTR Name, PWSTR Buffer, UINT Length)
+{
+    HKEY keyCls;
+    LONG err;
+    HRESULT hr = HCR_GetProgIdKeyOfExtension(Extension, &keyCls, FALSE);
+
+    if (FAILED(hr))
+        return HRESULT_CODE(hr) == ERROR_FILE_NOT_FOUND || HRESULT_CODE(hr) == ERROR_SUCCESS ? S_FALSE : hr;
+    err = RegQueryValueExW(keyCls, Name, NULL, NULL, NULL, NULL);
+    RegCloseKey(keyCls);
+    return err == ERROR_SUCCESS ? S_OK : S_FALSE;
+}
+
 BOOL SHELL_IsShortcut(LPCITEMIDLIST pidlLast)
 {
-    WCHAR szTemp[MAX_PATH];
-    HKEY keyCls;
-    BOOL ret = FALSE;
+    WCHAR szTemp[MAX_PATH], szValue[1];
 
-    if (_ILGetExtension(pidlLast, szTemp, _countof(szTemp)) &&
-        SUCCEEDED(HCR_GetProgIdKeyOfExtension(szTemp, &keyCls, FALSE)))
-    {
-        ret = RegQueryValueExW(keyCls, L"IsShortcut", NULL, NULL, NULL, NULL) == ERROR_SUCCESS;
-        RegCloseKey(keyCls);
-    }
-    return ret;
+    return _ILGetExtension(pidlLast, szTemp, _countof(szTemp)) &&
+           SHELL_GetFileTypeString(szTemp, L"IsShortcut", SHELL_ReadIsShortcut, szValue, _countof(szValue)) == S_OK;
 }
 
 #define SHGFI_KNOWN_FLAGS \

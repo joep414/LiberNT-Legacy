@@ -36,6 +36,7 @@ list(APPEND SOURCE
     DriveRemovedNotify.cpp
     ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
+    FileTypeLookup.cpp
     FileTypeName.cpp
     FindExecutable.cpp
     FolderItemsEnum.c

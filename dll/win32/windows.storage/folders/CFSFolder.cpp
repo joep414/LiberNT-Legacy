@@ -59,42 +59,72 @@ static void GetItemDescription(PCUITEMID_CHILD pidl, LPWSTR Buf, UINT cchMax)
         Buf[0] = UNICODE_NULL;
 }
 
-static HKEY OpenKeyFromFileType(LPCWSTR pExtension, LPCWSTR KeyName)
+static LSTATUS OpenKeyFromFileType(LPCWSTR pExtension, LPCWSTR KeyName, HKEY *phkey)
 {
-    HKEY hkey;
-
     WCHAR FullName[MAX_PATH];
     DWORD dwSize = sizeof(FullName);
+    LSTATUS Status, Failure = ERROR_FILE_NOT_FOUND;
+
     wsprintf(FullName, L"%s\\%s", pExtension, KeyName);
+    Status = RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, phkey);
+    if (!Status)
+        return Status;
+    if (Status != ERROR_FILE_NOT_FOUND)
+        Failure = Status;
 
-    LONG res = RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, &hkey);
-    if (!res)
-        return hkey;
-
-    res = RegGetValueW(HKEY_CLASSES_ROOT, pExtension, NULL, RRF_RT_REG_SZ, NULL, FullName, &dwSize);
-    if (!res)
+    Status = RegGetValueW(HKEY_CLASSES_ROOT, pExtension, NULL, RRF_RT_REG_SZ, NULL, FullName, &dwSize);
+    if (!Status)
     {
         wcscat(FullName, L"\\");
         wcscat(FullName, KeyName);
-        if (!RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, &hkey))
-            return hkey;
+        Status = RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, phkey);
+        if (!Status)
+            return Status;
     }
+    if (Status != ERROR_FILE_NOT_FOUND)
+        Failure = Status;
 
     wsprintf(FullName, L"SystemFileAssociations\\%s\\%s", pExtension, KeyName);
-    if (!RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, &hkey))
-        return hkey;
+    Status = RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, phkey);
+    if (!Status)
+        return Status;
+    if (Status != ERROR_FILE_NOT_FOUND)
+        Failure = Status;
 
     WCHAR PerceivedType[MAX_PATH];
     dwSize = sizeof(PerceivedType);
-    if (!RegGetValueW(HKEY_CLASSES_ROOT, pExtension, L"PerceivedType", RRF_RT_REG_SZ, NULL, PerceivedType, &dwSize))
+    Status = RegGetValueW(HKEY_CLASSES_ROOT, pExtension, L"PerceivedType", RRF_RT_REG_SZ, NULL, PerceivedType, &dwSize);
+    if (!Status)
     {
         wsprintf(FullName, L"SystemFileAssociations\\%s\\%s", PerceivedType, KeyName);
-        if (!RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, &hkey))
-            return hkey;
+        Status = RegOpenKeyExW(HKEY_CLASSES_ROOT, FullName, 0, KEY_READ, phkey);
+        if (!Status)
+            return Status;
     }
+    if (Status != ERROR_FILE_NOT_FOUND)
+        Failure = Status;
 
     WARN("Could not open key %S for extension %S\n", KeyName, pExtension);
-    return NULL;
+    return Failure;
+}
+
+static HRESULT CALLBACK ReadFileTypeValue(PCWSTR Extension, PCWSTR KeyName, PWSTR Buffer, UINT Length)
+{
+    HKEY hkey;
+    DWORD dwSize = Length * sizeof(WCHAR);
+    LSTATUS Status = OpenKeyFromFileType(Extension, KeyName, &hkey);
+
+    if (Status == ERROR_FILE_NOT_FOUND)
+        return S_FALSE;
+    if (Status != ERROR_SUCCESS)
+        return HRESULT_FROM_WIN32(Status);
+
+    Status = RegGetValueW(hkey, NULL, NULL, RRF_RT_REG_SZ, NULL, Buffer, &dwSize);
+    RegCloseKey(hkey);
+    if (Status == ERROR_SUCCESS)
+        return S_OK;
+    ERR("OpenKeyFromFileType succeeded but RegGetValueW failed\n");
+    return Status == ERROR_FILE_NOT_FOUND ? S_FALSE : HRESULT_FROM_WIN32(Status);
 }
 
 static LPCWSTR ExtensionFromPidl(PCUIDLIST_RELATIVE pidl, LPWSTR Buf, UINT cchMax, BOOL AllowFolder = FALSE)
@@ -117,22 +147,10 @@ static LPCWSTR ExtensionFromPidl(PCUIDLIST_RELATIVE pidl, LPWSTR Buf, UINT cchMa
 
 static HRESULT GetCLSIDForFileTypeFromExtension(LPCWSTR pExtension, LPCWSTR KeyName, CLSID* pclsid)
 {
-    HKEY hkeyProgId = OpenKeyFromFileType(pExtension, KeyName);
-    if (!hkeyProgId)
-    {
-        WARN("OpenKeyFromFileType failed for key %S\n", KeyName);
-        return S_FALSE;
-    }
-
     WCHAR wszCLSIDValue[CHARS_IN_GUID];
-    DWORD dwSize = sizeof(wszCLSIDValue);
-    LONG res = RegGetValueW(hkeyProgId, NULL, NULL, RRF_RT_REG_SZ, NULL, wszCLSIDValue, &dwSize);
-    RegCloseKey(hkeyProgId);
-    if (res)
-    {
-        ERR("OpenKeyFromFileType succeeded but RegGetValueW failed\n");
+
+    if (SHELL_GetFileTypeString(pExtension, KeyName, ReadFileTypeValue, wszCLSIDValue, _countof(wszCLSIDValue)) != S_OK)
         return S_FALSE;
-    }
 
 #if 0
     {
@@ -400,22 +418,9 @@ HRESULT CFSExtractIcon_CreateInstance(IShellFolder * psf, LPCITEMIDLIST pidl, RE
     {
         WCHAR extbuf[256];
         LPCWSTR pExtension = ExtensionFromPidl(pidl, extbuf, _countof(extbuf));
-        HKEY hkey = pExtension ? OpenKeyFromFileType(pExtension, L"DefaultIcon") : NULL;
-        if (!hkey)
-        {
-            DWORD dwSize = sizeof(wTemp);
-            if (RegGetValueW(HKEY_CLASSES_ROOT, pExtension, L"PerceivedType", RRF_RT_REG_SZ, NULL,
-                             wTemp, &dwSize) == ERROR_SUCCESS)
-            {
-                WCHAR szSubKey[MAX_PATH];
-                StringCchPrintfW(szSubKey, _countof(szSubKey),
-                                 L"SystemFileAssociations\\%s\\DefaultIcon", wTemp);
-                RegOpenKeyExW(HKEY_CLASSES_ROOT, szSubKey, 0, KEY_READ, &hkey);
-            }
-        }
 
-        DWORD dwSize = sizeof(wTemp);
-        if (hkey && !SHQueryValueExW(hkey, NULL, NULL, NULL, wTemp, &dwSize))
+        if (pExtension &&
+            SHELL_GetFileTypeString(pExtension, L"DefaultIcon", ReadFileTypeValue, wTemp, _countof(wTemp)) == S_OK)
         {
             WCHAR sNum[5];
             if (ParseFieldW (wTemp, 2, sNum, 5))
@@ -442,9 +447,6 @@ HRESULT CFSExtractIcon_CreateInstance(IShellFolder * psf, LPCITEMIDLIST pidl, RE
             initIcon->SetNormalIcon(L"*", SIC_GetIconIndex(swShell32Name, 0, 0));
             initIcon->SetFlags(GIL_NOTFILENAME | GIL_PERCLASS);
         }
-
-        if (hkey)
-            RegCloseKey(hkey);
     }
 
     return initIcon->QueryInterface(iid, ppvOut);
@@ -503,7 +505,6 @@ private:
             LPWSTR pExtension = PathFindExtensionW(FindData.cFileName);
             if (pExtension)
             {
-                // FIXME: Cache this?
                 hr = GetCLSIDForFileTypeFromExtension(pExtension, L"CLSID", &clsidFile);
                 if (hr == S_OK)
                 {
@@ -851,7 +852,6 @@ HRESULT SHELL32_GetFSItemAttributes(IShellFolder * psf, LPCITEMIDLIST pidl, LPDW
         if (hasName && (pExtension = PathFindExtensionW(szFileName)))
         {
             CLSID clsidFile;
-            // FIXME: Cache this?
             HRESULT hr = GetCLSIDForFileTypeFromExtension(pExtension, L"CLSID", &clsidFile);
             if (hr == S_OK)
             {
@@ -1681,6 +1681,25 @@ HRESULT WINAPI CFSFolder::GetUIObjectOf(HWND hwndOwner,
     return hr;
 }
 
+static HRESULT CALLBACK ReadNeverShowExt(PCWSTR Extension, PCWSTR Name, PWSTR Buffer, UINT Length)
+{
+    WCHAR classname[MAX_PATH];
+    LONG classlen = sizeof(classname);
+    HKEY hKey;
+    LONG lError = RegQueryValueW(HKEY_CLASSES_ROOT, Extension, classname, &classlen);
+
+    if (lError == ERROR_SUCCESS)
+        lError = RegOpenKeyW(HKEY_CLASSES_ROOT, classname, &hKey);
+    if (lError == ERROR_SUCCESS)
+    {
+        lError = RegQueryValueExW(hKey, Name, NULL, NULL, NULL, NULL);
+        RegCloseKey(hKey);
+    }
+    if (lError == ERROR_SUCCESS)
+        return S_OK;
+    return lError == ERROR_FILE_NOT_FOUND ? S_FALSE : HRESULT_FROM_WIN32(lError);
+}
+
 /******************************************************************************
  * SHELL_FS_HideExtension [Internal]
  *
@@ -1696,9 +1715,7 @@ HRESULT WINAPI CFSFolder::GetUIObjectOf(HWND hwndOwner,
  */
 BOOL SHELL_FS_HideExtension(LPCWSTR szPath)
 {
-    HKEY hKey;
     BOOL doHide = FALSE; /* The default value is FALSE (win98 at least) */
-    LONG lError;
 
     doHide = !SHELL_GetSetting(SSF_SHOWEXTENSIONS, fShowExtensions);
 
@@ -1707,21 +1724,9 @@ BOOL SHELL_FS_HideExtension(LPCWSTR szPath)
         LPCWSTR DotExt = PathFindExtensionW(szPath);
         if (*DotExt != 0)
         {
-            WCHAR classname[MAX_PATH];
-            LONG classlen = sizeof(classname);
-            lError = RegQueryValueW(HKEY_CLASSES_ROOT, DotExt, classname, &classlen);
-            if (lError == ERROR_SUCCESS)
-            {
-                lError = RegOpenKeyW(HKEY_CLASSES_ROOT, classname, &hKey);
-                if (lError == ERROR_SUCCESS)
-                {
-                    lError = RegQueryValueExW(hKey, L"NeverShowExt", NULL, NULL, NULL, NULL);
-                    if (lError == ERROR_SUCCESS)
-                        doHide = TRUE;
+            WCHAR szValue[1];
 
-                    RegCloseKey(hKey);
-                }
-            }
+            doHide = SHELL_GetFileTypeString(DotExt, L"NeverShowExt", ReadNeverShowExt, szValue, _countof(szValue)) == S_OK;
         }
     }
     // TODO: else if "AlwaysShowExt"

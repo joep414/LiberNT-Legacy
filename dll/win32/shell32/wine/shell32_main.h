@@ -135,6 +135,10 @@ BOOL HCR_GetFolderAttributes(LPCITEMIDLIST pidlFolder, LPDWORD dwAttributes) DEC
 HRESULT SHELL32_AssocGetFSDirectoryDescription(PWSTR Buf, UINT cchBuf);
 HRESULT SHELL32_AssocGetFileDescription(PCWSTR Name, PWSTR Buf, UINT cchBuf);
 
+/* A reader returns S_OK or S_FALSE for an answer that can be kept, a failure for one that cannot */
+typedef HRESULT (CALLBACK *FILE_TYPE_READER)(PCWSTR Extension, PCWSTR Name, PWSTR Buffer, UINT Length);
+HRESULT SHELL_GetFileTypeString(PCWSTR Extension, PCWSTR Name, FILE_TYPE_READER Reader, PWSTR Buffer, UINT Length);
+
 DWORD WINAPI ParseFieldA(LPCSTR src, DWORD nField, LPSTR dst, DWORD len) DECLSPEC_HIDDEN;
 DWORD WINAPI ParseFieldW(LPCWSTR src, DWORD nField, LPWSTR dst, DWORD len) DECLSPEC_HIDDEN;
 

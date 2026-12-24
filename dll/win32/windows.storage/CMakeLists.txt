@@ -48,6 +48,7 @@ list(APPEND SHELL_SOURCE
     CDestinationList.cpp
     CEnumerableObjectCollection.cpp
     CFileSysBindData.cpp
+    CFileTypeCache.cpp
     CKnownFolderManager.cpp
     CQueryAssociations.cpp
     CShellItem.cpp
