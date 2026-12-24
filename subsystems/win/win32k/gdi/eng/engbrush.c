@@ -477,6 +477,102 @@ FixupDIBBrushPalette(
     return ppalNew;
 }
 
+/* Drivers walk a pattern from pvScan0 with a positive lDelta, but most GDI bitmaps are bottom-up */
+static
+HBITMAP
+EBRUSHOBJ_hbmTopDownCopy(
+    _In_ const SURFOBJ *pso)
+{
+    HBITMAP hbmCopy;
+    PSURFACE psurfCopy;
+    ULONG cjCopy;
+    LONG y;
+
+    ASSERT(pso->pvScan0);
+    ASSERT(pso->lDelta < 0);
+
+    hbmCopy = EngCreateBitmap(pso->sizlBitmap, 0, pso->iBitmapFormat, BMF_TOPDOWN, NULL);
+    if (!hbmCopy)
+        return NULL;
+
+    psurfCopy = SURFACE_ShareLockSurface(hbmCopy);
+    if (!psurfCopy)
+    {
+        EngDeleteSurface((HSURF)hbmCopy);
+        return NULL;
+    }
+
+    ASSERT(psurfCopy->SurfObj.lDelta > 0);
+    cjCopy = min((ULONG)psurfCopy->SurfObj.lDelta, (ULONG)-pso->lDelta);
+    for (y = 0; y < pso->sizlBitmap.cy; y++)
+    {
+        RtlCopyMemory((PBYTE)psurfCopy->SurfObj.pvScan0 + y * psurfCopy->SurfObj.lDelta,
+                      (PBYTE)pso->pvScan0 + y * pso->lDelta,
+                      cjCopy);
+    }
+
+    SURFACE_ShareUnlockSurface(psurfCopy);
+    return hbmCopy;
+}
+
+static
+BOOL
+EBRUSHOBJ_bCallRealizeBrush(
+    _In_ EBRUSHOBJ *pebo,
+    _In_ PFN_DrvRealizeBrush pfnRealizeBrush,
+    _In_ SURFOBJ *psoPattern,
+    _In_opt_ SURFOBJ *psoMask,
+    _In_ XLATEOBJ *pxlo,
+    _In_ ULONG iHatch)
+{
+    HBITMAP hbmPattern = NULL, hbmMask = NULL;
+    PSURFACE psurfPattern = NULL, psurfMask = NULL;
+    BOOL bResult = FALSE;
+
+    if (pfnRealizeBrush != EngRealizeBrush)
+    {
+        if (psoPattern->lDelta < 0)
+        {
+            hbmPattern = EBRUSHOBJ_hbmTopDownCopy(psoPattern);
+            psurfPattern = hbmPattern ? SURFACE_ShareLockSurface(hbmPattern) : NULL;
+            if (!psurfPattern)
+                goto Cleanup;
+
+            /* The pattern of a hatch brush is its mask too */
+            if (psoMask == psoPattern)
+                psoMask = &psurfPattern->SurfObj;
+            psoPattern = &psurfPattern->SurfObj;
+        }
+
+        if (psoMask && psoMask->lDelta < 0)
+        {
+            hbmMask = EBRUSHOBJ_hbmTopDownCopy(psoMask);
+            psurfMask = hbmMask ? SURFACE_ShareLockSurface(hbmMask) : NULL;
+            if (!psurfMask)
+                goto Cleanup;
+            psoMask = &psurfMask->SurfObj;
+        }
+    }
+
+    bResult = pfnRealizeBrush(&pebo->BrushObject,
+                              &pebo->psurfTrg->SurfObj,
+                              psoPattern,
+                              psoMask,
+                              pxlo,
+                              iHatch);
+
+Cleanup:
+    if (psurfMask)
+        SURFACE_ShareUnlockSurface(psurfMask);
+    if (hbmMask)
+        EngDeleteSurface((HSURF)hbmMask);
+    if (psurfPattern)
+        SURFACE_ShareUnlockSurface(psurfPattern);
+    if (hbmPattern)
+        EngDeleteSurface((HSURF)hbmPattern);
+    return bResult;
+}
+
 static
 BOOL
 EBRUSHOBJ_bRealizeDitheredBrush(
@@ -567,12 +663,7 @@ EBRUSHOBJ_bRealizeDitheredBrush(
 
     EXLATEOBJ_vInitialize(&exlo, pebo->ppalSurf, pebo->ppalSurf, 0, 0, 0);
 
-    bResult = pfnRealizeBrush(&pebo->BrushObject,
-                              &pebo->psurfTrg->SurfObj,
-                              &psurfDither->SurfObj,
-                              psoMask,
-                              &exlo.xlo,
-                              -1);
+    bResult = EBRUSHOBJ_bCallRealizeBrush(pebo, pfnRealizeBrush, &psurfDither->SurfObj, psoMask, &exlo.xlo, -1);
 
     EXLATEOBJ_vCleanup(&exlo);
 
@@ -774,12 +865,7 @@ EBRUSHOBJ_bRealizeHalftonedBrush(
 
     EXLATEOBJ_vInitialize(&exlo, pebo->ppalSurf, pebo->ppalSurf, 0, 0, 0);
 
-    bResult = pfnRealizeBrush(&pebo->BrushObject,
-                              &pebo->psurfTrg->SurfObj,
-                              &psurfHalftone->SurfObj,
-                              psoMask,
-                              &exlo.xlo,
-                              -1);
+    bResult = EBRUSHOBJ_bCallRealizeBrush(pebo, pfnRealizeBrush, &psurfHalftone->SurfObj, psoMask, &exlo.xlo, -1);
 
     EXLATEOBJ_vCleanup(&exlo);
 
@@ -915,12 +1001,7 @@ EBRUSHOBJ_bRealizeBrush(EBRUSHOBJ *pebo, BOOL bCallDriver)
                           EBRUSHOBJ_crResolve(pebo, pebo->crCurrentText));
 
     /* Create the realization */
-    bResult = pfnRealizeBrush(&pebo->BrushObject,
-                              &pebo->psurfTrg->SurfObj,
-                              &psurfPattern->SurfObj,
-                              psoMask,
-                              &exlo.xlo,
-                              iHatch);
+    bResult = EBRUSHOBJ_bCallRealizeBrush(pebo, pfnRealizeBrush, &psurfPattern->SurfObj, psoMask, &exlo.xlo, iHatch);
 
     /* Cleanup the XLATEOBJ */
     EXLATEOBJ_vCleanup(&exlo);

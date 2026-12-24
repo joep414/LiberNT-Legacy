@@ -32,6 +32,7 @@ host_c_test(NAME win32k.pointer_damage SOURCE t_pointer_damage.c COMPONENT win32
 host_c_test(NAME win32k.realize_palette SOURCE t_realize_palette.c COMPONENT win32k)
 host_c_test(NAME win32k.dib_flip SOURCE t_dib_flip.c COMPONENT win32k)
 host_c_test(NAME win32k.brush_palette SOURCE t_brush_palette.c COMPONENT win32k)
+host_c_test(NAME win32k.brush_topdown SOURCE t_brush_topdown.c COMPONENT win32k)
 host_c_test(NAME win32k.blend_over_pixel SOURCE t_blend_over_pixel.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_paint_area SOURCE t_desktop_paint_area.c COMPONENT win32k)
