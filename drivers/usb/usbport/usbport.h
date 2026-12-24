@@ -767,6 +767,7 @@ typedef struct _TIMER_WORK_QUEUE_ITEM {
 #define USB2_MICROFRAMES      8
 #define USB2_MAX_MICROFRAMES  (USB2_FRAMES * USB2_MICROFRAMES)
 #define USB2_PREV_MICROFRAME  0xFF
+#define USB2_LAST_BUDGET_MICROFRAME  6 // USB 2.0, 11.18.1: nothing periodic is budgeted after Y6
 
 #define USB2_MAX_MICROFRAME_ALLOCATION         7000 // bytes
 #define USB2_CONTROLLER_DELAY                  100
@@ -881,7 +882,7 @@ typedef struct _USB2_HC_EXTENSION {
 } USB2_HC_EXTENSION, *PUSB2_HC_EXTENSION;
 
 typedef struct _USB2_REBALANCE {
-  PUSB2_TT_ENDPOINT RebalanceEndpoint[USB2_FRAMES - 2];
+  PUSB2_TT_ENDPOINT RebalanceEndpoint[USB2_FRAMES - 1];
 } USB2_REBALANCE, *PUSB2_REBALANCE;
 
 /* usbport.c */

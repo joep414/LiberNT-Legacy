@@ -314,11 +314,14 @@ USB2_AllocateHS(IN PUSB2_TT_ENDPOINT TtEndpoint,
     PUSB2_TT Tt;
     ULONG TransferType;
     ULONG Direction;
+    ULONG CurrentDataTime;
     ULONG DataTime;
     ULONG DataSize;
     ULONG RemainDataTime;
     ULONG OverheadCS;
     ULONG OverheadSS;
+    ULONG FirstMicroframe;
+    ULONG LastMicroframe;
     ULONG ix;
     USHORT PktSize;
     USHORT PktSizeBitStuff;
@@ -360,18 +363,43 @@ USB2_AllocateHS(IN PUSB2_TT_ENDPOINT TtEndpoint,
                 TtEndpoint->Nums.NumCompletes = 2;
         }
     }
-    else
+    else if (Frame == 0)
     {
+        ASSERT(TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS);
+        ASSERT(TtEndpoint->ActualPeriod == ENDPOINT_INTERRUPT_1ms);
+        ASSERT(TtEndpoint->StartFrame == 0);
+
+        FirstMicroframe = TtEndpoint->StartTime / USB2_FS_RAW_BYTES_IN_MICROFRAME;
+        LastMicroframe = (TtEndpoint->StartTime + TtEndpoint->CalcBusTime - 1) /
+                         USB2_FS_RAW_BYTES_IN_MICROFRAME;
+
+        ASSERT(LastMicroframe >= FirstMicroframe);
+        ASSERT(LastMicroframe <= USB2_LAST_BUDGET_MICROFRAME);
+
         if (Direction == USBPORT_TRANSFER_DIRECTION_OUT)
         {
-            DPRINT1("USB2_AllocateHS: ISO OUT not supported\n");
+            TtEndpoint->Nums.NumStarts = max(1, (TtEndpoint->MaxPacketSize + USB2_FS_RAW_BYTES_IN_MICROFRAME - 1) /
+                                                USB2_FS_RAW_BYTES_IN_MICROFRAME);
+            TtEndpoint->Nums.NumCompletes = 0;
+
+            ASSERT(FirstMicroframe + TtEndpoint->Nums.NumStarts <= USB2_MICROFRAMES - 1);
         }
         else
         {
-            DPRINT1("USB2_AllocateHS: ISO IN not supported\n");
+            /* TODO: carry complete splits into the next frame, which needs siTD back pointers in the miniport */
+            TtEndpoint->Nums.NumStarts = 1;
+            TtEndpoint->Nums.NumCompletes = min(LastMicroframe - FirstMicroframe + 3,
+                                                USB2_LAST_BUDGET_MICROFRAME - FirstMicroframe);
         }
+    }
 
-        return FALSE;
+    if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS &&
+        Direction != USBPORT_TRANSFER_DIRECTION_OUT &&
+        TtEndpoint->StartTime + TtEndpoint->CalcBusTime >
+            USB2_LAST_BUDGET_MICROFRAME * USB2_FS_RAW_BYTES_IN_MICROFRAME)
+    {
+        DPRINT1("USB2_AllocateHS: the last complete split of an isochronous IN falls in the next frame\n");
+        Result = FALSE;
     }
 
     frame = TtEndpoint->StartFrame + Frame;
@@ -432,12 +460,13 @@ USB2_AllocateHS(IN PUSB2_TT_ENDPOINT TtEndpoint,
 
         for (ix = 0; ix < TtEndpoint->Nums.NumStarts; ix++)
         {
+            ASSERT(PktSizeBitStuff >= DataTime);
             DataSize = PktSizeBitStuff - DataTime;
 
             if (DataSize <= USB2_FS_RAW_BYTES_IN_MICROFRAME)
-                DataTime = DataSize;
+                CurrentDataTime = DataSize;
             else
-                DataTime = USB2_FS_RAW_BYTES_IN_MICROFRAME;
+                CurrentDataTime = USB2_FS_RAW_BYTES_IN_MICROFRAME;
 
             DPRINT("USB2_AllocateHS: ix - %X, frame - %X, uframe - %X, TimeUsed - %X\n",
                    ix,
@@ -446,7 +475,7 @@ USB2_AllocateHS(IN PUSB2_TT_ENDPOINT TtEndpoint,
                    HcExtension->TimeUsed[frame][uframe]);
 
             if (!USB2_AllocateCheck(&HcExtension->TimeUsed[frame][uframe],
-                                    DataTime,
+                                    CurrentDataTime,
                                     USB2_MAX_MICROFRAME_ALLOCATION))
             {
                 Result = FALSE;
@@ -690,7 +719,7 @@ USB2_MoveTtEndpoint(IN PUSB2_TT_ENDPOINT TtEndpoint,
         if (!USB2_AllocateHS(TtEndpoint, ix))
         {
             DPRINT("USB2_MoveTtEndpoint: OutResult - FALSE\n");
-            OutResult = FALSE;
+            *OutResult = FALSE;
         }
     }
 
@@ -823,21 +852,11 @@ USB2_GetCMASK(IN PUSB2_TT_ENDPOINT TtEndpoint)
 
         NumCompletes = TtEndpoint->Nums.NumCompletes;
 
-        for (MicroFrameCS = HcMicroFrame + 2;
-             MicroFrameCS < USB2_MICROFRAMES;
-             MicroFrameCS++)
-        {
+        ASSERT(NumCompletes > 0);
+        ASSERT(HcMicroFrame + 2 + NumCompletes <= USB2_MICROFRAMES);
+
+        for (MicroFrameCS = HcMicroFrame + 2; NumCompletes; MicroFrameCS++, NumCompletes--)
             MaskCS |= (1 << MicroFrameCS);
-            NumCompletes--;
-
-            if (!NumCompletes)
-                return MaskCS;
-        }
-
-        for (; NumCompletes; NumCompletes--)
-        {
-            MaskCS |= (1 << (MicroFrameCS - USB2_MICROFRAMES));
-        }
 
         Result = MaskCS;
     }
@@ -859,6 +878,7 @@ USB2_RebalanceEndpoint(IN PDEVICE_OBJECT FdoDevice,
     ULONG Factor;
     ULONG ScheduleOffset;
     ULONG Bandwidth;
+    PULONG FrameBandwidth;
     ULONG n;
     ULONG ix;
     KIRQL OldIrql;
@@ -902,11 +922,17 @@ USB2_RebalanceEndpoint(IN PDEVICE_OBJECT FdoDevice,
             ASSERT(Endpoint->EndpointProperties.Period);
             Factor = USB2_FRAMES / Endpoint->EndpointProperties.Period;
 
-            for (ix = 0; ix < Factor; ix++)
+            if (Endpoint->TtExtension)
+                FrameBandwidth = Endpoint->TtExtension->Bandwidth;
+            else
+                FrameBandwidth = FdoExtension->Bandwidth;
+
+            for (ix = Endpoint->TtExtension ? 0 : 1; ix < Factor; ix++)
             {
                 Bandwidth = Endpoint->EndpointProperties.UsbBandwidth;
                 n = Factor * Endpoint->EndpointProperties.ScheduleOffset;
-                Endpoint->TtExtension->Bandwidth[n + ix] += Bandwidth;
+                ASSERT(n + ix < USB2_FRAMES);
+                FrameBandwidth[n + ix] += Bandwidth;
             }
 
             Endpoint->EndpointProperties.Period = NewPeriod;
@@ -916,10 +942,11 @@ USB2_RebalanceEndpoint(IN PDEVICE_OBJECT FdoDevice,
             ASSERT(NewPeriod);
             Factor = USB2_FRAMES / NewPeriod;
 
-            for (ix = 0; ix < Factor; ix++)
+            for (ix = Endpoint->TtExtension ? 0 : 1; ix < Factor; ix++)
             {
                 n = Factor * ScheduleOffset;
-                Endpoint->TtExtension->Bandwidth[n + ix] += EndpointBandwidth;
+                ASSERT(n + ix < USB2_FRAMES);
+                FrameBandwidth[n + ix] -= EndpointBandwidth;
             }
         }
 
@@ -946,6 +973,7 @@ USB2_Rebalance(IN PDEVICE_OBJECT FdoDevice,
     PLIST_ENTRY Entry;
     LIST_ENTRY BalanceListInt1;
     LIST_ENTRY BalanceListInt2;
+    LIST_ENTRY BalanceListIso;
     ULONG TransferType;
     ULONG ScheduleOffset;
     UCHAR SMask;
@@ -958,6 +986,7 @@ USB2_Rebalance(IN PDEVICE_OBJECT FdoDevice,
 
     InitializeListHead(&BalanceListInt1);
     InitializeListHead(&BalanceListInt2);
+    InitializeListHead(&BalanceListIso);
 
     while (!IsListEmpty(RebalanceList))
     {
@@ -987,7 +1016,14 @@ USB2_Rebalance(IN PDEVICE_OBJECT FdoDevice,
         switch (TransferType)
         {
             case USBPORT_TRANSFER_TYPE_ISOCHRONOUS:
-                DPRINT1("USB2_Rebalance: isochronous rebalance is not implemented\n");
+                ASSERT(ActualPeriod == EndpointProperties->Period);
+                ASSERT(ScheduleOffset == EndpointProperties->ScheduleOffset);
+
+                if (SMask != EndpointProperties->InterruptScheduleMask ||
+                    CMask != EndpointProperties->SplitCompletionMask)
+                {
+                    InsertTailList(&BalanceListIso, Entry);
+                }
                 break;
 
             case USBPORT_TRANSFER_TYPE_INTERRUPT:
@@ -1016,7 +1052,180 @@ USB2_Rebalance(IN PDEVICE_OBJECT FdoDevice,
 
     USB2_RebalanceEndpoint(FdoDevice, &BalanceListInt2);
     USB2_RebalanceEndpoint(FdoDevice, &BalanceListInt1);
-    //USB2_RebalanceEndpoint(FdoDevice, &BalanceListIso);
+    USB2_RebalanceEndpoint(FdoDevice, &BalanceListIso);
+}
+
+static
+BOOLEAN
+USB2_MoveInterruptEndpoints(IN PUSB2_TT Tt,
+                            IN LONG BusTime,
+                            IN PUSB2_REBALANCE Rebalance,
+                            IN ULONG RebalanceListEntries)
+{
+    PUSB2_TT_ENDPOINT Endpoint;
+    BOOLEAN IsMoved;
+    BOOLEAN Result = TRUE;
+    ULONG Frame;
+
+    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
+    {
+        for (Endpoint = Tt->FrameBudget[Frame].IntEndpoint->NextTtEndpoint;
+             Endpoint;
+             Endpoint = Endpoint->NextTtEndpoint)
+        {
+            if (Endpoint->StartFrame != Frame)
+                continue;
+
+            if (!USB2_MoveTtEndpoint(Endpoint,
+                                     BusTime,
+                                     Rebalance,
+                                     RebalanceListEntries,
+                                     &IsMoved) ||
+                !IsMoved)
+            {
+                Result = FALSE;
+            }
+        }
+    }
+
+    return Result;
+}
+
+static
+VOID
+USB2_FreeIsochronousTime(IN PUSB2_TT_ENDPOINT TtEndpoint,
+                         IN PUSB2_REBALANCE Rebalance,
+                         IN ULONG RebalanceListEntries)
+{
+    PUSB2_TT Tt = TtEndpoint->Tt;
+    PUSB2_TT_ENDPOINT Endpoint;
+    PUSB2_TT_ENDPOINT PrevEndpoint = NULL;
+    BOOLEAN IsMoved;
+    ULONG BusTime = TtEndpoint->CalcBusTime;
+    ULONG Frame;
+
+    ASSERT(TtEndpoint->ActualPeriod == ENDPOINT_INTERRUPT_1ms);
+    ASSERT(TtEndpoint->StartFrame == 0);
+    ASSERT(BusTime != 0);
+
+    for (Endpoint = Tt->FrameBudget[0].IsoEndpoint->NextTtEndpoint;
+         Endpoint != TtEndpoint;
+         Endpoint = Endpoint->NextTtEndpoint)
+    {
+        ASSERT(Endpoint != NULL);
+        ASSERT(Endpoint->StartTime >= TtEndpoint->StartTime + BusTime);
+        PrevEndpoint = Endpoint;
+    }
+
+    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
+    {
+        ASSERT(Tt->FrameBudget[Frame].TimeUsed >= BusTime);
+
+        USB2_DeallocateHS(TtEndpoint, Frame);
+        Tt->FrameBudget[Frame].TimeUsed -= BusTime;
+
+        if (!PrevEndpoint)
+            Tt->FrameBudget[Frame].IsoEndpoint->NextTtEndpoint = TtEndpoint->NextTtEndpoint;
+    }
+
+    if (PrevEndpoint)
+        PrevEndpoint->NextTtEndpoint = TtEndpoint->NextTtEndpoint;
+
+    /* The list goes from the last transaction of the frame to the first */
+    for (Endpoint = Tt->FrameBudget[0].IsoEndpoint->NextTtEndpoint;
+         Endpoint && Endpoint->StartTime > TtEndpoint->StartTime;
+         Endpoint = Endpoint->NextTtEndpoint)
+    {
+        USB2_MoveTtEndpoint(Endpoint,
+                            -(LONG)BusTime,
+                            Rebalance,
+                            RebalanceListEntries,
+                            &IsMoved);
+    }
+
+    USB2_MoveInterruptEndpoints(Tt,
+                                -(LONG)BusTime,
+                                Rebalance,
+                                RebalanceListEntries);
+
+    TtEndpoint->NextTtEndpoint = NULL;
+    TtEndpoint->CalcBusTime = 0;
+}
+
+static
+BOOLEAN
+USB2_AllocateIsochronousTime(IN PUSB2_TT_ENDPOINT TtEndpoint,
+                             IN PUSB2_REBALANCE Rebalance,
+                             IN ULONG RebalanceListEntries)
+{
+    PUSB2_TT Tt = TtEndpoint->Tt;
+    PUSB2_TT_ENDPOINT Endpoint;
+    ULONG BusTime;
+    ULONG StartTime;
+    ULONG MovedEndpoints = 0;
+    ULONG Frame;
+    BOOLEAN Result;
+
+    ASSERT(TtEndpoint->CalcBusTime == 0);
+
+    if (TtEndpoint->TtEndpointParams.DeviceSpeed != UsbFullSpeed ||
+        TtEndpoint->ActualPeriod != ENDPOINT_INTERRUPT_1ms)
+    {
+        return FALSE;
+    }
+
+    ASSERT(TtEndpoint->StartFrame == 0);
+
+    BusTime = TtEndpoint->MaxPacketSize + USB2_FS_ISOCHRONOUS_OVERHEAD + Tt->DelayTime;
+    StartTime = max(USB2_HUB_DELAY + USB2_FS_SOF_TIME, USB2_GetLastIsoTime(TtEndpoint, 0));
+
+    if (StartTime + BusTime > USB2_FS_MAX_PERIODIC_ALLOCATION)
+        return FALSE;
+
+    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
+    {
+        for (Endpoint = Tt->FrameBudget[Frame].IntEndpoint->NextTtEndpoint;
+             Endpoint;
+             Endpoint = Endpoint->NextTtEndpoint)
+        {
+            if (Endpoint->StartFrame != Frame)
+                continue;
+
+            ASSERT(Endpoint->StartTime >= StartTime);
+
+            if (Endpoint->StartTime + Endpoint->CalcBusTime + BusTime > USB2_FS_MAX_PERIODIC_ALLOCATION ||
+                ++MovedEndpoints > RebalanceListEntries)
+            {
+                return FALSE;
+            }
+        }
+    }
+
+    TtEndpoint->StartTime = StartTime;
+    TtEndpoint->CalcBusTime = BusTime;
+
+    Result = USB2_MoveInterruptEndpoints(Tt,
+                                         BusTime,
+                                         Rebalance,
+                                         RebalanceListEntries);
+
+    TtEndpoint->NextTtEndpoint = Tt->FrameBudget[0].IsoEndpoint->NextTtEndpoint;
+
+    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
+    {
+        ASSERT(Tt->FrameBudget[Frame].IsoEndpoint->NextTtEndpoint == TtEndpoint->NextTtEndpoint);
+
+        if (!USB2_AllocateHS(TtEndpoint, Frame))
+            Result = FALSE;
+
+        Tt->FrameBudget[Frame].TimeUsed += BusTime;
+        Tt->FrameBudget[Frame].IsoEndpoint->NextTtEndpoint = TtEndpoint;
+    }
+
+    if (!Result)
+        USB2_FreeIsochronousTime(TtEndpoint, Rebalance, RebalanceListEntries);
+
+    return Result;
 }
 
 BOOLEAN
@@ -1074,7 +1283,7 @@ USB2_DeallocateEndpointBudget(IN PUSB2_TT_ENDPOINT TtEndpoint,
              ix += TtEndpoint->ActualPeriod)
         {
             frame = ix / USB2_MICROFRAMES;
-            uframe = ix % (USB2_MICROFRAMES - 1);
+            uframe = ix % USB2_MICROFRAMES;
 
             HcExtension->TimeUsed[frame][uframe] -= TtEndpoint->CalcBusTime;
         }
@@ -1090,8 +1299,8 @@ USB2_DeallocateEndpointBudget(IN PUSB2_TT_ENDPOINT TtEndpoint,
     TransferType = TtEndpoint->TtEndpointParams.TransferType;
     if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        DPRINT1("USB2_DeallocateEndpointBudget: full-/low-speed isochronous bandwidth is not implemented\n");
-        return FALSE;
+        USB2_FreeIsochronousTime(TtEndpoint, Rebalance, *RebalanceListEntries);
+        return TRUE;
     }
 
     for (ix = MaxFrames, Frame = (MaxFrames - 1) - TtEndpoint->StartFrame;
@@ -1331,7 +1540,7 @@ USB2_AllocateTimeForEndpoint(IN PUSB2_TT_ENDPOINT TtEndpoint,
         for (ix = 1; ix < TtEndpoint->ActualPeriod; ix++)
         {
             frame = ix / USB2_MICROFRAMES;
-            uframe = ix % (USB2_MICROFRAMES - 1);
+            uframe = ix % USB2_MICROFRAMES;
 
             TimeUsed = HcExtension->TimeUsed[frame][uframe];
 
@@ -1365,7 +1574,7 @@ USB2_AllocateTimeForEndpoint(IN PUSB2_TT_ENDPOINT TtEndpoint,
              ix += TtEndpoint->ActualPeriod)
         {
             frame = ix / USB2_MICROFRAMES;
-            uframe = ix % (USB2_MICROFRAMES - 1);
+            uframe = ix % USB2_MICROFRAMES;
 
             DPRINT("USB2_AllocateTimeForEndpoint: frame - %X, uframe - %X, TimeUsed[f][uf] - %X\n",
                    frame,
@@ -1387,14 +1596,16 @@ USB2_AllocateTimeForEndpoint(IN PUSB2_TT_ENDPOINT TtEndpoint,
                  ix += TtEndpoint->ActualPeriod)
             {
                 frame = ix / USB2_MICROFRAMES;
-                uframe = ix % (USB2_MICROFRAMES - 1);
+                uframe = ix % USB2_MICROFRAMES;
 
                 HcExtension->TimeUsed[frame][uframe] -= TtEndpoint->CalcBusTime;
             }
+
+            TtEndpoint->CalcBusTime = 0;
         }
 
-        DPRINT("USB2_AllocateTimeForEndpoint: Result - TRUE\n");
-        return TRUE;
+        DPRINT("USB2_AllocateTimeForEndpoint: Result - %X\n", Result);
+        return Result;
     }
 
     /* Speed != UsbHighSpeed (FS/LS) */
@@ -1419,8 +1630,9 @@ USB2_AllocateTimeForEndpoint(IN PUSB2_TT_ENDPOINT TtEndpoint,
 
     if (TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
-        DPRINT1("USB2_AllocateTimeForEndpoint: full-/low-speed isochronous bandwidth is not implemented\n");
-        return FALSE;
+        return USB2_AllocateIsochronousTime(TtEndpoint,
+                                            Rebalance,
+                                            *RebalanceListEntries);
     }
 
     if (Speed == UsbFullSpeed)
@@ -1711,8 +1923,8 @@ USB2_PromotePeriods(IN PUSB2_TT_ENDPOINT TtEndpoint,
                                               USB2_FRAMES);
             }
 
-            TtEndpoint->Period = TtEndpoint->PreviosPeriod;
-            TtEndpoint->PreviosPeriod = 0;
+            ttEndpoint->Period = ttEndpoint->PreviosPeriod;
+            ttEndpoint->PreviosPeriod = 0;
 
             USB2_AllocateTimeForEndpoint(ttEndpoint,
                                          Rebalance,
