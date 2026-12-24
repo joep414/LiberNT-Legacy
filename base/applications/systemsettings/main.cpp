@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "menuview.h"
 #include "scrollpage.h"
 #include "refreshgate.h"
 #include "shadow.h"
@@ -3500,7 +3501,7 @@ private:
         LRESULT result;
 
         UNREFERENCED_PARAMETER(id);
-        if (window->SelectMessage(hwnd, msg, wParam, &result))
+        if (window->SelectMessage(hwnd, msg, wParam, lParam, &result))
             return result;
         switch (msg)
         {
@@ -3532,8 +3533,9 @@ private:
                 }
                 break;
             case WM_MOUSELEAVE:
-                if (window->m_HotRow == hwnd)
-                    window->m_HotRow = NULL;
+                if (window->m_HotRow != hwnd)
+                    break;
+                window->m_HotRow = NULL;
                 RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
                 break;
             case WM_SETFOCUS:
@@ -3574,7 +3576,7 @@ private:
         return GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW);
     }
 
-    bool SelectMessage(HWND hwnd, UINT msg, WPARAM wParam, LRESULT *result)
+    bool SelectMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT *result)
     {
         bool open = m_Menu && m_MenuOwner == hwnd;
 
@@ -3609,8 +3611,14 @@ private:
                 return true;
             case WM_CHAR:
             case WM_SYSCHAR:
-            case WM_MOUSEWHEEL:
                 return open;
+            case WM_MOUSEWHEEL:
+                /* The page scrolls under a closed choice, which keeps the focus after a pick and must not change by that */
+                if (open)
+                    WheelMenu(GET_WHEEL_DELTA_WPARAM(wParam));
+                else
+                    SendMessageW(m_hwnd, WM_MOUSEWHEEL, wParam, lParam);
+                return true;
             case WM_KILLFOCUS:
                 if (open)
                     CloseMenu(-1);
@@ -3677,6 +3685,10 @@ private:
                 if (window && window->m_Menu == hwnd)
                     window->MenuPointer(msg, lParam);
                 return 0;
+            case WM_MOUSEWHEEL:
+                if (window && window->m_Menu == hwnd)
+                    window->WheelMenu(GET_WHEEL_DELTA_WPARAM(wParam));
+                return 0;
             case WM_TIMER:
                 if (window && window->m_Menu == hwnd)
                     window->PresentMenu();
@@ -3691,16 +3703,45 @@ private:
 
     RECT MenuItem(int index) const
     {
-        int pad = m_Theme.Scale(4), height = m_Theme.Scale(32);
-        RECT item = { m_MenuBody.left + pad, m_MenuBody.top + pad + index * height, m_MenuBody.right - pad,
-                      m_MenuBody.top + pad + (index + 1) * height };
+        int pad = m_Theme.Scale(4), height = m_Theme.Scale(32), row = index - m_MenuTop;
+        RECT item = { m_MenuBody.left + pad, m_MenuBody.top + pad + row * height,
+                      m_MenuBody.right - (MenuScrolls() ? m_Theme.Scale(12) : pad),
+                      m_MenuBody.top + pad + (row + 1) * height };
 
         return item;
     }
 
+    bool MenuScrolls() const
+    {
+        return (int)m_MenuItems.size() > m_MenuRows;
+    }
+
+    bool MenuItemInView(int index) const
+    {
+        return index >= m_MenuTop && index < min(m_MenuTop + m_MenuRows, (int)m_MenuItems.size());
+    }
+
+    /* The strip on the right that the thumb moves in */
+    RECT MenuTrack() const
+    {
+        int pad = m_Theme.Scale(4);
+        RECT track = { m_MenuBody.right - m_Theme.Scale(12), m_MenuBody.top + pad, m_MenuBody.right,
+                       m_MenuBody.bottom - pad };
+
+        return track;
+    }
+
+    int MenuThumb(int *length) const
+    {
+        RECT track = MenuTrack();
+
+        return SettingsMenuThumb(m_MenuTop, (int)m_MenuItems.size(), m_MenuRows, track.bottom - track.top,
+                                 m_Theme.Scale(24), length);
+    }
+
     int MenuItemAt(POINT pt) const
     {
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i = m_MenuTop; MenuItemInView(i); i++)
         {
             RECT item = MenuItem(i);
 
@@ -3714,10 +3755,10 @@ private:
     {
         static bool registered = false;
         int count = (int)SendMessageW(combo, CB_GETCOUNT, 0, 0), widest = 0, width, height;
-        int pad = m_Theme.Scale(4);
+        int pad = m_Theme.Scale(4), edge = m_Theme.Scale(8), above = 0;
         RECT anchor;
         MONITORINFO monitor = { sizeof(monitor) };
-        BOOL animate = FALSE;
+        BOOL animate = FALSE, composed = FALSE;
 
         if (m_Menu || count <= 0 || !IsWindowEnabled(combo))
             return;
@@ -3745,23 +3786,29 @@ private:
         m_MenuChecked = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
         m_MenuHot = keyboard ? m_MenuChecked : -1;
         m_MenuPressed = -1;
+        m_MenuDrag = -1;
+        m_MenuWheel = 0;
         GetCursorPos(&m_MenuCursor);
         MenuColors();
         GetWindowRect(combo, &anchor);
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
-        width = min(m_Theme.Scale(320), max((int)(anchor.right - anchor.left), widest + m_Theme.Scale(4 + 10 + 16 + 12 + 10 + 4)));
-        height = 2 * pad + count * m_Theme.Scale(32);
+        m_MenuRows = SettingsMenuRows(count, monitor.rcWork.bottom - edge - anchor.bottom - 3 * pad,
+                                      anchor.top - 3 * pad - monitor.rcWork.top - edge, m_Theme.Scale(32), &above);
+        width = widest + m_Theme.Scale(4 + 10 + 16 + 12 + 10 + (MenuScrolls() ? 12 : 4));
+        width = min(m_Theme.Scale(320), max((int)(anchor.right - anchor.left), width));
+        m_MenuTop = SettingsMenuClampTop(m_MenuChecked - m_MenuRows / 2, count, m_MenuRows);
+        m_MenuAbove = above != 0;
+        height = 2 * pad + m_MenuRows * m_Theme.Scale(32);
         SetRect(&m_MenuBody, anchor.left, anchor.bottom + pad, anchor.left + width, anchor.bottom + pad + height);
-        m_MenuRight = m_MenuBody.right > monitor.rcWork.right - m_Theme.Scale(8);
+        m_MenuRight = m_MenuBody.right > monitor.rcWork.right - edge;
         if (m_MenuRight)
-            OffsetRect(&m_MenuBody, max((int)monitor.rcWork.left + m_Theme.Scale(8), (int)anchor.right - width) - m_MenuBody.left, 0);
-        m_MenuAbove = m_MenuBody.bottom > monitor.rcWork.bottom - m_Theme.Scale(8);
+            OffsetRect(&m_MenuBody, max((int)monitor.rcWork.left + edge, (int)anchor.right - width) - m_MenuBody.left, 0);
         if (m_MenuAbove)
-            OffsetRect(&m_MenuBody, 0,
-                       max((int)monitor.rcWork.top + m_Theme.Scale(8), (int)anchor.top - pad - height) - m_MenuBody.top);
+            OffsetRect(&m_MenuBody, 0, anchor.top - pad - height - m_MenuBody.top);
         m_MenuMargin = m_Theme.Scale(96);
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
-        m_MenuAnimate = animate != FALSE;
+        /* Without a compositor the frames of the animation take a slow machine seconds to scale and blend */
+        m_MenuAnimate = animate && SUCCEEDED(DwmIsCompositionEnabled(&composed)) && composed;
         m_MenuSettled = false;
         m_MenuStart = GetTickCount64();
         NotifySelect(combo, CBN_DROPDOWN);
@@ -3777,12 +3824,20 @@ private:
         }
         /* FIXME: the menu material is drawn opaque; the blurred, saturated backdrop of .mat-thick is not composed */
         /* TODO: expose the open menu items to MSAA */
+        /* Without composition a menu leaves the screen while the page beneath it paints, so the page paints first.
+           The menu takes the pointer from the choice, which is not hot any more */
+        if (m_HotRow == combo)
+            m_HotRow = NULL;
+        RedrawWindow(combo, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        UpdateWindow(m_hwnd);
+        if (!m_Menu)
+            return;
         RenderMenu();
         PresentMenu();
         ShowWindow(m_Menu, SW_SHOWNOACTIVATE);
         SetCapture(m_Menu);
-        RedrawWindow(combo, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        if (m_MenuAnimate)
+        /* A machine that draws the menu slower than the animation runs is done already, and nothing would stop the timer */
+        if (m_Menu && !m_MenuSettled)
             SetTimer(m_Menu, 1, 15, NULL);
     }
 
@@ -3840,11 +3895,11 @@ private:
                 return;
             case VK_UP:
             case VK_PRIOR:
-                hot = hot < 0 ? count - 1 : max(0, key == VK_UP ? hot - 1 : 0);
+                hot = hot < 0 ? count - 1 : max(0, hot - (key == VK_UP ? 1 : m_MenuRows));
                 break;
             case VK_DOWN:
             case VK_NEXT:
-                hot = hot < 0 ? 0 : min(count - 1, key == VK_DOWN ? hot + 1 : count - 1);
+                hot = hot < 0 ? 0 : min(count - 1, hot + (key == VK_DOWN ? 1 : m_MenuRows));
                 break;
             case VK_HOME:
                 hot = 0;
@@ -3857,9 +3912,77 @@ private:
         }
         if (hot == m_MenuHot)
             return;
-        MarkMenuItem(hot, m_MenuPressed);
+        if (MenuItemInView(hot))
+            MarkMenuItem(hot, m_MenuPressed);
+        else
+            ScrollMenu(SettingsMenuReveal(m_MenuTop, hot, count, m_MenuRows), hot);
         SendMessageW(m_MenuOwner, CB_SETCURSEL, hot, 0);
         NotifySelect(m_MenuOwner, CBN_SELCHANGE);
+    }
+
+    void ScrollMenu(int top, int hot)
+    {
+        top = SettingsMenuClampTop(top, (int)m_MenuItems.size(), m_MenuRows);
+        if (top == m_MenuTop && hot == m_MenuHot)
+            return;
+        m_MenuTop = top;
+        m_MenuHot = hot;
+        for (int i = m_MenuTop; MenuItemInView(i); i++)
+            RenderMenuItems(i, -1);
+        RenderMenuThumb();
+        if (m_MenuSettled || !m_MenuAnimate)
+            PresentMenu();
+    }
+
+    void WheelMenu(int delta)
+    {
+        UINT lines = 3;
+        int steps, hot;
+
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        m_MenuWheel += delta * (int)min(lines, (UINT)m_MenuRows);
+        steps = m_MenuWheel / WHEEL_DELTA;
+        m_MenuWheel -= steps * WHEEL_DELTA;
+        if (steps && MenuScrolls() && m_MenuDrag < 0)
+        {
+            int top = SettingsMenuClampTop(m_MenuTop - steps, (int)m_MenuItems.size(), m_MenuRows);
+
+            if (top == m_MenuTop)
+                return;
+            m_MenuPressed = -1;
+            GetCursorPos(&m_MenuCursor);
+            hot = MenuItemAt(m_MenuCursor);
+            ScrollMenu(top, hot < 0 ? -1 : hot + top - m_MenuTop);
+        }
+    }
+
+    /* The thumb follows the pointer that holds it. A press beside it moves the list by a page */
+    bool MenuThumbPointer(UINT msg, POINT pt)
+    {
+        RECT track = MenuTrack();
+        int length, thumb, count = (int)m_MenuItems.size();
+
+        if (!MenuScrolls())
+            return false;
+        thumb = MenuThumb(&length);
+        if (msg == WM_LBUTTONDOWN && PtInRect(&track, pt))
+        {
+            int at = pt.y - track.top;
+
+            if (at >= thumb && at < thumb + length)
+                m_MenuDrag = at - thumb;
+            else
+                ScrollMenu(m_MenuTop + (at < thumb ? -m_MenuRows : m_MenuRows), -1);
+            return true;
+        }
+        if (m_MenuDrag < 0)
+            return false;
+        if (msg == WM_MOUSEMOVE)
+            ScrollMenu(SettingsMenuTopFromThumb(pt.y - track.top - m_MenuDrag, count, m_MenuRows, track.bottom - track.top,
+                                                length), -1);
+        else if (msg == WM_LBUTTONUP)
+            m_MenuDrag = -1;
+        return true;
     }
 
     void MenuPointer(UINT msg, LPARAM lParam)
@@ -3868,6 +3991,11 @@ private:
         int index, hot = m_MenuHot, pressed = m_MenuPressed;
 
         ClientToScreen(m_Menu, &pt);
+        if (MenuThumbPointer(msg, pt))
+        {
+            m_MenuCursor = pt;
+            return;
+        }
         index = MenuItemAt(pt);
         switch (msg)
         {
@@ -3918,7 +4046,7 @@ private:
         {
             RECT item;
 
-            if (index < 0)
+            if (!MenuItemInView(index))
                 continue;
             item = MenuItem(index);
             OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
@@ -3980,8 +4108,37 @@ private:
             }
             graphics.Flush(Gdiplus::FlushIntentionSync);
         }
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i = m_MenuTop; MenuItemInView(i); i++)
             RenderMenuItems(i, -1);
+        RenderMenuThumb();
+    }
+
+    void RenderMenuThumb()
+    {
+        float s = m_Theme.ScaleF(1.0f);
+        RECT track = MenuTrack();
+        BITMAP image;
+        int length, thumb;
+
+        if (!MenuScrolls() || !m_MenuImage || !GetObjectW(m_MenuImage, sizeof(image), &image))
+            return;
+        thumb = MenuThumb(&length);
+        OffsetRect(&track, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
+        GdiFlush();
+        {
+            Gdiplus::Bitmap bitmap(image.bmWidth, image.bmHeight, image.bmWidthBytes, PixelFormat32bppPARGB,
+                                   (BYTE *)image.bmBits);
+            Gdiplus::Graphics graphics(&bitmap);
+            Gdiplus::SolidBrush back(Opaque(m_MenuBack));
+
+            graphics.FillRectangle(&back, Gdiplus::Rect(track.left, track.top, track.right - track.left - m_Theme.Scale(2),
+                                                        track.bottom - track.top));
+            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            FillRoundF(graphics, Gdiplus::RectF(track.left + 4.0f * s, (float)(track.top + thumb), 4.0f * s, (float)length),
+                       2.0f * s, Opaque(Over(m_MenuBack, m_MenuInk, 0x72)));
+            graphics.Flush(Gdiplus::FlushIntentionSync);
+        }
     }
 
     /* Draws up to two items over the plain body of the menu; an index of -1 stands for none */
@@ -4008,7 +4165,7 @@ private:
             int width, height;
             BYTE *bits;
 
-            if (i < 0 || i >= (int)m_MenuItems.size())
+            if (!MenuItemInView(i))
                 continue;
             item = MenuItem(i);
             OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
@@ -5319,6 +5476,10 @@ private:
     bool m_MenuSettled = false;
     POINT m_MenuCursor = { 0, 0 };
     int m_MenuPressed = -1;
+    int m_MenuTop = 0;
+    int m_MenuRows = 0;
+    int m_MenuDrag = -1;
+    int m_MenuWheel = 0;
     bool m_MenuAbove = false;
     bool m_MenuRight = false;
     bool m_MenuAnimate = false;
