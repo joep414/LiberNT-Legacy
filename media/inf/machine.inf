@@ -30,9 +30,16 @@ HKR, , Icon,           0, "-27"
 [GenericMfg]
 %*PNP0000.DeviceDesc% = NO_DRV,*PNP0000
 %*PNP0001.DeviceDesc% = NO_DRV,*PNP0001
+%*PNP0002.DeviceDesc% = NO_DRV,*PNP0002
+%*PNP0003.DeviceDesc% = NO_DRV,*PNP0003
+%*PNP0004.DeviceDesc% = NO_DRV,*PNP0004
 %*PNP0100.DeviceDesc% = NO_DRV,*PNP0100
+%*PNP0101.DeviceDesc% = NO_DRV,*PNP0101
+%*PNP0102.DeviceDesc% = NO_DRV,*PNP0102
 %*PNP0103.DeviceDesc% = NO_DRV,*PNP0103
 %*PNP0200.DeviceDesc% = NO_DRV,*PNP0200
+%*PNP0201.DeviceDesc% = NO_DRV,*PNP0201
+%*PNP0202.DeviceDesc% = NO_DRV,*PNP0202
 %*PNP0800.DeviceDesc% = NO_DRV,*PNP0800
 %*PNP0A00.DeviceDesc% = PCI_ISA_Inst,*PNP0A00
 %*PNP0A03.DeviceDesc% = PCI_Inst,*PNP0A03
@@ -48,6 +55,7 @@ HKR, , Icon,           0, "-27"
 %*PNP0C0D.DeviceDesc% = NO_DRV,*PNP0C0D
 %*PNP0C0F.DeviceDesc% = NO_DRV,*PNP0C0F
 %*PNP0C15.DeviceDesc% = NO_DRV,*PNP0C15
+%*PNP0C18.DeviceDesc% = NO_DRV,*PNP0C18
 
 %ACPI\ACPI0004.DeviceDesc% = NO_DRV,ACPI\ACPI0004
 %ACPI\PNP0C33.DeviceDesc% = NO_DRV,ACPI\PNP0C33
@@ -64,6 +72,13 @@ HKR, , Icon,           0, "-27"
 
 [IntelMfg]
 %*INT0800.DeviceDesc% = NO_DRV,*INT0800
+%*INT3490.DeviceDesc% = NO_DRV,*INT3490
+%*INT3491.DeviceDesc% = NO_DRV,*INT3491
+%*INT3492.DeviceDesc% = NO_DRV,*INT3492
+%*INT3494.DeviceDesc% = NO_DRV,*INT3494
+%*INT3495.DeviceDesc% = NO_DRV,*INT3495
+%*INT3499.DeviceDesc% = NO_DRV,*INT3499
+%*INT349A.DeviceDesc% = NO_DRV,*INT349A
 %PCI\VEN_8086&DEV_1237.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_1237
 %PCI\VEN_8086&DEV_2413.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_2413
 %PCI\VEN_8086&DEV_7000.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_8086&DEV_7000
@@ -146,9 +161,16 @@ SystemClassName = "System devices"
 GenericMfg = "(Generic system devices)"
 *PNP0000.DeviceDesc = "Programmable interrupt controller"
 *PNP0001.DeviceDesc = "EISA programmable interrupt controller"
+*PNP0002.DeviceDesc = "MCA programmable interrupt controller"
+*PNP0003.DeviceDesc = "Advanced programmable interrupt controller"
+*PNP0004.DeviceDesc = "Cyrix SLiC MP interrupt controller"
 *PNP0100.DeviceDesc = "System timer"
+*PNP0101.DeviceDesc = "EISA system timer"
+*PNP0102.DeviceDesc = "MCA system timer"
 *PNP0103.DeviceDesc = "High precision event timer"
 *PNP0200.DeviceDesc = "DMA controller"
+*PNP0201.DeviceDesc = "EISA DMA controller"
+*PNP0202.DeviceDesc = "MCA DMA controller"
 *PNP0800.DeviceDesc = "System speaker"
 *PNP0A00.DeviceDesc = "ISA bus"
 *PNP0A03.DeviceDesc = "PCI bus"
@@ -166,6 +188,7 @@ GenericMfg = "(Generic system devices)"
 *PNP0C0E.DeviceDesc = "ACPI sleep button device"
 *PNP0C0F.DeviceDesc = "PCI interrupt link device"
 *PNP0C15.DeviceDesc = "Docking Station"
+*PNP0C18.DeviceDesc = "Hardware watchdog timer"
 
 ACPI\ACPI0004.DeviceDesc = "ACPI container device"
 ACPI\PNP0C33.DeviceDesc = "Microsoft Hardware Error Device"
@@ -181,6 +204,13 @@ ROOT\uefifb.DeviceDesc = "UEFI framebuffer"
 PCI\CC_0C05.DeviceDesc = "SMBus Controller"
 
 *INT0800.DeviceDesc = "Intel 82802 Firmware Hub Device"
+*INT3490.DeviceDesc = "Cypress CY8C9540A I/O expander"
+*INT3491.DeviceDesc = "NXP PCAL9555A I/O expander"
+*INT3492.DeviceDesc = "NXP PCA9685 PWM controller"
+*INT3494.DeviceDesc = "Analog Devices AD7298 analog-to-digital converter"
+*INT3495.DeviceDesc = "Texas Instruments ADC108S102 analog-to-digital converter"
+*INT3499.DeviceDesc = "ON Semiconductor CAT24C08 EEPROM"
+*INT349A.DeviceDesc = "Intel Quark GPIO client"
 PCI\VEN_8086&DEV_1237.DeviceDesc = "Intel 440FX - 82441FX PMC [Natoma]"
 PCI\VEN_8086&DEV_2413.DeviceDesc = "Intel 82801AA SMBus"
 PCI\VEN_8086&DEV_7000.DeviceDesc = "Intel 82371SB PIIX3 PCI to ISA Bridge"
