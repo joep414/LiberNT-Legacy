@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT serial driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Byte-spaced UART interrupts, flow control and transfer arithmetic
+ * PURPOSE:     UART interrupts, flow control and transfer arithmetic
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -50,23 +50,11 @@ SerialLimits(PSERIAL_TIMEOUTS T, ULONG Length, BOOLEAN Write)
     return L;
 }
 
+/* A clock rate of 0 stands for the clock of a PC serial port */
 USHORT
-SerialDivisor(ULONG Rate)
+SerialDivisor(ULONG ClockRate, ULONG Rate)
 {
-    const ULONG Base = 1843200 / 16;
-    ULONG Divisor, Product, Difference;
-
-    if (!Rate || Rate > Base)
-        return 0;
-    Divisor = (Base + Rate / 2) / Rate;
-    ASSERT(Divisor != 0);
-    if (Divisor >= MAXUSHORT)
-        return MAXUSHORT;
-    Product = Divisor * Rate;
-    Difference = max(Product, Base) - min(Product, Base);
-    if (Rate != 56000 && Difference * 1000 > 11 * Product)
-        return 0;
-    return (USHORT)Divisor;
+    return SerialClockDivisor(ClockRate ? ClockRate : SERIAL_DEFAULT_CLOCK_RATE, Rate);
 }
 
 BOOLEAN
@@ -128,7 +116,7 @@ VOID
 SerialProgramLine(PSERIAL_ENGINE E)
 {
     PSERIAL_REGISTERS R = &E->Registers;
-    USHORT Divisor = SerialDivisor(E->Baud);
+    USHORT Divisor = SerialDivisor(E->ClockRate, E->Baud);
     UCHAR Bits = E->Line.WordLength - 5;
 
     ASSERT(Divisor);

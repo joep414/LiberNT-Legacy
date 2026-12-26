@@ -16,10 +16,6 @@
 #ifndef MAXUSHORT
 #define MAXUSHORT 0xffff
 #endif
-#ifndef IN
-#define IN
-#define OUT
-#endif
 
 #include <serialuart.h>
 
@@ -50,39 +46,35 @@ VOID
 TestDivisor(
     ULONG ClockRate,
     ULONG BaudRate,
-    BOOLEAN Accepted,
     USHORT Divisor)
 {
-    USHORT Value = 0;
+    USHORT Value = SerialClockDivisor(ClockRate, BaudRate);
 
-    ok(SerialGetDivisor(ClockRate, BaudRate, &Value) == Accepted,
-       "clock %lu, %lu baud: accepted %u\n", ClockRate, BaudRate, !Accepted);
-    if (Accepted)
-        ok(Value == Divisor, "clock %lu, %lu baud: divisor %u, expected %u\n", ClockRate, BaudRate, Value, Divisor);
+    ok(Value == Divisor, "clock %lu, %lu baud: divisor %u, expected %u\n", ClockRate, BaudRate, Value, Divisor);
 }
 
 static
 VOID
 TestDivisors(VOID)
 {
-    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 115200, TRUE, 1);
-    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 9600, TRUE, 12);
-    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 1200, TRUE, 96);
-    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 230400, FALSE, 0);
-    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 0, FALSE, 0);
+    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 115200, 1);
+    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 9600, 12);
+    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 1200, 96);
+    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 230400, 0);
+    TestDivisor(SERIAL_DEFAULT_CLOCK_RATE, 0, 0);
 
-    TestDivisor(QUARK_HSUART_CLOCK, 2764800, TRUE, 0x0001);
-    TestDivisor(QUARK_HSUART_CLOCK, 921600, TRUE, 0x0003);
-    TestDivisor(QUARK_HSUART_CLOCK, 460800, TRUE, 0x0006);
-    TestDivisor(QUARK_HSUART_CLOCK, 230400, TRUE, 0x000C);
-    TestDivisor(QUARK_HSUART_CLOCK, 115200, TRUE, 0x0018);
-    TestDivisor(QUARK_HSUART_CLOCK, 57600, TRUE, 0x0030);
-    TestDivisor(QUARK_HSUART_CLOCK, 38400, TRUE, 0x0048);
-    TestDivisor(QUARK_HSUART_CLOCK, 19200, TRUE, 0x0090);
-    TestDivisor(QUARK_HSUART_CLOCK, 9600, TRUE, 0x0120);
-    TestDivisor(QUARK_HSUART_CLOCK, 1200, TRUE, 0x0900);
-    TestDivisor(QUARK_HSUART_CLOCK, 300, TRUE, 0x2400);
-    TestDivisor(QUARK_HSUART_CLOCK, 2764801, FALSE, 0);
+    TestDivisor(QUARK_HSUART_CLOCK, 2764800, 0x0001);
+    TestDivisor(QUARK_HSUART_CLOCK, 921600, 0x0003);
+    TestDivisor(QUARK_HSUART_CLOCK, 460800, 0x0006);
+    TestDivisor(QUARK_HSUART_CLOCK, 230400, 0x000C);
+    TestDivisor(QUARK_HSUART_CLOCK, 115200, 0x0018);
+    TestDivisor(QUARK_HSUART_CLOCK, 57600, 0x0030);
+    TestDivisor(QUARK_HSUART_CLOCK, 38400, 0x0048);
+    TestDivisor(QUARK_HSUART_CLOCK, 19200, 0x0090);
+    TestDivisor(QUARK_HSUART_CLOCK, 9600, 0x0120);
+    TestDivisor(QUARK_HSUART_CLOCK, 1200, 0x0900);
+    TestDivisor(QUARK_HSUART_CLOCK, 300, 0x2400);
+    TestDivisor(QUARK_HSUART_CLOCK, 2764801, 0);
 }
 
 static
@@ -103,46 +95,9 @@ TestDebuggerPort(VOID)
        "an I/O port is compared with a memory address\n");
 }
 
-static
-ULONG
-FindRegisters(
-    ULONG Count,
-    const UCHAR *Types)
-{
-    UCHAR Buffer[FIELD_OFFSET(CM_PARTIAL_RESOURCE_LIST, PartialDescriptors) + 4 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)];
-    PCM_PARTIAL_RESOURCE_LIST List = (PCM_PARTIAL_RESOURCE_LIST)Buffer;
-    ULONG Index;
-
-    ok(Count <= 4, "too many descriptors: %lu\n", Count);
-    ZeroMemory(Buffer, sizeof(Buffer));
-    List->Version = 1;
-    List->Revision = 1;
-    List->Count = Count;
-    for (Index = 0; Index < Count; Index++)
-        List->PartialDescriptors[Index].Type = Types[Index];
-    return SerialFindRegisterResource(List);
-}
-
-static
-VOID
-TestRegisterResource(VOID)
-{
-    static const UCHAR Legacy[] = { CmResourceTypePort, CmResourceTypeInterrupt };
-    static const UCHAR QuarkHsuart[] = { CmResourceTypeMemory, CmResourceTypeMemory, CmResourceTypeInterrupt };
-    static const UCHAR InterruptFirst[] = { CmResourceTypeInterrupt, CmResourceTypeMemory };
-    static const UCHAR InterruptOnly[] = { CmResourceTypeInterrupt };
-
-    ok_long(FindRegisters(ARRAYSIZE(Legacy), Legacy), 0);
-    ok_long(FindRegisters(ARRAYSIZE(QuarkHsuart), QuarkHsuart), 0);
-    ok_long(FindRegisters(ARRAYSIZE(InterruptFirst), InterruptFirst), 1);
-    ok_long(FindRegisters(ARRAYSIZE(InterruptOnly), InterruptOnly), SERIAL_NO_REGISTERS);
-    ok_long(FindRegisters(0, NULL), SERIAL_NO_REGISTERS);
-}
-
 START_TEST(UartRegisters)
 {
     TestOffsets();
     TestDivisors();
     TestDebuggerPort();
-    TestRegisterResource();
 }

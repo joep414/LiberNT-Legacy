@@ -1,39 +1,46 @@
 /*
  * PROJECT:     LiberNT serial driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Access to byte-spaced UART registers in port or memory space
+ * PURPOSE:     Access to UART registers in port or memory space
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
-#define SERIAL_REGISTER_COUNT 8
+#include "serialuart.h"
 
 typedef struct _SERIAL_REGISTERS
 {
     PUCHAR Base;
     BOOLEAN Mapped;
+    UCHAR Shift;
 } SERIAL_REGISTERS, *PSERIAL_REGISTERS;
 
 static __inline UCHAR
 SerialReadRegister(PSERIAL_REGISTERS Registers, ULONG Offset)
 {
+    PUCHAR Address = Registers->Base + SerialUartOffset(Registers->Shift, Offset);
+
     ASSERT(Registers->Base != NULL);
-    ASSERT(Offset < SERIAL_REGISTER_COUNT);
-    if (Registers->Mapped)
-        return READ_REGISTER_UCHAR(Registers->Base + Offset);
-    return READ_PORT_UCHAR(Registers->Base + Offset);
+    if (!Registers->Mapped)
+        return READ_PORT_UCHAR(Address);
+    if (Registers->Shift == 2)
+        return (UCHAR)READ_REGISTER_ULONG((PULONG)Address);
+    return READ_REGISTER_UCHAR(Address);
 }
 
 static __inline VOID
 SerialWriteRegister(PSERIAL_REGISTERS Registers, ULONG Offset, UCHAR Value)
 {
+    PUCHAR Address = Registers->Base + SerialUartOffset(Registers->Shift, Offset);
+
     ASSERT(Registers->Base != NULL);
-    ASSERT(Offset < SERIAL_REGISTER_COUNT);
-    if (Registers->Mapped)
-        WRITE_REGISTER_UCHAR(Registers->Base + Offset, Value);
+    if (!Registers->Mapped)
+        WRITE_PORT_UCHAR(Address, Value);
+    else if (Registers->Shift == 2)
+        WRITE_REGISTER_ULONG((PULONG)Address, Value);
     else
-        WRITE_PORT_UCHAR(Registers->Base + Offset, Value);
+        WRITE_REGISTER_UCHAR(Address, Value);
 }
 
 NTSTATUS

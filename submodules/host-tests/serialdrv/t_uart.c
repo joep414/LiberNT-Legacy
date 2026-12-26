@@ -91,14 +91,14 @@ CheckTimes(void)
     L = SerialLimits(&T, MAXULONG, TRUE);
     ASSERT(L.Total == MAXLONGLONG);
     ASSERT(SerialDeadline(MAXLONGLONG - 2, 4) == MAXLONGLONG);
-    ASSERT(!SerialDivisor(0));
-    ASSERT(SerialDivisor(1) == MAXUSHORT);
-    ASSERT(SerialDivisor(56000) == 2);
-    ASSERT(!SerialDivisor(100000));
-    ASSERT(!SerialDivisor(12345));
-    ASSERT(SerialDivisor(9600) == 12);
-    ASSERT(SerialDivisor(115200) == 1);
-    ASSERT(!SerialDivisor(230400));
+    ASSERT(!SerialDivisor(0, 0));
+    ASSERT(SerialDivisor(0, 1) == MAXUSHORT);
+    ASSERT(SerialDivisor(0, 56000) == 2);
+    ASSERT(!SerialDivisor(0, 100000));
+    ASSERT(!SerialDivisor(0, 12345));
+    ASSERT(SerialDivisor(0, 9600) == 12);
+    ASSERT(SerialDivisor(0, 115200) == 1);
+    ASSERT(!SerialDivisor(0, 230400));
 }
 
 static void

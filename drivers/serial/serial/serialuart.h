@@ -12,95 +12,45 @@
 #define SERIAL_MAX_REGISTER_SHIFT 2
 #define SERIAL_REGISTER_COUNT     8
 
-typedef struct _SERIAL_UART
-{
-	PUCHAR Base;
-	ULONG Length;
-	UCHAR RegisterShift;
-	BOOLEAN Memory;
-} SERIAL_UART, *PSERIAL_UART;
-
 static __inline ULONG
-SerialUartOffset(
-	IN UCHAR RegisterShift,
-	IN ULONG Register)
+SerialUartOffset(UCHAR RegisterShift, ULONG Register)
 {
-	ASSERT(RegisterShift <= SERIAL_MAX_REGISTER_SHIFT);
-	ASSERT(Register < SERIAL_REGISTER_COUNT);
-	return Register << RegisterShift;
+    ASSERT(RegisterShift <= SERIAL_MAX_REGISTER_SHIFT);
+    ASSERT(Register < SERIAL_REGISTER_COUNT);
+    return Register << RegisterShift;
 }
 
 static __inline ULONG
-SerialUartSpan(
-	IN UCHAR RegisterShift)
+SerialUartSpan(UCHAR RegisterShift)
 {
-	return SerialUartOffset(RegisterShift, SERIAL_REGISTER_COUNT - 1) + (1UL << RegisterShift);
+    ASSERT(RegisterShift <= SERIAL_MAX_REGISTER_SHIFT);
+    return (ULONG)SERIAL_REGISTER_COUNT << RegisterShift;
+}
+
+/* Returns 0 for a rate that the clock cannot produce */
+static __inline USHORT
+SerialClockDivisor(ULONG ClockRate, ULONG Rate)
+{
+    const ULONG Base = ClockRate / SERIAL_CLOCKS_PER_BIT;
+    ULONGLONG Divisor, Product, Difference;
+
+    if (!Rate || Rate > Base)
+        return 0;
+    Divisor = ((ULONGLONG)Base + Rate / 2) / Rate;
+    ASSERT(Divisor != 0);
+    if (Divisor >= MAXUSHORT)
+        return MAXUSHORT;
+    Product = Divisor * Rate;
+    Difference = Product > Base ? Product - Base : Base - Product;
+    if (Rate != 56000 && Difference * 1000 > 11 * Product)
+        return 0;
+    return (USHORT)Divisor;
 }
 
 static __inline BOOLEAN
-SerialGetDivisor(
-	IN ULONG ClockRate,
-	IN ULONG BaudRate,
-	OUT PUSHORT Divisor)
+SerialPortUsedByDebugger(BOOLEAN Memory, ULONGLONG Start, ULONG Length, BOOLEAN DebuggerMemory, ULONGLONG DebuggerAddress)
 {
-	static const ULONG StandardRates[] =
-	{
-		75, 110, 134, 150, 300, 600, 1200, 1800, 2400, 4800, 7200, 9600,
-		14400, 19200, 38400, 56000, 57600, 115200
-	};
-	ULONG Clock = ClockRate / SERIAL_CLOCKS_PER_BIT;
-	ULONGLONG Produced, Error;
-	ULONG Value;
-	ULONG Index;
-
-	if (BaudRate == 0 || BaudRate > Clock)
-		return FALSE;
-
-	Value = (ULONG)(((ULONGLONG)Clock + BaudRate / 2) / BaudRate);
-	if (Value > MAXUSHORT)
-		Value = MAXUSHORT;
-	*Divisor = (USHORT)Value;
-
-	for (Index = 0; Index < ARRAYSIZE(StandardRates); Index++)
-	{
-		if (StandardRates[Index] == BaudRate)
-			return TRUE;
-	}
-	if (Value == MAXUSHORT)
-		return TRUE;
-
-	Produced = (ULONGLONG)Value * BaudRate;
-	Error = Produced > Clock ? Produced - Clock : Clock - Produced;
-	return Error * 1000 <= Produced * 11;
-}
-
-static __inline BOOLEAN
-SerialPortUsedByDebugger(
-	IN BOOLEAN Memory,
-	IN ULONGLONG Start,
-	IN ULONG Length,
-	IN BOOLEAN DebuggerMemory,
-	IN ULONGLONG DebuggerAddress)
-{
-	if (Memory != DebuggerMemory || DebuggerAddress < Start)
-		return FALSE;
-	return DebuggerAddress - Start < Length;
-}
-
-#define SERIAL_NO_REGISTERS MAXULONG
-
-static __inline ULONG
-SerialFindRegisterResource(
-	IN PCM_PARTIAL_RESOURCE_LIST List)
-{
-	ULONG Index;
-
-	for (Index = 0; Index < List->Count; Index++)
-	{
-		UCHAR Type = List->PartialDescriptors[Index].Type;
-
-		if (Type == CmResourceTypePort || Type == CmResourceTypeMemory)
-			return Index;
-	}
-	return SERIAL_NO_REGISTERS;
+    if (Memory != DebuggerMemory || DebuggerAddress < Start)
+        return FALSE;
+    return DebuggerAddress - Start < Length;
 }

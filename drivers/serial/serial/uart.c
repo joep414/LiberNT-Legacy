@@ -11,6 +11,19 @@
 
 C_ASSERT(UartScratch + 1 == SERIAL_REGISTER_COUNT);
 
+static BOOLEAN
+SerialUsedByDebugger(PCM_PARTIAL_RESOURCE_DESCRIPTOR Window)
+{
+    BOOLEAN Mapped = (ULONG_PTR)KdComPortInUse >= (ULONG_PTR)MmSystemRangeStart;
+    ULONGLONG Address;
+
+    if (!KdComPortInUse)
+        return FALSE;
+    Address = Mapped ? (ULONGLONG)MmGetPhysicalAddress(KdComPortInUse).QuadPart : (ULONG_PTR)KdComPortInUse;
+    return SerialPortUsedByDebugger(Window->Type == CmResourceTypeMemory, Window->u.Generic.Start.QuadPart,
+                                    Window->u.Generic.Length, Mapped, Address);
+}
+
 NTSTATUS
 SerialPrepareRegisters(
     PSERIAL_REGISTERS Registers,
@@ -19,7 +32,7 @@ SerialPrepareRegisters(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR *Interrupt)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Window = NULL;
-    ULONG Index;
+    ULONG Index, Span = SerialUartSpan(Registers->Shift);
     ULONGLONG Base;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -35,13 +48,16 @@ SerialPrepareRegisters(
     {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &Resources->PartialDescriptors[Index];
 
+        /* A PCI function has its registers in the first of its windows, and they are longer than the registers */
+        if (Registers->Shift && Window && Item->Type == CmResourceTypeMemory)
+            continue;
         if (Item->Type == CmResourceTypePort ||
-            (Item->Type == CmResourceTypeMemory && Item->u.Memory.Length == SERIAL_REGISTER_COUNT))
+            (Item->Type == CmResourceTypeMemory &&
+             (Registers->Shift ? Item->u.Memory.Length >= Span : Item->u.Memory.Length == Span)))
         {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR Original = &Raw->PartialDescriptors[Index];
 
-            if (KdComPortInUse && Original->Type == CmResourceTypePort &&
-                (ULONGLONG)Original->u.Port.Start.QuadPart == (ULONG_PTR)KdComPortInUse)
+            if (SerialUsedByDebugger(Original))
             {
                 INFO_(SERIAL, "Failing IRP_MN_START_DEVICE as this serial port is used for debugging\n");
                 return STATUS_INSUFFICIENT_RESOURCES;
@@ -62,12 +78,12 @@ SerialPrepareRegisters(
         !(*Interrupt)->u.Interrupt.Vector || !(*Interrupt)->u.Interrupt.Affinity)
         return STATUS_INSUFFICIENT_RESOURCES;
     Base = Window->u.Generic.Start.QuadPart;
-    if (!Base || Window->u.Generic.Length < SERIAL_REGISTER_COUNT || Base > MAXULONGLONG - (SERIAL_REGISTER_COUNT - 1))
+    if (!Base || Window->u.Generic.Length < Span || Base > MAXULONGLONG - (Span - 1))
         return STATUS_INSUFFICIENT_RESOURCES;
 
     if (Window->Type == CmResourceTypePort && (Window->Flags & CM_RESOURCE_PORT_IO))
     {
-        if (Base > MAXULONG_PTR - (SERIAL_REGISTER_COUNT - 1))
+        if (Base > MAXULONG_PTR - (Span - 1))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         Registers->Base = (PUCHAR)(ULONG_PTR)Base;
     }
@@ -76,7 +92,7 @@ SerialPrepareRegisters(
         if (Window->Type == CmResourceTypeMemory &&
             (Window->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY)))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
-        Registers->Base = MmMapIoSpaceEx(Window->u.Generic.Start, SERIAL_REGISTER_COUNT, PAGE_READWRITE | PAGE_NOCACHE);
+        Registers->Base = MmMapIoSpaceEx(Window->u.Generic.Start, Span, PAGE_READWRITE | PAGE_NOCACHE);
         if (!Registers->Base)
             return STATUS_INSUFFICIENT_RESOURCES;
         Registers->Mapped = TRUE;
@@ -92,7 +108,7 @@ SerialReleaseRegisters(PSERIAL_REGISTERS Registers)
     if (Registers->Mapped)
     {
         ASSERT(Registers->Base != NULL);
-        MmUnmapIoSpace(Registers->Base, SERIAL_REGISTER_COUNT);
+        MmUnmapIoSpace(Registers->Base, SerialUartSpan(Registers->Shift));
         Registers->Mapped = FALSE;
     }
     Registers->Base = NULL;

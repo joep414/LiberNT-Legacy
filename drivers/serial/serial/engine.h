@@ -48,6 +48,7 @@ typedef struct _SERIAL_ENGINE
     SERIAL_CHARS Chars;
     SERIAL_HANDFLOW Flow;
     SERIALPERF_STATS Stats;
+    ULONG ClockRate;
     ULONG Baud;
     ULONG Mask;
     ULONG Events;
@@ -84,7 +85,7 @@ VOID SerialModemChange(PSERIAL_ENGINE E);
 VOID SerialFlow(PSERIAL_ENGINE E);
 VOID SerialKick(PSERIAL_ENGINE E);
 ULONG SerialHolds(PSERIAL_ENGINE E);
-USHORT SerialDivisor(ULONG Rate);
+USHORT SerialDivisor(ULONG ClockRate, ULONG Rate);
 BOOLEAN SerialPop(SERIAL_RING *Ring, PUCHAR Value);
 BOOLEAN SerialPush(SERIAL_RING *Ring, UCHAR Value);
 SERIAL_LIMITS SerialLimits(PSERIAL_TIMEOUTS T, ULONG Length, BOOLEAN Write);

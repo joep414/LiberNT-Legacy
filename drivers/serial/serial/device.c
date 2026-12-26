@@ -65,6 +65,50 @@ SerialPortName(PDEVICE_OBJECT Pdo, PWCHAR Buffer, ULONG Capacity)
     return STATUS_SUCCESS;
 }
 
+static ULONG
+SerialDeviceDword(HANDLE Key, PCWSTR Name, ULONG Default)
+{
+    ULONG Data[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG) + sizeof(ULONG) - 1) / sizeof(ULONG)], Size;
+    PKEY_VALUE_PARTIAL_INFORMATION Value = (PVOID)Data;
+    UNICODE_STRING ValueName;
+
+    RtlInitUnicodeString(&ValueName, Name);
+    if (!NT_SUCCESS(ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Value, sizeof(Data), &Size)) ||
+        Value->Type != REG_DWORD || Value->DataLength != sizeof(ULONG))
+        return Default;
+    return *(PULONG)Value->Data;
+}
+
+/* The INF file of a UART that is not like the one of a PC describes its clock and the distance of its registers */
+static VOID
+SerialReadLayout(PSERIAL_PORT Port)
+{
+    ULONG Clock = 0, Shift = 0;
+    HANDLE Key;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Port->Engine.Registers.Base);
+    if (NT_SUCCESS(IoOpenDeviceRegistryKey(Port->Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_QUERY_VALUE, &Key)))
+    {
+        Clock = SerialDeviceDword(Key, L"ClockRate", 0);
+        Shift = SerialDeviceDword(Key, L"RegisterShift", 0);
+        ZwClose(Key);
+    }
+    /* The port has to be able to run at the rate it starts with */
+    if (Clock && !SerialDivisor(Clock, Port->Engine.Baud))
+    {
+        WARN_(SERIAL, "Ignoring clock rate %lu\n", Clock);
+        Clock = 0;
+    }
+    if (Shift > SERIAL_MAX_REGISTER_SHIFT)
+    {
+        WARN_(SERIAL, "Ignoring register shift %lu\n", Shift);
+        Shift = 0;
+    }
+    Port->Engine.ClockRate = Clock;
+    Port->Engine.Registers.Shift = (UCHAR)Shift;
+}
+
 static NTSTATUS
 SerialPublish(PSERIAL_PORT Port)
 {
@@ -183,6 +227,7 @@ SerialStart(PSERIAL_PORT Port, PIO_STACK_LOCATION Stack)
     ASSERT(!Port->Interrupt);
     if (!Raw || !List || Raw->Count != 1 || List->Count != 1)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    SerialReadLayout(Port);
     Status = SerialPrepareRegisters(&Port->Engine.Registers, &Raw->List->PartialResourceList,
                                     &List->List->PartialResourceList, &Irq);
     if (!NT_SUCCESS(Status))

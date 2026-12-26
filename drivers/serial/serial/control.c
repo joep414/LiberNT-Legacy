@@ -230,7 +230,7 @@ SerialApply(PSERIAL_PORT Port, ULONG Code, PVOID Buffer, PUCHAR *Storage)
     switch (Code)
     {
         case IOCTL_SERIAL_SET_BAUD_RATE:
-            if (!SerialDivisor(*Value))
+            if (!SerialDivisor(E->ClockRate, *Value))
                 return STATUS_INVALID_PARAMETER;
             E->Baud = *Value;
             SerialProgramLine(E);
