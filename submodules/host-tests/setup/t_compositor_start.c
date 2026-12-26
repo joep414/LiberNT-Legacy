@@ -77,6 +77,12 @@ UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Proced
     return Id;
 }
 
+ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+{
+    CHECK(Routine == DWM_ROUTINE_SUPPORTED);
+    return 1;
+}
+
 BOOL WINAPI KillTimer(HWND Window, UINT_PTR Id)
 {
     CHECK(Window == SAS_WINDOW);

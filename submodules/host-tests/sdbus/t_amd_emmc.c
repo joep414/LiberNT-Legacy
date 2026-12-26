@@ -90,6 +90,7 @@ struct _FDO_EXTENSION
     BOOLEAN Adma2ViaAdapter;
     BOOLEAN Adma2NoZeroLengthDescriptor;
     BOOLEAN Gl9755Pll;
+    BOOLEAN NoHighSpeed;
     BUS_INTERFACE_STANDARD Gl9755Bus;
 };
 

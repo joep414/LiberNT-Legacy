@@ -100,6 +100,7 @@ typedef struct _HAL_ACPI_PCI_ROUTE_ENTRY
 KIRQL KeGetCurrentIrql(VOID);
 PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag);
 VOID ExFreePoolWithTag(PVOID Block, ULONG Tag);
+#define HalpIsPicMode() FALSE
 VOID NTAPI HalpRegisterPciRouteQuery(PHAL_ACPI_PCI_ROUTE_QUERY Provider);
 ACPI_STATUS BuspGetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspGetIrqRoutingTable(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer);
