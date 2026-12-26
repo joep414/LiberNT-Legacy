@@ -418,7 +418,11 @@ struct ddraw_clipper
     IDirectDrawClipper IDirectDrawClipper_iface;
     LONG ref;
     HWND window;
+#ifdef __LIBERNT__
+    RGNDATA *clip_list;
+#else
     HRGN region;
+#endif
     BOOL initialized;
 };
 

@@ -65,20 +65,3 @@ SettingsMenuTopFromThumb(int Offset, int Count, int Rows, int Track, int Length)
         return 0;
     return SettingsMenuClampTop((Offset * (Count - Rows) + Travel / 2) / Travel, Count, Rows);
 }
-
-/* How far the page moves for the time since its last move. It covers a third of the way every 15 ms, so that a
- * machine that paints slowly makes fewer and longer moves instead of taking longer to arrive */
-static __inline int
-SettingsScrollStep(int Distance, unsigned int Elapsed, int Snap)
-{
-    int Left = Distance;
-    unsigned int Steps = Elapsed / 15;
-
-    do
-    {
-        if (Left >= -Snap && Left <= Snap)
-            return Distance;
-        Left -= Left / 3 ? Left / 3 : (Left > 0 ? 1 : -1);
-    } while (Steps-- > 1);
-    return Distance - Left;
-}

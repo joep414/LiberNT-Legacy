@@ -1162,16 +1162,13 @@ NtGdiSetWindowOrgEx(
     return TRUE;
 }
 
-/* Use the surface width for memory DCs; erclWindow only tracks
-   display DCs */
 static LONG
 DC_lDeviceWidth(PDC dc)
 {
-    LONG Width = dc->erclWindow.right - dc->erclWindow.left;
-
-    if (dc->dclevel.pSurface && (dc->dctype != DCTYPE_DIRECT || Width <= 0))
-        Width = dc->dclevel.pSurface->SurfObj.sizlBitmap.cx;
-    return Width;
+    /* The surface of a window DC can be that of its top level window or the screen */
+    if (dc->dctype == DCTYPE_MEMORY)
+        return dc->dclevel.pSurface ? dc->dclevel.pSurface->SurfObj.sizlBitmap.cx : 1;
+    return dc->erclWindow.right - dc->erclWindow.left;
 }
 
 //
@@ -1199,7 +1196,6 @@ IntMirrorWindowOrg(PDC dc)
     // WOrgx = wox - (Width - 1) * WExtx / VExtx
     //
     X = DC_lDeviceWidth(dc) - 1;
-
     X = (X * pdcattr->szlWindowExt.cx) / cx;
 
     pdcattr->ptlWindowOrg.x = pdcattr->lWindowOrgx - X; // Now set the inverted win origion.
@@ -1228,6 +1224,9 @@ DC_vSetLayout(
         pdcattr->iMapMode = MM_ANISOTROPIC;
     }
 
+    if ((pdcattr->flTextAlign & TA_CENTER) != TA_CENTER)
+        pdcattr->flTextAlign ^= TA_RIGHT;
+
     /* Mirror the x axis: negate the window extent and mirror the origin */
     pdcattr->szlWindowExt.cx = -pdcattr->szlWindowExt.cx;
 
@@ -1238,12 +1237,10 @@ DC_vSetLayout(
 
     if (dwLayout & LAYOUT_RTL)
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign |= TA_RIGHT;
         pdc->dclevel.flPath |= DCPATH_CLOCKWISE;
     }
     else
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign &= ~TA_RIGHT;
         pdc->dclevel.flPath &= ~DCPATH_CLOCKWISE;
     }
 

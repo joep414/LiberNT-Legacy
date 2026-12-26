@@ -172,3 +172,11 @@ if(HOST_CC_BUILDS_M32)
         add_test(NAME win32k.floatobj_${_case} COMMAND win32k_floatobj_compare ${_case})
     endforeach()
 endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
+    FUNCTIONS FindBestFontFromList)
+add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
+target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.font_match_replay COMMAND font_replay)

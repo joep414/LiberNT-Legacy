@@ -66,32 +66,10 @@ TestThumb(void)
     Check(SettingsMenuTopFromThumb(5, 40, 15, 10, 10) == 0, "a thumb that fills its track scrolls nothing");
 }
 
-static void
-TestScroll(void)
-{
-    int Distance, Step, Moves;
-
-    Check(SettingsScrollStep(300, 15, 1) == 100, "one interval covers a third of the way");
-    Check(SettingsScrollStep(-300, 15, 1) == -100, "scrolling up mirrors scrolling down");
-    Check(SettingsScrollStep(300, 0, 1) == 100, "a step always moves the page");
-    Check(SettingsScrollStep(300, 30, 1) == 166, "a late step makes up for the time that passed");
-    Check(SettingsScrollStep(300, 5000, 1) == 300, "a very late step arrives");
-    Check(SettingsScrollStep(1, 15, 1) == 1 && SettingsScrollStep(-1, 15, 1) == -1, "the last pixel is not lost");
-    Check(SettingsScrollStep(0, 15, 1) == 0, "a page that has arrived stays");
-
-    for (Distance = -1000, Moves = 0; Distance && Moves < 100; Distance -= Step, Moves++)
-    {
-        Step = SettingsScrollStep(Distance, 15, 0);
-        Check(Step < 0 && Step >= Distance, "a step moves towards the end and not past it");
-    }
-    Check(Distance == 0, "the page arrives");
-}
-
 int main(void)
 {
     TestRows();
     TestReveal();
     TestThumb();
-    TestScroll();
     return Failures ? 1 : 0;
 }

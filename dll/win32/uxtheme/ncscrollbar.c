@@ -18,7 +18,7 @@ static void ScreenToWindow( HWND hWnd, POINT* pt)
 {
     RECT rcWnd;
     GetWindowRect(hWnd, &rcWnd);
-    pt->x -= rcWnd.left;
+    pt->x = (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) ? rcWnd.right - 1 - pt->x : pt->x - rcWnd.left;
     pt->y -= rcWnd.top;
 }
 
@@ -332,13 +332,15 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     r = psbi->rcScrollBar;
     if (vertical)
     {
-        thumbPos += r.top;
+        if (thumb)
+            thumbPos += psbi->rcScrollBar.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
-        thumbPos += r.left;
+        if (thumb)
+            thumbPos += psbi->rcScrollBar.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
     }
@@ -440,7 +442,7 @@ SCROLL_DrawBar(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt,
     }
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&psbi->rcScrollBar, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &psbi->rcScrollBar);
 
     if(pt)
     {
@@ -602,7 +604,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
     ThemeExcludeScrollBarCorner(&context);
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&sbi.rcScrollBar, -context.wi.rcWindow.left, -context.wi.rcWindow.top);
+    ThemeScreenRectToWindow(&context.wi, &sbi.rcScrollBar);
 
     hwndOwner = (nBar == SB_CTL) ? GetParent(hwnd) : hwnd;
     hwndCtl   = (nBar == SB_CTL) ? hwnd : 0;

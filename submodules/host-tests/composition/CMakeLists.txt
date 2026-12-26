@@ -13,3 +13,4 @@ host_c_test(NAME composition.foreign_surface SOURCE t_foreign_surface.cpp COMPON
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)
 host_c_test(NAME composition.no_output SOURCE t_no_output.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_)
 host_c_test(NAME composition.start_signal SOURCE t_start_signal.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_)
+host_c_test(NAME composition.late_read_frame SOURCE t_late_read_frame.c COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ LIBS m)
