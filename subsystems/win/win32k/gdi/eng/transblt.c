@@ -282,7 +282,7 @@ IntEngTransparentBlt(
                                                   iTransColor,
                                                   Reserved);
     }
-    else if (psoSource &&
+    else if (psoSource && psoSource->iType == STYPE_BITMAP &&
              (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_TRANSPARENTBLT))
     {
         Ret = GDIDEVFUNCS(psoSource).TransparentBlt(psoDest,

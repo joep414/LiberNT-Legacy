@@ -238,7 +238,7 @@ IntEngAlphaBlend(
                   psoDest, psoSource, pco, pxlo,
                   prclDest, prclSrc, pBlendObj);
     }
-    else if (psoSource &&
+    else if (psoSource && psoSource->iType == STYPE_BITMAP &&
              (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_ALPHABLEND))
     {
         ret = GDIDEVFUNCS(psoSource).AlphaBlend(

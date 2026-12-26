@@ -581,7 +581,8 @@ IntEngPlgBlt(
                                              pptlMask,
                                              iMode);
     }
-    else if ((psurfSource->flags & HOOK_PLGBLT) &&
+    else if (psoSource->iType == STYPE_BITMAP &&
+             (psurfSource->flags & HOOK_PLGBLT) &&
              GDIDEVFUNCS(psoSource).PlgBlt != NULL)
     {
         Result = GDIDEVFUNCS(psoSource).PlgBlt(psoDest,

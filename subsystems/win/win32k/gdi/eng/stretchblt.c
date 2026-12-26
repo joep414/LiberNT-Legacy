@@ -854,7 +854,7 @@ IntEngStretchBlt(SURFOBJ *psoDest,
                                                  pbo,
                                                  Rop4);
     }
-    else if (UsesSource && psoSource &&
+    else if (UsesSource && psoSource && psoSource->iType == STYPE_BITMAP &&
              (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_STRETCHBLTROP))
     {
         ret = GDIDEVFUNCS(psoSource).StretchBltROP(psoDest,
