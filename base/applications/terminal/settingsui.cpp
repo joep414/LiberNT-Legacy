@@ -123,6 +123,8 @@ private:
     void FillProfileCombo();
     void FillKeyList();
     void InvalidatePreview();
+    void InvalidateItem(const std::vector<RECT> &items, int index);
+    void SetHotItem(int chip, int tile);
     bool Save();
 
     HWND m_Owner;
@@ -873,14 +875,18 @@ SettingsWindow::OnPaint(ShellFrame::Canvas &canvas, const RECT &client)
         panel.CloseFigure();
         canvas.Graphics().FillPath(&fill, &panel);
     }
-    canvas.Text(LoadStr(IDS_SETTINGS_WINDOW).c_str(), title, GlassFont(ShellFrame::TextStyle::Caption),
-                IsActive() ? ink : Glass(ShellFrame::GlassTone::TextSecondary), DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    if (NeedsPaint(title))
+        canvas.Text(LoadStr(IDS_SETTINGS_WINDOW).c_str(), title, GlassFont(ShellFrame::TextStyle::Caption),
+                    IsActive() ? ink : Glass(ShellFrame::GlassTone::TextSecondary),
+                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
     for (size_t i = 0; i < m_Rail.size(); i++)
     {
         RECT pill = m_Rail[i], icon, label;
         bool selected = (int)i == m_Section, hot = (int)i == m_HotRail;
         int size = S(18);
 
+        if (!NeedsPaint(m_Rail[i]))
+            continue;
         pill.top += S(2);
         pill.bottom -= S(2);
         pill.right -= S(4);
@@ -980,13 +986,16 @@ SettingsWindow::PaintPage(HDC hdc)
         Profile *profile = CurrentProfile();
 
         canvas.Fill(client, c.Window);
-        PaintPreview(canvas);
+        if (RectVisible(hdc, &m_Preview))
+            PaintPreview(canvas);
 
         for (const TextItem &item : m_Labels)
         {
             bool note = item.Text == IDS_COLOR_FOREGROUND || item.Text == IDS_COLOR_BACKGROUND ||
                         item.Text == IDS_COLOR_CURSOR || item.Text == IDS_COLOR_SELECTION;
 
+            if (!RectVisible(hdc, &item.Bounds))
+                continue;
             canvas.Text(LoadStr(item.Text).c_str(), item.Bounds, note ? caption : body, c.TextSecondary,
                         DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | (note ? DT_CENTER : 0));
         }
@@ -999,6 +1008,8 @@ SettingsWindow::PaintPage(HDC hdc)
             COLORREF ink = selected ? c.AccentText : c.Text;
             RECT text = rc;
 
+            if (!RectVisible(hdc, &rc))
+                continue;
             canvas.FillRound(rc, m_Theme.ScaleF(16), fill);
             if (!selected)
                 canvas.FrameRound(rc, m_Theme.ScaleF(16), c.CardBorder);
@@ -1020,6 +1031,8 @@ SettingsWindow::PaintPage(HDC hdc)
             bool used = profile && !_wcsicmp(m_Edit.SchemeFor(*profile).Name.c_str(), scheme.Name.c_str());
             int dot = S(10);
 
+            if (!RectVisible(hdc, &rc))
+                continue;
             sample.bottom = rc.bottom - S(24);
             name.top = sample.bottom;
             canvas.FillRound(rc, m_Theme.ScaleF(8), (int)i == m_HotTile ? c.CardHover : c.Card);
@@ -1045,7 +1058,7 @@ SettingsWindow::PaintPage(HDC hdc)
         {
             COLORREF *color = SwatchColor(i);
 
-            if (!color || IsRectEmpty(&m_Swatches[i]))
+            if (!color || IsRectEmpty(&m_Swatches[i]) || !RectVisible(hdc, &m_Swatches[i]))
                 continue;
             canvas.FillRound(m_Swatches[i], m_Theme.ScaleF(4), *color);
             canvas.FrameRound(m_Swatches[i], m_Theme.ScaleF(4), c.ControlStrongStroke);
@@ -1056,6 +1069,8 @@ SettingsWindow::PaintPage(HDC hdc)
             bool *value = CheckValue(item.Kind);
             RECT box = { item.Bounds.left, 0, item.Bounds.left + S(18), 0 }, text = item.Bounds;
 
+            if (!RectVisible(hdc, &item.Bounds))
+                continue;
             box.top = item.Bounds.top + (item.Bounds.bottom - item.Bounds.top - S(18)) / 2;
             box.bottom = box.top + S(18);
             if (value && *value)
@@ -1143,6 +1158,35 @@ SettingsWindow::OnClick(POINT pt)
 }
 
 void
+SettingsWindow::InvalidateItem(const std::vector<RECT> &items, int index)
+{
+    RECT rc;
+
+    if (index < 0 || index >= (int)items.size())
+        return;
+    rc = items[index];
+    InflateRect(&rc, S(1), S(1));
+    InvalidateRect(m_Page, &rc, FALSE);
+}
+
+void
+SettingsWindow::SetHotItem(int chip, int tile)
+{
+    if (chip != m_HotChip)
+    {
+        InvalidateItem(m_Chips, m_HotChip);
+        m_HotChip = chip;
+        InvalidateItem(m_Chips, m_HotChip);
+    }
+    if (tile != m_HotTile)
+    {
+        InvalidateItem(m_Tiles, m_HotTile);
+        m_HotTile = tile;
+        InvalidateItem(m_Tiles, m_HotTile);
+    }
+}
+
+void
 SettingsWindow::OnHover(POINT pt)
 {
     int chip = -1, tile = -1;
@@ -1157,12 +1201,7 @@ SettingsWindow::OnHover(POINT pt)
         if (PtInRect(&m_Tiles[i], pt))
             tile = (int)i;
     }
-    if (chip != m_HotChip || tile != m_HotTile)
-    {
-        m_HotChip = chip;
-        m_HotTile = tile;
-        InvalidateRect(m_Page, NULL, FALSE);
-    }
+    SetHotItem(chip, tile);
     if (!m_Tracking)
     {
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, m_Page, 0 };
@@ -1373,8 +1412,11 @@ SettingsWindow::SetHotRail(int index)
 {
     if (index == m_HotRail)
         return;
+    if (m_HotRail >= 0 && m_HotRail < (int)m_Rail.size())
+        Invalidate(&m_Rail[m_HotRail]);
     m_HotRail = index;
-    Invalidate(NULL);
+    if (m_HotRail >= 0)
+        Invalidate(&m_Rail[m_HotRail]);
 }
 
 LRESULT
@@ -1473,11 +1515,7 @@ SettingsWindow::HandlePage(UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_MOUSELEAVE:
             m_Tracking = false;
-            if (m_HotChip >= 0 || m_HotTile >= 0)
-            {
-                m_HotChip = m_HotTile = -1;
-                InvalidateRect(m_Page, NULL, FALSE);
-            }
+            SetHotItem(-1, -1);
             return 0;
 
         case WM_COMMAND:

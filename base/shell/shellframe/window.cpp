@@ -21,6 +21,7 @@ FrameWindow::FrameWindow() :
     m_GlassWidth(-1),
     m_GlassTop(-1),
     m_PaintRect(),
+    m_PaintRegion(NULL),
     m_GlassFonts()
 {
 }
@@ -508,19 +509,38 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             PAINTSTRUCT ps;
             RECT client, both;
             HDC hdc = GetDC(m_hwnd);
+            HRGN grown = CreateRectRgn(0, 0, 0, 0);
 
             /* BeginPaint draws the frame. The picture of the client area is made before it, so that a window
              * that gets larger does not show what is under it between its frame and its old content. */
             GetClientRect(m_hwnd, &client);
             GetUpdateRect(m_hwnd, &m_PaintRect, FALSE);
+            m_PaintRegion = grown ? CreateRectRgn(0, 0, 0, 0) : NULL;
+            if (m_PaintRegion && GetUpdateRgn(m_hwnd, m_PaintRegion, FALSE) == ERROR)
+            {
+                DeleteObject(m_PaintRegion);
+                m_PaintRegion = NULL;
+            }
             {
                 Canvas canvas(hdc, client);
                 OnPaint(canvas, client);
                 canvas.Compose(m_PaintRect);
                 ReleaseDC(m_hwnd, hdc);
+                if (m_PaintRegion && (GetUpdateRgn(m_hwnd, grown, FALSE) == ERROR ||
+                                      CombineRgn(grown, grown, m_PaintRegion, RGN_DIFF) == ERROR))
+                    SetRectRgn(grown, 0, 0, 0, 0);
                 canvas.SetTarget(BeginPaint(m_hwnd, &ps));
             }
             EndPaint(m_hwnd, &ps);
+            if (m_PaintRegion)
+            {
+                if (GetRgnBox(grown, &both) > NULLREGION)
+                    InvalidateRgn(m_hwnd, grown, FALSE);
+                DeleteObject(m_PaintRegion);
+                m_PaintRegion = NULL;
+            }
+            if (grown)
+                DeleteObject(grown);
             UnionRect(&both, &m_PaintRect, &ps.rcPaint);
             if (!IsRectEmpty(&ps.rcPaint) && !EqualRect(&both, &m_PaintRect))
                 Invalidate(&ps.rcPaint);

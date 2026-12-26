@@ -45,7 +45,7 @@ HookCreateFont(HDC Dc, const LOGFONTW *LogFont, PVOID *Font)
     return g_CreateFont(Dc, LogFont, Font);
 }
 
-static UINT
+UINT
 PatchImport(PVOID Old, PVOID New)
 {
     PBYTE Base = (PBYTE)GetModuleHandleW(NULL);

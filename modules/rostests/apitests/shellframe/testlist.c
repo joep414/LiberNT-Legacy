@@ -6,6 +6,7 @@ extern void func_GlassText(void);
 extern void func_GlassTextContent(void);
 extern void func_GlassTone(void);
 extern void func_TabBandClip(void);
+extern void func_TextReuse(void);
 
 const struct test winetest_testlist[] =
 {
@@ -14,5 +15,6 @@ const struct test winetest_testlist[] =
     { "GlassTextContent", func_GlassTextContent },
     { "GlassTone", func_GlassTone },
     { "TabBandClip", func_TabBandClip },
+    { "TextReuse", func_TextReuse },
     { 0, 0 }
 };

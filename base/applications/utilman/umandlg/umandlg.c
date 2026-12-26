@@ -144,7 +144,8 @@ BOOL DlgInitHandler(IN HWND hDlg)
     Globals.iSelectedIndex = 0;
 
     /* Refresh the list */
-    ListBoxRefreshContents();
+    SendMessageW(Globals.hListDlg, LB_SETCURSEL, (WPARAM)Globals.iSelectedIndex, 0);
+    UpdateUtilityState(EntriesList[Globals.iSelectedIndex].bState);
 
     /* Create a timer, we'll use it to control the state of our items in the listbox */
     Globals.iTimer = SetTimer(hDlg, 0, 400, NULL);
@@ -227,18 +228,23 @@ INT ListBoxRefreshContents(VOID)
 {
     UINT i;
     INT iItem;
-    BOOL bIsRunning;
+    BOOL bIsRunning, bChanged = FALSE;
     WCHAR szFormat[MAX_BUFFER];
-
-    /* Disable listbox redraw */
-    SendMessageW(Globals.hListDlg, WM_SETREDRAW, FALSE, 0);
+    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 
     for (i = 0; i < _countof(EntriesList); ++i)
     {
         /* Check the utility's state */
-        bIsRunning = IsProcessRunning(EntriesList[i].lpszProgram);
+        bIsRunning = IsProcessInSnapshot(hSnapshot, EntriesList[i].lpszProgram);
         if (bIsRunning != EntriesList[i].bState)
         {
+            if (!bChanged)
+            {
+                /* Disable listbox redraw */
+                SendMessageW(Globals.hListDlg, WM_SETREDRAW, FALSE, 0);
+                bChanged = TRUE;
+            }
+
             /* The utility's state has changed, save it */
             EntriesList[i].bState = bIsRunning;
 
@@ -253,6 +259,12 @@ INT ListBoxRefreshContents(VOID)
                 SendMessageW(Globals.hListDlg, LB_SETITEMDATA, iItem, (LPARAM)&EntriesList[i]);
         }
     }
+
+    if (hSnapshot != INVALID_HANDLE_VALUE)
+        CloseHandle(hSnapshot);
+
+    if (!bChanged)
+        return 0;
 
     /* Re-enable listbox redraw */
     SendMessageW(Globals.hListDlg, WM_SETREDRAW, TRUE, 0);

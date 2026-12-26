@@ -127,14 +127,14 @@ VOID OSK_DestroyKeys(VOID)
  */
 LRESULT OSK_SetKeys(int reason)
 {
-    WCHAR wKey[2];
+    WCHAR wKey[3], szCurrent[16];
     BYTE bKeyStates[256];
     LPCWSTR szKey;
     PKEY Keys;
     UINT uVirtKey;
     POINT LedPos;
     SIZE LedSize;
-    int i, yPad;
+    int i, yPad, cchKey;
 
     /* Get key states before doing anything */
     if (!GetKeyboardState(bKeyStates))
@@ -156,8 +156,10 @@ LRESULT OSK_SetKeys(int reason)
 
                 uVirtKey = MapVirtualKeyW(Keys[i].scancode & SCANCODE_MASK, MAPVK_VSC_TO_VK);
 
-                if (ToUnicode(uVirtKey, Keys[i].scancode & SCANCODE_MASK, bKeyStates, wKey, _countof(wKey), 0) >= 1)
+                cchKey = ToUnicode(uVirtKey, Keys[i].scancode & SCANCODE_MASK, bKeyStates, wKey, _countof(wKey) - 1, 0);
+                if (cchKey >= 1)
                 {
+                    wKey[min(cchKey, (INT)_countof(wKey) - 1)] = UNICODE_NULL;
                     szKey = wKey;
                 }
                 else
@@ -169,7 +171,9 @@ LRESULT OSK_SetKeys(int reason)
                 if (wcsncmp(szKey, L"&", 1) == 0)
                     szKey = L"&&";
 
-                SetWindowTextW(Globals.hKeys[i], szKey);
+                GetWindowTextW(Globals.hKeys[i], szCurrent, _countof(szCurrent));
+                if (wcscmp(szCurrent, szKey) != 0)
+                    SetWindowTextW(Globals.hKeys[i], szKey);
             }
             return 0;
         }
@@ -205,8 +209,10 @@ LRESULT OSK_SetKeys(int reason)
             {
                 uVirtKey = MapVirtualKeyW(Keys[i].scancode & SCANCODE_MASK, MAPVK_VSC_TO_VK);
 
-                if (Keys[i].translate && ToUnicode(uVirtKey, Keys[i].scancode & SCANCODE_MASK, bKeyStates, wKey, _countof(wKey), 0) >= 1)
+                cchKey = Keys[i].translate ? ToUnicode(uVirtKey, Keys[i].scancode & SCANCODE_MASK, bKeyStates, wKey, _countof(wKey) - 1, 0) : 0;
+                if (cchKey >= 1)
                 {
+                    wKey[min(cchKey, (INT)_countof(wKey) - 1)] = UNICODE_NULL;
                     szKey = wKey;
                 }
                 else
@@ -484,7 +490,8 @@ int OSK_Timer(void)
         dwThread = GetWindowThreadProcessId(hWndActiveWindow, NULL);
         hKeyboardLayout = GetKeyboardLayout(dwThread);
         /* Activate the layout */
-        ActivateKeyboardLayout(hKeyboardLayout, 0);
+        if (hKeyboardLayout != GetKeyboardLayout(0))
+            ActivateKeyboardLayout(hKeyboardLayout, 0);
     }
 
     /*

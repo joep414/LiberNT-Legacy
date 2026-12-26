@@ -4,6 +4,7 @@ list(APPEND SOURCE
     GlassText.cpp
     GlassTone.cpp
     TabBandClip.cpp
+    TextReuse.cpp
     testlist.c)
 
 add_executable(shellframe_apitest ${SOURCE})

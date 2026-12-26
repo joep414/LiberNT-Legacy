@@ -101,6 +101,7 @@ BOOL WINAPI UManStartDlg(VOID);
 
 /* process.c */
 DWORD GetProcessID(IN LPCWSTR lpszProcessName);
+BOOL IsProcessInSnapshot(IN HANDLE hSnapshot, IN LPCWSTR lpszProcessName);
 BOOL IsProcessRunning(IN LPCWSTR lpszProcessName);
 BOOL LaunchProcess(IN LPCWSTR lpszProcessName);
 BOOL CloseProcess(IN LPCWSTR lpszProcessName);

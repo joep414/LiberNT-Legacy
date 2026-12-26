@@ -286,6 +286,15 @@ TermView::Refresh(bool all)
 }
 
 void
+TermView::RefreshCursor()
+{
+    RECT rc;
+
+    if (m_hwnd && CursorRect(&rc))
+        InvalidateRect(m_hwnd, &rc, FALSE);
+}
+
+void
 TermView::OnOutput(size_t scrolled)
 {
     if (!m_Tab || !m_Tab->Term)
@@ -536,34 +545,48 @@ TermView::DrawRow(HDC hdc, int row, const RECT &client)
     }
 }
 
+bool
+TermView::CursorRect(RECT *rc) const
+{
+    if (!m_Tab || !m_Tab->Term)
+        return false;
+
+    const Vt::Screen &screen = m_Tab->Term->Screen();
+    int padding = MulDiv(m_Tab->Term->Settings().Padding, (int)m_Dpi, 96);
+    size_t cursorLine = screen.HistorySize() + (size_t)screen.CursorY();
+    size_t first = FirstVisibleLine();
+
+    if (!screen.CursorVisible() || cursorLine < first || cursorLine >= first + (size_t)screen.Rows() || m_Tab->Term->Exited())
+        return false;
+    rc->left = padding + screen.CursorX() * m_Cell.cx;
+    rc->top = padding + (int)(cursorLine - first) * m_Cell.cy;
+    rc->right = rc->left + m_Cell.cx;
+    rc->bottom = rc->top + m_Cell.cy;
+    if (screen.CursorX() < screen.Cols() &&
+        (screen.LineAt(cursorLine).Cells[screen.CursorX()].Attr.Flags & Vt::CellWide))
+    {
+        rc->right += m_Cell.cx;
+    }
+    return true;
+}
+
 void
 TermView::DrawCursor(HDC hdc)
 {
     Vt::Screen &screen = m_Tab->Term->Screen();
     const ColorScheme &scheme = g_Settings.SchemeFor(m_Tab->Term->Settings());
     const Profile &profile = m_Tab->Term->Settings();
-    int padding = MulDiv(profile.Padding, (int)m_Dpi, 96);
     size_t cursorLine = screen.HistorySize() + (size_t)screen.CursorY();
-    size_t first = FirstVisibleLine();
     Vt::CursorShape shape = screen.CursorStyle() != Vt::CursorShape::Default ? screen.CursorStyle() : profile.Cursor;
     int thickness = MulDiv(2, (int)m_Dpi, 96);
     RECT rc;
     HBRUSH brush;
 
-    if (!screen.CursorVisible() || cursorLine < first || cursorLine >= first + (size_t)screen.Rows() || m_Tab->Term->Exited())
+    if (!CursorRect(&rc))
         return;
     if (m_Focused && !m_CursorOn)
         return;
 
-    rc.left = padding + screen.CursorX() * m_Cell.cx;
-    rc.top = padding + (int)(cursorLine - first) * m_Cell.cy;
-    rc.right = rc.left + m_Cell.cx;
-    rc.bottom = rc.top + m_Cell.cy;
-    if (screen.CursorX() < screen.Cols() &&
-        (screen.LineAt(cursorLine).Cells[screen.CursorX()].Attr.Flags & Vt::CellWide))
-    {
-        rc.right += m_Cell.cx;
-    }
     brush = CreateSolidBrush(scheme.Cursor);
     if (!m_Focused)
     {
@@ -1238,14 +1261,14 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             m_Focused = true;
             m_CursorOn = true;
             SetTimer(m_hwnd, TIMER_CURSOR, GetCaretBlinkTime(), NULL);
-            Refresh(false);
+            RefreshCursor();
             return 0;
 
         case WM_KILLFOCUS:
             m_Focused = false;
             m_Win32Keys.Reset();
             KillTimer(m_hwnd, TIMER_CURSOR);
-            Refresh(false);
+            RefreshCursor();
             return 0;
 
         case WM_TIMER:
@@ -1253,8 +1276,13 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             {
                 bool blink = m_Tab && m_Tab->Term && m_Tab->Term->Settings().CursorBlink &&
                              m_Tab->Term->Screen().CursorBlinking();
-                m_CursorOn = blink ? !m_CursorOn : true;
-                Refresh(false);
+                bool on = blink ? !m_CursorOn : true;
+
+                if (on != m_CursorOn)
+                {
+                    m_CursorOn = on;
+                    RefreshCursor();
+                }
             }
             else if (wParam == TIMER_AUTOSCROLL && m_Selecting)
             {

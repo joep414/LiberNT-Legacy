@@ -1,4 +1,5 @@
 
+add_subdirectory(apprepaint)
 add_subdirectory(bootstartup)
 add_subdirectory(dmap)
 add_subdirectory(dxdiag)

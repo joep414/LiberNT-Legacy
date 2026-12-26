@@ -128,6 +128,8 @@ private:
     HFONT m_Fonts[(int)TextStyle::Count];
 };
 
+struct TextScratch;
+
 class Canvas
 {
 public:
@@ -186,6 +188,7 @@ private:
 
     GlassIconOp m_GlassIcon[4];
     UINT m_GlassIconCount;
+    TextScratch *m_TextScratch;
 };
 
 BOOL Startup();
@@ -289,6 +292,7 @@ protected:
     LRESULT DefaultProc(UINT msg, WPARAM wParam, LPARAM lParam);
     void Invalidate(const RECT *rc = NULL);
     const RECT &PaintRect() const { return m_PaintRect; }
+    BOOL NeedsPaint(const RECT &rc) const { return !m_PaintRegion || RectInRegion(m_PaintRegion, &rc); }
     void PaintCaptionButtons(Canvas &canvas, const RECT &client, COLORREF background);
     RECT CaptionButtonRect(CaptionButton button) const;
     int CaptionButtonsWidth() const;
@@ -316,6 +320,7 @@ private:
     int m_GlassWidth;
     int m_GlassTop;
     RECT m_PaintRect;
+    HRGN m_PaintRegion;
     HFONT m_GlassFonts[(int)TextStyle::Count];
 };
 

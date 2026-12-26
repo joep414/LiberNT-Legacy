@@ -931,12 +931,48 @@ HEXEDIT_WM_GETDLGCODE(LPMSG Msg)
     return DLGC_WANTARROWS | DLGC_WANTCHARS;
 }
 
+static VOID
+HEXEDIT_InvalidateRange(PHEXEDIT_DATA hed, INT Start, INT End)
+{
+    SCROLLINFO si;
+    RECT rc;
+    INT First = min(Start, End), Last = max(Start, End) - 1;
+
+    if (First > Last)
+        return;
+
+    si.cbSize = sizeof(SCROLLINFO);
+    si.fMask = SIF_POS;
+    si.nPos = 0;
+    GetScrollInfo(hed->hWndSelf, SB_VERT, &si);
+    GetClientRect(hed->hWndSelf, &rc);
+    rc.top = (First / hed->ColumnsPerLine - si.nPos) * hed->LineHeight;
+    rc.bottom = (Last / hed->ColumnsPerLine - si.nPos + 1) * hed->LineHeight;
+    InvalidateRect(hed->hWndSelf, &rc, FALSE);
+}
+
+static VOID
+HEXEDIT_SelectionChanged(PHEXEDIT_DATA hed, INT OldStart, INT OldEnd)
+{
+    if (hed->SelStart == OldStart)
+    {
+        HEXEDIT_InvalidateRange(hed, OldEnd, hed->SelEnd);
+    }
+    else
+    {
+        HEXEDIT_InvalidateRange(hed, OldStart, OldEnd);
+        HEXEDIT_InvalidateRange(hed, hed->SelStart, hed->SelEnd);
+    }
+    HEXEDIT_MoveCaret(hed, TRUE);
+}
+
 static LRESULT
 HEXEDIT_WM_LBUTTONDOWN(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
 {
     BOOL NewField;
     POINT EditPos;
     DWORD Hit;
+    INT OldStart = hed->SelStart, OldEnd = hed->SelEnd;
 
     UNREFERENCED_PARAMETER(Buttons);
     SetFocus(hed->hWndSelf);
@@ -960,8 +996,7 @@ HEXEDIT_WM_LBUTTONDOWN(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
     hed->CaretCol = EditPos.x;
     hed->CaretLine = EditPos.y;
     hed->InMid = FALSE;
-    InvalidateRect(hed->hWndSelf, NULL, FALSE);
-    HEXEDIT_MoveCaret(hed, TRUE);
+    HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
 
     return 0;
 }
@@ -971,6 +1006,8 @@ HEXEDIT_WM_LBUTTONUP(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
 {
     BOOL NewField;
     POINT EditPos;
+    INT OldStart = hed->SelStart, OldEnd = hed->SelEnd;
+
     if (GetCapture() == hed->hWndSelf)
     {
         if (hed->EditingField)
@@ -981,8 +1018,7 @@ HEXEDIT_WM_LBUTTONUP(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
         hed->CaretLine = EditPos.y;
         hed->SelEnd = hed->Index;
         ReleaseCapture();
-        InvalidateRect(hed->hWndSelf, NULL, FALSE);
-        HEXEDIT_MoveCaret(hed, TRUE);
+        HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
     }
     return 0;
 }
@@ -992,6 +1028,8 @@ HEXEDIT_WM_MOUSEMOVE(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
 {
     BOOL NewField;
     POINT EditPos;
+    INT OldStart = hed->SelStart, OldEnd = hed->SelEnd;
+
     if (GetCapture() == hed->hWndSelf)
     {
         if (hed->EditingField)
@@ -1001,8 +1039,7 @@ HEXEDIT_WM_MOUSEMOVE(PHEXEDIT_DATA hed, INT Buttons, POINTS Pt)
         hed->CaretCol = EditPos.x;
         hed->CaretLine = EditPos.y;
         hed->SelEnd = hed->Index;
-        InvalidateRect(hed->hWndSelf, NULL, FALSE);
-        HEXEDIT_MoveCaret(hed, TRUE);
+        HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
     }
     return 0;
 }
@@ -1013,6 +1050,7 @@ HEXEDIT_WM_KEYDOWN(PHEXEDIT_DATA hed, INT VkCode)
     size_t bufsize;
     PBYTE buf;
     INT i0, i1;
+    INT OldStart = hed->SelStart, OldEnd = hed->SelEnd;
 
     if(GetKeyState(VK_MENU) & 0x8000)
     {
@@ -1183,8 +1221,7 @@ HEXEDIT_WM_KEYDOWN(PHEXEDIT_DATA hed, INT VkCode)
             hed->CaretCol = hed->Index % hed->ColumnsPerLine;
             hed->CaretLine = hed->Index / hed->ColumnsPerLine;
             hed->InMid = FALSE;
-            InvalidateRect(hed->hWndSelf, NULL, TRUE);
-            HEXEDIT_MoveCaret(hed, TRUE);
+            HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
         }
         break;
 
@@ -1199,8 +1236,7 @@ HEXEDIT_WM_KEYDOWN(PHEXEDIT_DATA hed, INT VkCode)
             hed->CaretCol = hed->Index % hed->ColumnsPerLine;
             hed->CaretLine = hed->Index / hed->ColumnsPerLine;
             hed->InMid = FALSE;
-            InvalidateRect(hed->hWndSelf, NULL, TRUE);
-            HEXEDIT_MoveCaret(hed, TRUE);
+            HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
         }
         break;
 
@@ -1215,8 +1251,7 @@ HEXEDIT_WM_KEYDOWN(PHEXEDIT_DATA hed, INT VkCode)
             hed->CaretCol = hed->Index % hed->ColumnsPerLine;
             hed->CaretLine = hed->Index / hed->ColumnsPerLine;
             hed->InMid = FALSE;
-            InvalidateRect(hed->hWndSelf, NULL, TRUE);
-            HEXEDIT_MoveCaret(hed, TRUE);
+            HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
         }
         break;
 
@@ -1232,8 +1267,7 @@ HEXEDIT_WM_KEYDOWN(PHEXEDIT_DATA hed, INT VkCode)
         else
             hed->SelStart = hed->SelEnd = hed->Index;
         hed->InMid = FALSE;
-        InvalidateRect(hed->hWndSelf, NULL, TRUE);
-        HEXEDIT_MoveCaret(hed, TRUE);
+        HEXEDIT_SelectionChanged(hed, OldStart, OldEnd);
         break;
 
     default:

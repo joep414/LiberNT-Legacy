@@ -34,7 +34,7 @@ HWND hMainWnd;
 #define MAX_LOADSTRING 100
 TCHAR szTitle[MAX_LOADSTRING];
 
-#define TIMER_SPEED   1
+#define TIMER_SPEED   15
 #define REPAINT_SPEED 100
 
 DWORD lastTicks = 0;
@@ -52,6 +52,9 @@ LONG  sourceHeight = 0;
 HDC     hdcOffscreen = NULL;
 HBITMAP hbmpOffscreen = NULL;
 HANDLE  hbmpOld;
+PBYTE   captureBits = NULL;
+LONG    captureSize = 0;
+LONG    captureLast = 0;
 POINT ptDragOffset;
 INT nearEdge;
 
@@ -356,7 +359,38 @@ void GetBestOverlapWithMonitors(LPRECT rect)
     OffsetRect(rect, (rcLeft-rect->left), (rcTop-rect->top));
 }
 
-void Draw(HDC aDc)
+static BOOL CaptureChanged(void)
+{
+    BITMAP bitmap;
+    LONG size, previous = captureLast;
+
+    if (!GetObject(hbmpOffscreen, sizeof(bitmap), &bitmap))
+        return TRUE;
+
+    size = bitmap.bmWidthBytes * bitmap.bmHeight;
+    if (size != captureSize || !captureBits)
+    {
+        if (captureBits)
+            HeapFree(GetProcessHeap(), 0, captureBits);
+        captureBits = HeapAlloc(GetProcessHeap(), 0, 2 * (SIZE_T)size);
+        captureSize = 0;
+        captureLast = 0;
+        if (!captureBits || GetBitmapBits(hbmpOffscreen, size, captureBits) != size)
+            return TRUE;
+        captureSize = size;
+        return TRUE;
+    }
+
+    captureLast = size - previous;
+    if (GetBitmapBits(hbmpOffscreen, size, captureBits + captureLast) != size)
+    {
+        captureSize = 0;
+        return TRUE;
+    }
+    return memcmp(captureBits, captureBits + size, size) != 0;
+}
+
+static BOOL CaptureSource(void)
 {
     HDC desktopHdc = NULL;
 
@@ -444,25 +478,35 @@ void Draw(HDC aDc)
              pMouse.y - iinfo.yHotspot - sourceRect.top, // - 10,
              cinfo.hCursor);
 
-    /* Blast the stretched image from memory DC to window DC */
-    StretchBlt(aDc,
-               0,
-               0,
-               AppWidth,
-               AppHeight,
-               hdcOffscreen,
-               0,
-               0,
-               sourceWidth,
-               sourceHeight,
-               SRCCOPY | NOMIRRORBITMAP);
-
     /* Cleanup */
     if (iinfo.hbmMask)
         DeleteObject(iinfo.hbmMask);
     if (iinfo.hbmColor)
         DeleteObject(iinfo.hbmColor);
     ReleaseDC(hDesktopWindow, desktopHdc);
+
+    return CaptureChanged();
+}
+
+void Draw(HDC aDc)
+{
+    RECT appRect;
+
+    CaptureSource();
+    GetClientRect(hMainWnd, &appRect);
+
+    /* Blast the stretched image from memory DC to window DC */
+    StretchBlt(aDc,
+               0,
+               0,
+               appRect.right - appRect.left,
+               appRect.bottom - appRect.top,
+               hdcOffscreen,
+               0,
+               0,
+               sourceWidth,
+               sourceHeight,
+               SRCCOPY | NOMIRRORBITMAP);
 }
 
 void HandleNotifyIconMessage(HWND hWnd, WPARAM wParam, LPARAM lParam)
@@ -579,9 +623,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             {
                 DWORD newTicks = GetTickCount();
                 DWORD elapsed = (newTicks - lastTicks);
-                if (elapsed > REPAINT_SPEED)
+                if (elapsed > REPAINT_SPEED && !IsIconic(hMainWnd))
                 {
-                    hasMoved = TRUE;
+                    lastTicks = newTicks;
+                    hasMoved = CaptureSource();
                 }
             }
 

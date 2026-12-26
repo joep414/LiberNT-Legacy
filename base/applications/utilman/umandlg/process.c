@@ -11,6 +11,30 @@
 
 /* FUNCTIONS ******************************************************************/
 
+static DWORD FindProcessID(IN HANDLE hSnapshot, IN LPCWSTR lpszProcessName)
+{
+    PROCESSENTRY32W Process;
+
+    /* Get the whole size of the structure */
+    Process.dwSize = sizeof(Process);
+
+    /* Enumerate the processes */
+    if (Process32FirstW(hSnapshot, &Process))
+    {
+        do
+        {
+            if (_wcsicmp(Process.szExeFile, lpszProcessName) == 0)
+            {
+                /* The names match, return the process ID we're interested */
+                return Process.th32ProcessID;
+            }
+        }
+        while (Process32NextW(hSnapshot, &Process));
+    }
+
+    return 0;
+}
+
 /**
  * @GetProcessID
  *
@@ -25,7 +49,7 @@
  */
 DWORD GetProcessID(IN LPCWSTR lpszProcessName)
 {
-    PROCESSENTRY32W Process;
+    DWORD dwProcessID;
 
     /* Create a snapshot and check if the given process name matches with the one from the process entry structure */
     HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -33,32 +57,18 @@ DWORD GetProcessID(IN LPCWSTR lpszProcessName)
     if (hSnapshot == INVALID_HANDLE_VALUE)
         return 0;
 
-    /* Get the whole size of the structure */
-    Process.dwSize = sizeof(Process);
-
-    /* Enumerate the processes */
-    if (Process32FirstW(hSnapshot, &Process))
-    {
-        do
-        {
-            if (_wcsicmp(Process.szExeFile, lpszProcessName) == 0)
-            {
-                /* The names match, return the process ID we're interested */
-                CloseHandle(hSnapshot);
-                return Process.th32ProcessID;
-            }
-        }
-        while (Process32NextW(hSnapshot, &Process));
-    }
-
+    dwProcessID = FindProcessID(hSnapshot, lpszProcessName);
     CloseHandle(hSnapshot);
-    return 0;
+    return dwProcessID;
 }
 
 /**
- * @IsProcessRunning
+ * @IsProcessInSnapshot
  *
- * Checks if a process is running.
+ * Checks if a process of a snapshot is still running.
+ *
+ * @param[in]   hSnapshot
+ *     The snapshot of the processes.
  *
  * @param[in]   lpszProcessName
  *     The name of the executable process.
@@ -68,13 +78,13 @@ DWORD GetProcessID(IN LPCWSTR lpszProcessName)
  *     FALSE otherwise.
  *
  */
-BOOL IsProcessRunning(IN LPCWSTR lpszProcessName)
+BOOL IsProcessInSnapshot(IN HANDLE hSnapshot, IN LPCWSTR lpszProcessName)
 {
     DWORD dwReturn, dwProcessID;
     HANDLE hProcess;
 
     /* Get the process ID */
-    dwProcessID = GetProcessID(lpszProcessName);
+    dwProcessID = FindProcessID(hSnapshot, lpszProcessName);
     if (dwProcessID == 0)
     {
         return FALSE;
@@ -99,6 +109,32 @@ BOOL IsProcessRunning(IN LPCWSTR lpszProcessName)
 
     CloseHandle(hProcess);
     return FALSE;
+}
+
+/**
+ * @IsProcessRunning
+ *
+ * Checks if a process is running.
+ *
+ * @param[in]   lpszProcessName
+ *     The name of the executable process.
+ *
+ * @return
+ *     Returns TRUE if the given process' name is running,
+ *     FALSE otherwise.
+ *
+ */
+BOOL IsProcessRunning(IN LPCWSTR lpszProcessName)
+{
+    BOOL bIsRunning;
+    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+
+    if (hSnapshot == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    bIsRunning = IsProcessInSnapshot(hSnapshot, lpszProcessName);
+    CloseHandle(hSnapshot);
+    return bIsRunning;
 }
 
 /**

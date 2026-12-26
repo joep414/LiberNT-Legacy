@@ -66,6 +66,20 @@ struct KeyText
     LPCWSTR Icon;
 };
 
+struct KeyLook
+{
+    WCHAR Text[16];
+    BOOL Checked;
+    BOOL Enabled;
+};
+
+struct LabelFont
+{
+    WCHAR Text[16];
+    HFONT First;
+    HFONT Font;
+};
+
 struct HistoryEntry
 {
     CALC_MODE Mode;
@@ -145,6 +159,12 @@ IsDigitKey(CALC_KEY Key)
     return (Key >= CALC_KEY_0 && Key <= CALC_KEY_F) || Key == CALC_KEY_POINT || Key == CALC_KEY_SIGN;
 }
 
+static BOOL
+IsKeyControl(const Control &Item)
+{
+    return Item.Kind == KindDigit || Item.Kind == KindOperator || Item.Kind == KindEquals || Item.Kind == KindSubtle;
+}
+
 static void
 SetText(KeyText *Label, LPCWSTR Text, LPCWSTR Plain)
 {
@@ -194,6 +214,7 @@ class CalculatorWindow : public FrameWindow
 public:
     CalculatorWindow() :
         m_ControlCount(0),
+        m_LabelFontCount(0),
         m_Hot(-1),
         m_Pressed(-1),
         m_Flash(-1),
@@ -291,24 +312,29 @@ protected:
         RECT Title = {S(16), 0, Client.right, CaptionHeight()};
         WCHAR Text[64];
 
-        Surface.Fill(Body, c.Window);
-        Surface.Fill(Caption, Glass(GlassTone::Clear));
-        LoadStringW(Instance, IDS_TITLE, Text, ARRAYSIZE(Text));
-        Surface.Text(Text, Title, GlassFont(TextStyle::Caption),
-                     IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary),
-                     DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-        LoadStringW(Instance, IDS_STANDARD + m_Engine.Mode, Text, ARRAYSIZE(Text));
-        Surface.Text(Text, m_Header, m_Theme.Font(TextStyle::Subtitle), c.Text, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-        PaintDisplay(Surface);
+        if (IntersectRect(&Body, &Body, &PaintRect()))
+            Surface.Fill(Body, c.Window);
+        if (NeedsPaint(Caption))
+            PaintTitle(Surface, Caption, Title);
+        if (NeedsPaint(m_Header))
+        {
+            LoadStringW(Instance, IDS_STANDARD + m_Engine.Mode, Text, ARRAYSIZE(Text));
+            Surface.Text(Text, m_Header, m_Theme.Font(TextStyle::Subtitle), c.Text,
+                         DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        }
+        if (NeedsPaint(m_Display))
+            PaintDisplay(Surface);
         for (int Index = 0; Index < m_ControlCount; Index++)
         {
-            if (m_Controls[Index].Kind != KindHistoryItem && m_Controls[Index].Kind != KindHistoryClear)
+            if (m_Controls[Index].Kind != KindHistoryItem && m_Controls[Index].Kind != KindHistoryClear &&
+                NeedsPaint(m_Controls[Index].Rect))
                 PaintControl(Surface, Index);
         }
-        if (m_HistoryOpen)
+        if (m_HistoryOpen && NeedsPaint(m_Panel))
             PaintHistory(Surface);
 #if SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-        PaintCaptionButtons(Surface, Client, Glass(GlassTone::Clear));
+        if (NeedsPaint(Caption))
+            PaintCaptionButtons(Surface, Client, Glass(GlassTone::Clear));
 #endif
     }
 
@@ -357,19 +383,16 @@ protected:
                 int Pressed = m_Pressed;
 
                 m_Pressed = -1;
+                InvalidateControl(Pressed);
                 if (GetCapture() == m_hwnd)
                     ReleaseCapture();
                 if (Pressed >= 0 && HitControl(Point) == Pressed)
                     Activate(Pressed);
-                Invalidate(NULL);
                 return 0;
             }
             case WM_CAPTURECHANGED:
-                if (m_Pressed >= 0)
-                {
-                    m_Pressed = -1;
-                    Invalidate(NULL);
-                }
+                InvalidateControl(m_Pressed);
+                m_Pressed = -1;
                 break;
             case WM_RBUTTONUP:
             {
@@ -418,8 +441,7 @@ protected:
                 if (WParam == FLASH_TIMER)
                 {
                     KillTimer(m_hwnd, FLASH_TIMER);
-                    m_Flash = -1;
-                    Invalidate(NULL);
+                    SetFlash(-1);
                     return 0;
                 }
                 break;
@@ -474,6 +496,7 @@ private:
 
     void CreateFonts()
     {
+        m_LabelFontCount = 0;
         static const LPCWSTR Faces[FALLBACK_FONTS] = {L"Segoe UI Variable Text", L"Arial", L"Verdana"};
         static const int ValueSizes[4] = {46, 36, 28, 20};
 
@@ -848,7 +871,7 @@ private:
     {
         const Control &Item = m_Controls[Index];
 
-        if (Item.Kind == KindDigit || Item.Kind == KindOperator || Item.Kind == KindEquals || Item.Kind == KindSubtle)
+        if (IsKeyControl(Item))
             return KeyEnabled(Effective((CALC_KEY)Item.Value));
         if (Item.Kind == KindBase)
             return m_Engine.Error == CALC_OK;
@@ -859,8 +882,60 @@ private:
     {
         if (Hot == m_Hot)
             return;
+        InvalidateControl(m_Hot);
         m_Hot = Hot;
-        Invalidate(NULL);
+        InvalidateControl(m_Hot);
+    }
+
+    void SetFlash(int Flash)
+    {
+        if (Flash == m_Flash)
+            return;
+        InvalidateControl(m_Flash);
+        m_Flash = Flash;
+        InvalidateControl(m_Flash);
+    }
+
+    void InvalidateControl(int Index)
+    {
+        if (Index >= 0 && Index < m_ControlCount)
+            Invalidate(&m_Controls[Index].Rect);
+    }
+
+    void KeyLooks(KeyLook *Looks) const
+    {
+        KeyText Text;
+
+        for (int Index = 0; Index < m_ControlCount; Index++)
+        {
+            CALC_KEY Key = Effective((CALC_KEY)m_Controls[Index].Value);
+
+            ZeroMemory(&Looks[Index], sizeof(Looks[Index]));
+            if (!IsKeyControl(m_Controls[Index]))
+                continue;
+            Label(Key, &Text);
+            StringCchCopyW(Looks[Index].Text, ARRAYSIZE(Looks[Index].Text), Text.Text);
+            Looks[Index].Checked = KeyChecked(Key);
+            Looks[Index].Enabled = ControlEnabled(Index);
+        }
+    }
+
+    void InvalidateValue(const KeyLook *Before)
+    {
+        KeyLook After[MAX_CONTROLS];
+        RECT Client, Band = m_Display;
+
+        GetClientRect(m_hwnd, &Client);
+        Band.left = 0;
+        Band.right = Client.right;
+        Invalidate(&Band);
+        KeyLooks(After);
+        for (int Index = 0; Index < m_ControlCount; Index++)
+        {
+            if (wcscmp(Before[Index].Text, After[Index].Text) != 0 ||
+                Before[Index].Checked != After[Index].Checked || Before[Index].Enabled != After[Index].Enabled)
+                InvalidateControl(Index);
+        }
     }
 
     void Activate(int Index)
@@ -900,7 +975,6 @@ private:
                 Press(Effective((CALC_KEY)Item.Value));
                 break;
         }
-        Invalidate(NULL);
     }
 
     void AddHistory()
@@ -923,14 +997,18 @@ private:
 
     void Press(CALC_KEY Key)
     {
+        KeyLook Before[MAX_CONTROLS];
+
         if (Key == CALC_KEY_PERCENT && m_Engine.Mode != CALC_MODE_STANDARD)
             Key = CALC_KEY_MODULO;
+        KeyLooks(Before);
         CalcPress(&m_Engine, Key);
         if (Key == CALC_KEY_EQUALS && m_Engine.Error == CALC_OK && m_Engine.Mode != CALC_MODE_PROGRAMMER)
             AddHistory();
         if (m_HistoryOpen)
             RefreshLayout();
-        Invalidate(NULL);
+        else
+            InvalidateValue(Before);
     }
 
     void PressFromKeyboard(CALC_KEY Key)
@@ -939,10 +1017,9 @@ private:
         {
             const Control &Item = m_Controls[Index];
 
-            if ((Item.Kind == KindDigit || Item.Kind == KindOperator || Item.Kind == KindEquals ||
-                 Item.Kind == KindSubtle) && Effective((CALC_KEY)Item.Value) == Key)
+            if (IsKeyControl(Item) && Effective((CALC_KEY)Item.Value) == Key)
             {
-                m_Flash = Index;
+                SetFlash(Index);
                 SetTimer(m_hwnd, FLASH_TIMER, 100, NULL);
                 break;
             }
@@ -1064,9 +1141,11 @@ private:
         const WCHAR *Text;
         HANDLE Memory;
         int Used = 0;
+        KeyLook Before[MAX_CONTROLS];
 
         if (!OpenClipboard(m_hwnd))
             return;
+        KeyLooks(Before);
         Memory = GetClipboardData(CF_UNICODETEXT);
         Text = Memory != NULL ? (const WCHAR *)GlobalLock(Memory) : NULL;
         if (Text != NULL)
@@ -1089,7 +1168,7 @@ private:
                 MessageBeep(MB_ICONWARNING);
         }
         CloseClipboard();
-        Invalidate(NULL);
+        InvalidateValue(Before);
     }
 
     CALC_KEY KeyFromCharacter(WCHAR Character) const
@@ -1188,10 +1267,37 @@ private:
         }
     }
 
+    HFONT FontForText(HDC Context, LPCWSTR Text, HFONT First, HFONT *Fallbacks)
+    {
+        HFONT Font = NULL;
+
+        for (int Index = 0; Index < m_LabelFontCount; Index++)
+        {
+            if (m_LabelFonts[Index].First == First && !wcscmp(m_LabelFonts[Index].Text, Text))
+                return m_LabelFonts[Index].Font;
+        }
+        if (FontHasText(Context, First, Text))
+            Font = First;
+        for (int Index = 1; Index < FALLBACK_FONTS && Font == NULL; Index++)
+        {
+            if (FontHasText(Context, Fallbacks[Index], Text))
+                Font = Fallbacks[Index];
+        }
+        if (m_LabelFontCount < (int)ARRAYSIZE(m_LabelFonts))
+        {
+            LabelFont &Entry = m_LabelFonts[m_LabelFontCount++];
+
+            StringCchCopyW(Entry.Text, ARRAYSIZE(Entry.Text), Text);
+            Entry.First = First;
+            Entry.Font = Font;
+        }
+        return Font;
+    }
+
     void DrawLabel(Canvas &Surface, const KeyText &Text, const RECT &Rect, HFONT First, HFONT *Fallbacks,
                    COLORREF Ink)
     {
-        HFONT Font = First;
+        HFONT Font;
         LPCWSTR String = Text.Text;
 
         if (Text.Icon)
@@ -1205,21 +1311,24 @@ private:
             Surface.Icon(Text.Icon, Glyph, Ink);
             return;
         }
-        if (!FontHasText(Surface.Dc(), Font, String))
+        Font = FontForText(Surface.Dc(), String, First, Fallbacks);
+        if (Font == NULL)
         {
-            Font = NULL;
-            for (int Index = 1; Index < FALLBACK_FONTS && Font == NULL; Index++)
-            {
-                if (FontHasText(Surface.Dc(), Fallbacks[Index], String))
-                    Font = Fallbacks[Index];
-            }
-            if (Font == NULL)
-            {
-                Font = First;
-                String = Text.Plain;
-            }
+            Font = First;
+            String = Text.Plain;
         }
         Surface.Text(String, Rect, Font, Ink, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    }
+
+    void PaintTitle(Canvas &Surface, const RECT &Caption, const RECT &Title)
+    {
+        WCHAR Text[64];
+
+        Surface.Fill(Caption, Glass(GlassTone::Clear));
+        LoadStringW(Instance, IDS_TITLE, Text, ARRAYSIZE(Text));
+        Surface.Text(Text, Title, GlassFont(TextStyle::Caption),
+                     IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary),
+                     DT_SINGLELINE | DT_VCENTER | DT_LEFT);
     }
 
     void PaintControl(Canvas &Surface, int Index)
@@ -1396,6 +1505,8 @@ private:
                 RECT Line = Item.Rect;
 
                 Any = TRUE;
+                if (!NeedsPaint(Item.Rect))
+                    continue;
                 if (Index == m_Hot)
                     Surface.FillRound(Item.Rect, m_Theme.ScaleF(4.0f), Index == m_Pressed ? c.SubtlePressed : c.SubtleHover);
                 Line.right -= S(12);
@@ -1432,6 +1543,8 @@ private:
     CALC_ENGINE m_Engine;
     Control m_Controls[MAX_CONTROLS];
     int m_ControlCount;
+    LabelFont m_LabelFonts[MAX_CONTROLS];
+    int m_LabelFontCount;
     int m_Hot;
     int m_Pressed;
     int m_Flash;

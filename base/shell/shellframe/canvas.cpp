@@ -103,6 +103,30 @@ SettleAlpha(HDC hdc, const RECT &rc)
 
 static void ComposeGlassIcon(HDC hdc, HIMAGELIST list, int index, int x, int y);
 
+struct TextSurface
+{
+    HDC Dc;
+    HBITMAP Bitmap;
+    HGDIOBJ OldBitmap;
+    PBYTE Bits;
+    LONG Width;
+    LONG Height;
+};
+
+struct TextScratch
+{
+    TextSurface Mask;
+    TextSurface Ink;
+    struct
+    {
+        LOGFONTW Face;
+        HFONT Font;
+    } Fonts[8];
+    UINT FontCount;
+};
+
+static void FreeTextScratch(TextScratch *scratch);
+
 Canvas::Canvas(HDC target, const RECT &bounds) :
     m_Target(target),
     m_Bounds(bounds),
@@ -117,7 +141,8 @@ Canvas::Canvas(HDC target, const RECT &bounds) :
     m_GlassText(),
     m_GlassTextCount(0),
     m_GlassIcon(),
-    m_GlassIconCount(0)
+    m_GlassIconCount(0),
+    m_TextScratch(NULL)
 {
     BITMAPINFO info = { };
     void *bits = NULL;
@@ -213,6 +238,11 @@ Canvas::~Canvas()
                area.left - m_Bounds.left, area.top - m_Bounds.top, SRCCOPY);
     for (UINT i = 0; i < m_GlassTextCount; i++)
         HeapFree(GetProcessHeap(), 0, m_GlassText[i].Text);
+    if (m_TextScratch)
+    {
+        FreeTextScratch(m_TextScratch);
+        delete m_TextScratch;
+    }
     SelectObject(m_Dc, m_OldBitmap);
     DeleteObject(m_Bitmap);
     DeleteDC(m_Dc);
@@ -584,17 +614,104 @@ NeutralInk(PBYTE pixel, const BYTE *inked, COLORREF color)
 }
 
 static void
-ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT format, UINT contrast,
-            const BITMAP &bitmap, BOOL topDown, BOOL native, BOOL opaque)
+FreeTextSurface(TextSurface *surface)
+{
+    if (surface->Bitmap)
+    {
+        SelectObject(surface->Dc, surface->OldBitmap);
+        DeleteObject(surface->Bitmap);
+    }
+    if (surface->Dc)
+        DeleteDC(surface->Dc);
+    ZeroMemory(surface, sizeof(*surface));
+}
+
+static void
+FreeScratchFonts(TextScratch *scratch)
+{
+    for (UINT i = 0; i < scratch->FontCount; i++)
+        DeleteObject(scratch->Fonts[i].Font);
+    scratch->FontCount = 0;
+}
+
+static void
+FreeTextScratch(TextScratch *scratch)
+{
+    FreeTextSurface(&scratch->Mask);
+    FreeTextSurface(&scratch->Ink);
+    FreeScratchFonts(scratch);
+}
+
+static BOOL
+PrepareTextSurface(TextSurface *surface, HDC hdc, const RECT &area)
+{
+    LONG width = max(surface->Width, area.right - area.left), height = max(surface->Height, area.bottom - area.top);
+
+    if (!surface->Dc)
+        surface->Dc = CreateCompatibleDC(hdc);
+    if (!surface->Dc)
+        return FALSE;
+    if (!surface->Bitmap || width > surface->Width || height > surface->Height)
+    {
+        BITMAPINFO info = { };
+        void *bits = NULL;
+        HBITMAP bitmap;
+        HGDIOBJ old;
+
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        bitmap = CreateDIBSection(surface->Dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (!bitmap)
+            return FALSE;
+        old = SelectObject(surface->Dc, bitmap);
+        if (surface->Bitmap)
+            DeleteObject(surface->Bitmap);
+        else
+            surface->OldBitmap = old;
+        surface->Bitmap = bitmap;
+        surface->Bits = (PBYTE)bits;
+        surface->Width = width;
+        surface->Height = height;
+    }
+    SelectClipRgn(surface->Dc, NULL);
+    SetViewportOrgEx(surface->Dc, -area.left, -area.top, NULL);
+    IntersectClipRect(surface->Dc, area.left, area.top, area.right, area.bottom);
+    SetBkMode(surface->Dc, TRANSPARENT);
+    return TRUE;
+}
+
+static HFONT
+ScratchFont(TextScratch *scratch, const LOGFONTW &face)
+{
+    HFONT font;
+
+    for (UINT i = 0; i < scratch->FontCount; i++)
+    {
+        if (!memcmp(&scratch->Fonts[i].Face, &face, sizeof(face)))
+            return scratch->Fonts[i].Font;
+    }
+    font = CreateFontIndirectW(&face);
+    if (!font)
+        return NULL;
+    scratch->Fonts[scratch->FontCount].Face = face;
+    scratch->Fonts[scratch->FontCount++].Font = font;
+    return font;
+}
+
+static void
+ComposeText(TextScratch *scratch, HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT format,
+            UINT contrast, const BITMAP &bitmap, BOOL topDown, BOOL native, BOOL opaque)
 {
     BYTE boost[256];
-    BITMAPINFO info = { };
     RECT area, surface = { 0, 0, bitmap.bmWidth, bitmap.bmHeight };
     LOGFONTW face;
     HFONT smooth = NULL, clear = NULL;
-    HDC memory, inkDc = NULL;
-    HBITMAP mask, ink = NULL;
-    HGDIOBJ oldMask, oldFont, oldInk = NULL;
+    HDC memory;
+    HGDIOBJ oldFont;
     PBYTE coverage = NULL, drawn = NULL;
     LONG width;
     BOOL dark = GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000;
@@ -603,8 +720,12 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     if (region <= NULLREGION || (!(format & DT_NOCLIP) && !IntersectRect(&area, &area, &box)) ||
         !LPtoDP(hdc, (POINT *)&area, 2) || !IntersectRect(&area, &area, &surface) || !LPtoDP(hdc, (POINT *)&box, 2))
         return;
-    memory = CreateCompatibleDC(hdc);
-    if (memory && (format & DT_SINGLELINE) && !(format & (DT_CENTER | DT_RIGHT | DT_NOCLIP)))
+    if (!scratch->Mask.Dc)
+        scratch->Mask.Dc = CreateCompatibleDC(hdc);
+    memory = scratch->Mask.Dc;
+    if (!memory)
+        return;
+    if ((format & DT_SINGLELINE) && !(format & (DT_CENTER | DT_RIGHT | DT_NOCLIP)))
     {
         /* The box is often much wider than its text: only the part with ink is worth the work.
          * A line height is left for glyphs that reach over the end of their advance width. */
@@ -615,82 +736,56 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
             area.right = min(area.right, line.right + max(1, line.bottom - line.top));
         SelectObject(memory, oldFont);
         if (area.right <= area.left)
-        {
-            DeleteDC(memory);
             return;
-        }
     }
     width = area.right - area.left;
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -(area.bottom - area.top);
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    mask = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void **)&coverage, NULL, 0) : NULL;
-    if (!mask || !coverage)
-    {
-        if (mask)
-            DeleteObject(mask);
-        if (memory)
-            DeleteDC(memory);
+    if (!PrepareTextSurface(&scratch->Mask, hdc, area))
         return;
-    }
-    oldMask = SelectObject(memory, mask);
-    SetViewportOrgEx(memory, -area.left, -area.top, NULL);
+    coverage = scratch->Mask.Bits;
     FillRect(memory, &area, (HBRUSH)GetStockObject(WHITE_BRUSH));
-    if (region == COMPLEXREGION)
+    if (region == COMPLEXREGION && !CopyClip(hdc, memory, area))
+        return;
+    if (GetObjectW(font, sizeof(face), &face) == sizeof(face))
     {
-        if (!CopyClip(hdc, memory, area))
+        if (scratch->FontCount > ARRAYSIZE(scratch->Fonts) - 2)
+            FreeScratchFonts(scratch);
+        if (face.lfQuality != ANTIALIASED_QUALITY)
         {
-            SelectObject(memory, oldMask);
-            DeleteObject(mask);
-            DeleteDC(memory);
-            return;
+            face.lfQuality = ANTIALIASED_QUALITY;
+            smooth = ScratchFont(scratch, face);
+        }
+        if (native && dark)
+        {
+            face.lfQuality = CLEARTYPE_QUALITY;
+            clear = ScratchFont(scratch, face);
         }
     }
-    if (GetObjectW(font, sizeof(face), &face) == sizeof(face) && face.lfQuality != ANTIALIASED_QUALITY)
-    {
-        face.lfQuality = ANTIALIASED_QUALITY;
-        smooth = CreateFontIndirectW(&face);
-    }
-    if (native && dark && GetObjectW(font, sizeof(face), &face) == sizeof(face))
-    {
-        face.lfQuality = CLEARTYPE_QUALITY;
-        clear = CreateFontIndirectW(&face);
-    }
     oldFont = SelectObject(memory, smooth ? smooth : font);
-    SetBkMode(memory, TRANSPARENT);
     SetTextColor(memory, RGB(0, 0, 0));
     DrawTextW(memory, text, -1, &box, format | DT_NOPREFIX);
     SelectObject(memory, oldFont);
     if (native)
     {
-        inkDc = CreateCompatibleDC(hdc);
-        ink = inkDc ? CreateDIBSection(inkDc, &info, DIB_RGB_COLORS, (void **)&drawn, NULL, 0) : NULL;
-        if (ink && drawn)
+        if (PrepareTextSurface(&scratch->Ink, hdc, area))
         {
-            oldInk = SelectObject(inkDc, ink);
+            drawn = scratch->Ink.Bits;
             GdiFlush();
             for (LONG y = area.top; y < area.bottom; y++)
             {
                 LONG line = topDown ? y : bitmap.bmHeight - 1 - y;
 
-                CopyMemory(drawn + (SIZE_T)(y - area.top) * width * 4,
+                CopyMemory(drawn + (SIZE_T)(y - area.top) * scratch->Ink.Width * 4,
                            (const BYTE *)bitmap.bmBits + (SIZE_T)line * bitmap.bmWidthBytes + (SIZE_T)area.left * 4,
                            (SIZE_T)width * 4);
             }
-            SetViewportOrgEx(inkDc, -area.left, -area.top, NULL);
-            if (region == COMPLEXREGION && !CopyClip(hdc, inkDc, area))
+            if (region == COMPLEXREGION && !CopyClip(hdc, scratch->Ink.Dc, area))
                 drawn = NULL;
         }
-        else
-            drawn = NULL;
         if (drawn)
         {
+            HDC inkDc = scratch->Ink.Dc;
             HGDIOBJ oldInkFont = SelectObject(inkDc, clear ? clear : smooth ? smooth : font);
 
-            SetBkMode(inkDc, TRANSPARENT);
             SetTextColor(inkDc, color);
             DrawTextW(inkDc, text, -1, &box, format | DT_NOPREFIX);
             SelectObject(inkDc, oldInkFont);
@@ -706,8 +801,8 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     }
     for (LONG y = area.top; y < area.bottom; y++)
     {
-        const BYTE *source = coverage + (SIZE_T)(y - area.top) * width * 4;
-        const BYTE *inkRow = drawn ? drawn + (SIZE_T)(y - area.top) * width * 4 : NULL;
+        const BYTE *source = coverage + (SIZE_T)(y - area.top) * scratch->Mask.Width * 4;
+        const BYTE *inkRow = drawn ? drawn + (SIZE_T)(y - area.top) * scratch->Ink.Width * 4 : NULL;
         LONG line = topDown ? y : bitmap.bmHeight - 1 - y;
         PBYTE pixel = (PBYTE)bitmap.bmBits + (SIZE_T)line * bitmap.bmWidthBytes + (SIZE_T)area.left * 4;
 
@@ -746,19 +841,6 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
             pixel[3] = (BYTE)(c + (alpha * (255 - c) + 127) / 255);
         }
     }
-    if (oldInk)
-        SelectObject(inkDc, oldInk);
-    if (ink)
-        DeleteObject(ink);
-    if (inkDc)
-        DeleteDC(inkDc);
-    SelectObject(memory, oldMask);
-    DeleteObject(mask);
-    DeleteDC(memory);
-    if (smooth)
-        DeleteObject(smooth);
-    if (clear)
-        DeleteObject(clear);
 }
 
 void
@@ -769,8 +851,12 @@ Canvas::Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT form
 
     BITMAP bitmap = { 0, m_Width, m_Height, m_Width * 4, 1, 32, m_Bits };
 
+    if (!m_TextScratch)
+        m_TextScratch = new TextScratch();
+    if (!m_TextScratch)
+        return;
     m_Graphics->Flush(Gdiplus::FlushIntentionSync);
-    ComposeText(m_Dc, text, rc, font, color, format, 0, bitmap, TRUE, TRUE, !m_Transparent);
+    ComposeText(m_TextScratch, m_Dc, text, rc, font, color, format, 0, bitmap, TRUE, TRUE, !m_Transparent);
 }
 
 void
@@ -791,7 +877,10 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
         return;
     }
     GdiFlush();
-    ComposeText(hdc, text, rc, font, color, format, contrast, section.dsBm, DibTopDown(hdc, section), FALSE, FALSE);
+    TextScratch scratch = { };
+    ComposeText(&scratch, hdc, text, rc, font, color, format, contrast, section.dsBm, DibTopDown(hdc, section), FALSE,
+                FALSE);
+    FreeTextScratch(&scratch);
 }
 
 SIZE

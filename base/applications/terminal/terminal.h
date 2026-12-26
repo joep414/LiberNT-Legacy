@@ -170,6 +170,8 @@ private:
     void Paint(HDC hdc, const RECT &update);
     void DrawRow(HDC hdc, int row, const RECT &client);
     void DrawCursor(HDC hdc);
+    bool CursorRect(RECT *rc) const;
+    void RefreshCursor();
     void UpdateScrollBar();
     void ReleaseFonts();
     void SendText(const std::wstring &text);

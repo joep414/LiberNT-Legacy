@@ -7,6 +7,7 @@ include_directories(
 list(APPEND SOURCE
     Environment.cpp
     Profiles.cpp
+    Repaint.cpp
     VtScreen.cpp
     Win32Input.cpp
     ${terminal_dir}/vt.cpp
