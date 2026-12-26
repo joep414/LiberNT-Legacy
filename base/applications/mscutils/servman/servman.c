@@ -10,6 +10,7 @@
 #include "precomp.h"
 
 #include <winnls.h>
+#include <libernt/mmcview.h>
 
 HINSTANCE hInstance;
 HANDLE ProcessHeap;
@@ -23,10 +24,14 @@ wWinMain(HINSTANCE hThisInstance,
 {
     LPWSTR lpAppName;
     HWND hMainWnd;
+    HWND hParent;
     HACCEL hAccelTable;
     MSG Msg;
     int Ret = 1;
     INITCOMMONCONTROLSEX icex;
+
+    if (!MmcGetViewParent(lpCmdLine, &hParent))
+        return 1;
 
     switch (GetUserDefaultUILanguage())
     {
@@ -58,6 +63,7 @@ wWinMain(HINSTANCE hThisInstance,
     if (InitMainWindowImpl())
     {
         hMainWnd = CreateMainWindow(lpAppName,
+                                    hParent,
                                     nCmdShow);
         if (hMainWnd != NULL)
         {

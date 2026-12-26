@@ -20,7 +20,7 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
-IDI_MAIN       ICON "res/hdisk.ico"
+IDI_MAIN       ICON "../../../../dll/win32/setupapi/res/53.ico"
 
 #pragma code_page(65001)
 

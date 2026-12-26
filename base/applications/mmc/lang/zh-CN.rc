@@ -202,6 +202,7 @@ BEGIN
 
     IDS_CONSOLEROOT "控制台根节点"
     IDS_OPEN_FAILED "无法打开控制台文件 %s。它可能不存在，可能不是控制台文件，或者可能需要更高版本的控制台。"
+    IDS_NAME        "名称"
 
     IDS_AUTHORMODE "作者模式"
     IDS_USERMODE_FULL "用户模式 - 完全访问"
@@ -219,8 +220,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDM_TB_UNDO         "撤消"
-    IDM_TB_REDO         "重做"
+    IDM_TB_BACK         "后退"
+    IDM_TB_FORWARD      "前进"
     IDM_TB_UP           "向上一级"
     IDM_TB_SCOPE_PANE   "显示/隐藏控制台树"
     IDM_TB_EXPORT_LIST  "导出列表"

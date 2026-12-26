@@ -11,6 +11,7 @@
 
 #include <windowsx.h>
 #include <shellapi.h>
+#include <libernt/mmcview.h>
 
 static const WCHAR szMainWndClass[] = L"ServManWndClass";
 
@@ -155,7 +156,7 @@ VOID SetMenuAndButtonStates(PMAIN_WND_INFO Info)
     UINT i;
 
     /* get handle to menu */
-    hMainMenu = GetMenu(Info->hMainWnd);
+    hMainMenu = Info->hMainMenu;
 
     /* set all to greyed */
     for (i = ID_START; i <= ID_RESTART; i++)
@@ -298,6 +299,9 @@ pCreateToolbar(PMAIN_WND_INFO Info)
                     numButtons,
                     (LPARAM)Buttons);
 
+        if (GetWindowLongPtrW(Info->hMainWnd, GWL_STYLE) & WS_CHILD)
+            MmcShareToolbar(GetParent(Info->hMainWnd), Info->hTool);
+
         return TRUE;
     }
 
@@ -312,7 +316,8 @@ CreateStatusBar(PMAIN_WND_INFO Info)
     Info->hStatus = CreateWindowEx(0,
                                    STATUSCLASSNAME,
                                    NULL,
-                                   WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+                                   WS_CHILD | WS_VISIBLE |
+                                   ((GetWindowLongPtr(Info->hMainWnd, GWL_STYLE) & WS_CHILD) ? 0 : SBARS_SIZEGRIP),
                                    0, 0, 0, 0,
                                    Info->hMainWnd,
                                    (HMENU)IDC_STATUSBAR,
@@ -355,7 +360,7 @@ InitMainWnd(PMAIN_WND_INFO Info)
     Info->bIsUserAnAdmin = TRUE;// IsUserAnAdmin();
     if (Info->bIsUserAnAdmin)
     {
-        HMENU hMainMenu = GetMenu(Info->hMainWnd);
+        HMENU hMainMenu = Info->hMainMenu;
 
         SendMessage(Info->hTool,
                     TB_SETSTATE,
@@ -551,7 +556,7 @@ MainWndCommand(PMAIN_WND_INFO Info,
             SetListViewStyle(Info->hListView, LVS_ICON);
             ListView_Arrange(Info->hListView, LVA_DEFAULT);
 
-            CheckMenuRadioItem(GetMenu(Info->hMainWnd),
+            CheckMenuRadioItem(Info->hMainMenu,
                                ID_VIEW_LARGE,
                                ID_VIEW_DETAILS,
                                ID_VIEW_LARGE,
@@ -562,7 +567,7 @@ MainWndCommand(PMAIN_WND_INFO Info,
             SetListViewStyle(Info->hListView, LVS_SMALLICON);
             ListView_Arrange(Info->hListView, LVA_DEFAULT);
 
-            CheckMenuRadioItem(GetMenu(Info->hMainWnd),
+            CheckMenuRadioItem(Info->hMainMenu,
                                ID_VIEW_LARGE,
                                ID_VIEW_DETAILS,
                                ID_VIEW_SMALL,
@@ -572,7 +577,7 @@ MainWndCommand(PMAIN_WND_INFO Info,
         case ID_VIEW_LIST:
             SetListViewStyle(Info->hListView,
                              LVS_LIST);
-            CheckMenuRadioItem(GetMenu(Info->hMainWnd),
+            CheckMenuRadioItem(Info->hMainMenu,
                                ID_VIEW_LARGE,
                                ID_VIEW_DETAILS,
                                ID_VIEW_LIST,
@@ -582,7 +587,7 @@ MainWndCommand(PMAIN_WND_INFO Info,
         case ID_VIEW_DETAILS:
             SetListViewStyle(Info->hListView,
                              LVS_REPORT);
-            CheckMenuRadioItem(GetMenu(Info->hMainWnd),
+            CheckMenuRadioItem(Info->hMainMenu,
                                ID_VIEW_LARGE,
                                ID_VIEW_DETAILS,
                                ID_VIEW_DETAILS,
@@ -610,12 +615,15 @@ MainWndResize(PMAIN_WND_INFO Info,
               WORD cy)
 {
     RECT rcClient, rcTool, rcStatus;
-    int lvHeight, iToolHeight, iStatusHeight;
+    int lvHeight, iToolHeight = 0, iStatusHeight;
 
     /* Size toolbar and get height */
-    SendMessage(Info->hTool, TB_AUTOSIZE, 0, 0);
-    GetWindowRect(Info->hTool, &rcTool);
-    iToolHeight = rcTool.bottom - rcTool.top;
+    if (GetParent(Info->hTool) == Info->hMainWnd)
+    {
+        SendMessage(Info->hTool, TB_AUTOSIZE, 0, 0);
+        GetWindowRect(Info->hTool, &rcTool);
+        iToolHeight = rcTool.bottom - rcTool.top;
+    }
 
     /* Size status bar and get height */
     SendMessage(Info->hStatus, WM_SIZE, 0, 0);
@@ -661,6 +669,23 @@ MainWndProc(HWND hwnd,
             /* Initialize the main window context */
             Info->hMainWnd = hwnd;
             Info->SelectedItem = NO_ITEM_SELECTED;
+            if (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD)
+            {
+                HMENU hViewMenu;
+
+                Info->hMainMenu = LoadMenuW(hInstance, MAKEINTRESOURCEW(IDR_MAINMENU));
+
+                /* The console has its own Customize item */
+                hViewMenu = GetSubMenu(Info->hMainMenu, 2);
+                DeleteMenu(hViewMenu, ID_VIEW_CUST, MF_BYCOMMAND);
+                DeleteMenu(hViewMenu, GetMenuItemCount(hViewMenu) - 1, MF_BYPOSITION);
+                SendMessageW(GetParent(hwnd), MMC_VIEW_SETMENUS,
+                             (WPARAM)GetSubMenu(Info->hMainMenu, 1), (LPARAM)hViewMenu);
+            }
+            else
+            {
+                Info->hMainMenu = GetMenu(hwnd);
+            }
 
             SetWindowLongPtr(hwnd,
                              GWLP_USERDATA,
@@ -676,9 +701,14 @@ MainWndProc(HWND hwnd,
             ShowWindow(hwnd,
                        Info->nCmdShow);
 
-            SetFocus(Info->hListView);
+            if (!(GetWindowLongPtr(hwnd, GWL_STYLE) & WS_CHILD))
+                SetFocus(Info->hListView);
         }
         break;
+
+        case WM_SETFOCUS:
+            SetFocus(Info->hListView);
+            break;
 
         case WM_SIZE:
         {
@@ -921,8 +951,10 @@ HandleDefaultMessage:
 
 HWND
 CreateMainWindow(LPCTSTR lpCaption,
+                 HWND hParent,
                  int nCmdShow)
 {
+    RECT Rect = {0};
     PMAIN_WND_INFO Info;
     HWND hMainWnd = NULL;
 
@@ -934,15 +966,18 @@ CreateMainWindow(LPCTSTR lpCaption,
     {
         Info->nCmdShow = nCmdShow;
 
-        hMainWnd = CreateWindowEx(WS_EX_WINDOWEDGE,
+        if (hParent != NULL)
+            GetClientRect(hParent, &Rect);
+
+        hMainWnd = CreateWindowEx(hParent ? 0 : WS_EX_WINDOWEDGE,
                                   szMainWndClass,
                                   lpCaption,
-                                  WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                  CW_USEDEFAULT,
-                                  CW_USEDEFAULT,
-                                  680,
-                                  450,
-                                  NULL,
+                                  (hParent ? WS_CHILD | WS_VISIBLE : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                  hParent ? 0 : CW_USEDEFAULT,
+                                  hParent ? 0 : CW_USEDEFAULT,
+                                  hParent ? Rect.right : 680,
+                                  hParent ? Rect.bottom : 450,
+                                  hParent,
                                   NULL,
                                   hInstance,
                                   Info);
@@ -950,7 +985,8 @@ CreateMainWindow(LPCTSTR lpCaption,
         {
             //int ret;
             //ret = GetLastError();
-            GetError();
+            if (hParent == NULL)
+                GetError();
             HeapFree(ProcessHeap,
                      0,
                      Info);

@@ -10,8 +10,8 @@
 #pragma once
 
 /* Toolbar Button Indices */
-#define BTN_UNDO            0
-#define BTN_REDO            1
+#define BTN_BACK            0
+#define BTN_FORWARD         1
 #define BTN_UP              2
 #define BTN_SCOPE_PANE      3
 #define BTN_EXPORT_LIST     4
@@ -30,12 +30,19 @@ private:
     CAtlString m_ConsoleTitle;
     HMENU m_hMenuConsoleSmall;
     HMENU m_hMenuConsoleLarge;
+    HMENU m_hActionMenu;
+    HMENU m_hViewMenu;
+    HWND m_hMenuLastFocus;
     DOCUMENT_MODE m_DocumentMode;
     BOOL m_LogicalReadOnly;
     BOOL m_PreventViewCustomization;
+    BOOL m_bUserConsole;
+    int m_iScopePaneWidth;
+    CAtlString m_ApplicationTitle;
 
     CToolbar<DWORD_PTR> m_ToolBar;
     int m_iToolBarHeight;
+    HWND m_hViewToolBar;
     BOOL m_bToolBarVisible;
     HIMAGELIST m_hToolBarImageList;
     BOOL m_bStandardMenusVisible;
@@ -62,9 +69,14 @@ public:
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
+        MESSAGE_HANDLER(WM_ACTIVATE, OnActivate)
         MESSAGE_HANDLER(WM_USER_CLOSE_CHILD, OnCloseChild)
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
+        MESSAGE_HANDLER(WM_ENTERMENULOOP, OnEnterMenuLoop)
+        MESSAGE_HANDLER(WM_EXITMENULOOP, OnExitMenuLoop)
+        MESSAGE_HANDLER(WM_INITMENUPOPUP, OnInitMenuPopup)
         MESSAGE_HANDLER(WM_MENUSELECT, OnMenuSelect)
+        MESSAGE_HANDLER(WM_DEVICECHANGE, OnDeviceChange)
 
         COMMAND_ID_HANDLER(IDM_FILE_NEW, OnFileNew)
         COMMAND_ID_HANDLER(IDM_FILE_OPEN, OnFileOpen)
@@ -95,10 +107,13 @@ public:
         COMMAND_ID_HANDLER(IDM_HELP_ABOUT_MMC, OnHelpAboutMMC)
         COMMAND_ID_HANDLER(IDM_HELP_ABOUT_SNAPIN, OnHelpAboutSnapin)
 
+        COMMAND_ID_HANDLER(IDM_TB_BACK, OnToolbarHistory)
+        COMMAND_ID_HANDLER(IDM_TB_FORWARD, OnToolbarHistory)
         COMMAND_ID_HANDLER(IDM_TB_UP, OnToolbarSelectParent)
         COMMAND_ID_HANDLER(IDM_TB_SCOPE_PANE, OnToolbarScopePane)
         COMMAND_ID_HANDLER(IDM_TB_ACTIONS_PANE, OnToolbarActionsPane)
 
+        COMMAND_RANGE_HANDLER(IDM_TOOL_FIRST, IDM_TOOL_LAST, OnToolCommand)
         COMMAND_RANGE_HANDLER(0, IDM_MDI_FIRSTCHILD - 1, OnMDIForward)
     END_MSG_MAP()
 
@@ -146,6 +161,9 @@ private:
         m_DocumentMode = DocumentMode_Author;
         m_LogicalReadOnly = FALSE;
         m_PreventViewCustomization = FALSE;
+        m_bUserConsole = FALSE;
+        m_iScopePaneWidth = 0;
+        m_ApplicationTitle.Empty();
         m_bToolBarVisible = TRUE;
         m_NextViewId = 1;
         m_NextNodeId = 1;
@@ -154,6 +172,10 @@ private:
 
     void UpdateMenu()
     {
+        static const UINT AuthorCommands[] = { IDM_FILE_NEW, IDM_FILE_OPEN, IDM_FILE_SAVE, IDM_FILE_SAVEAS, IDM_FILE_ADD };
+        for (UINT i = 0; i < _countof(AuthorCommands); i++)
+            EnableMenuItem(m_hMenuConsoleLarge, AuthorCommands[i], MF_BYCOMMAND | (m_bUserConsole ? MF_GRAYED : MF_ENABLED));
+
         if (m_ViewList.IsEmpty())
             SetMenu(m_hMenuConsoleSmall);
         else
@@ -165,6 +187,8 @@ private:
     {
         if (m_ViewList.IsEmpty())
             m_ConsoleTitle.LoadString(IDS_APPTITLE);
+        else if (!m_ApplicationTitle.IsEmpty())
+            m_ConsoleTitle = m_ApplicationTitle;
         else if (!m_Filename.IsEmpty())
             CreateFileConsoleTitle(m_ConsoleTitle);
         else
@@ -211,12 +235,18 @@ public:
     ~CMainWnd();
 
     LRESULT OnCreate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnSize(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnCloseChild(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnDestroy(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnClose(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnNotify(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnEnterMenuLoop(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnExitMenuLoop(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnInitMenuPopup(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnMenuSelect(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+
+    LRESULT OnDeviceChange(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
 
     LRESULT OnFileNew(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnFileOpen(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
@@ -237,9 +267,11 @@ public:
     LRESULT OnHelpAboutMMC(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnHelpAboutSnapin(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
 
+    LRESULT OnToolbarHistory(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnToolbarSelectParent(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnToolbarScopePane(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnToolbarActionsPane(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
+    LRESULT OnToolCommand(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnMDIForward(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
 
     BOOL OpenConsoleFile(const CAtlString &FileName);
@@ -248,6 +280,7 @@ private:
     BOOL CreateView(CSnapin *RootNode, CSnapin *SelectedNode = NULL);
     LRESULT LoadSnapinCache();
     void UpdateLayout();
+    void LayoutViewToolBar();
     void UpdateViews();
 
     VOID UpdateRecentFilesMenu();
@@ -257,18 +290,24 @@ private:
     LRESULT SaveMscFile(const CAtlString &FileName);
     LRESULT LoadMscFile(const CAtlString &FileName);
     HRESULT ParseScopeTree(MscFile *mscFile, IXMLDOMElement *pRootElement);
+    void ParseViews(MscFile *mscFile, IXMLDOMElement *pRootElement);
+    void ParseVisualAttributes(MscFile *mscFile, IXMLDOMElement *pRootElement);
 
 public:
     CAtlString *GetConsoleTitle();
     void SetConsoleTitle(CAtlString consoleTitle);
     BOOL IsToolBarVisible();
     VOID SetToolBarVisible(BOOL bVisible);
+    HWND GetToolBar() { return m_ToolBar.m_hWnd; }
+    VOID SetViewToolBar(HWND hToolBar);
+    BOOL IsActiveView(HWND hView) { return (HWND)m_MDIClient.SendMessage(WM_MDIGETACTIVE, 0, 0) == hView; }
     BOOL AreStandardMenusVisible();
     VOID SetStandardMenusVisible(BOOL bVisible);
 
     VOID UpdateAboutSnapinMenu(CSnapin *Snapin);
     VOID UpdateViewMenu(LISTVIEW_MODE ListViewMode);
     VOID UpdateUpToolButton(BOOL bShow);
+    VOID UpdateHistoryButtons(BOOL bBack, BOOL bForward);
 
     int GetSnapinCacheCount();
     CSnapinCacheEntry *GetSnapinCacheEntry(int nIndex);
@@ -281,6 +320,7 @@ public:
     void UnregisterView(CConsoleWnd *pView);
     UINT GetNextNodeId();
     VOID UpdateNextNodeId(UINT NodeId);
+    int GetScopePaneWidth() { return m_iScopePaneWidth; }
     DOCUMENT_MODE GetDocumentMode();
     void SetDocumentMode(DOCUMENT_MODE DocumentMode);
     BOOL GetLogicalReadOnly();

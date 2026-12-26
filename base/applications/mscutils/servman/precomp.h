@@ -53,6 +53,7 @@ typedef struct _MAIN_WND_INFO
     HWND  hStatus;
     HWND  hTool;
     HWND  hHeader;
+    HMENU hMainMenu;
     HMENU hShortcutMenu;
     int   nCmdShow;
 
@@ -95,7 +96,7 @@ VOID UpdateServiceCount(PMAIN_WND_INFO Info);
 VOID ChangeListViewText(PMAIN_WND_INFO Info, ENUM_SERVICE_STATUS_PROCESS* pService, UINT Column);
 BOOL InitMainWindowImpl(VOID);
 VOID UninitMainWindowImpl(VOID);
-HWND CreateMainWindow(LPCTSTR lpCaption, int nCmdShow);
+HWND CreateMainWindow(LPCTSTR lpCaption, HWND hParent, int nCmdShow);
 
 /* listview.c */
 VOID SetListViewStyle(HWND hListView, DWORD View);

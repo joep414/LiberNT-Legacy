@@ -3,4 +3,14 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 STRINGTABLE
 BEGIN
     IDS_MANAGE "Manage"
+    IDS_COMPMGMT "Computer Management"
+    IDS_COMPMGMT_LOCAL "Computer Management (Local)"
+    IDS_SYSTEM_TOOLS "System Tools"
+    IDS_STORAGE "Storage"
+    IDS_SERVICES_APPS "Services and Applications"
+    IDS_EVENT_VIEWER "Event Viewer"
+    IDS_LOCAL_USERS "Local Users and Groups"
+    IDS_DEVICE_MANAGER "Device Manager"
+    IDS_DISK_MANAGEMENT "Disk Management"
+    IDS_SERVICES "Services"
 END

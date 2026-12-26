@@ -51,6 +51,22 @@ CSnapin::GetNodeId()
     return m_NodeId;
 }
 
+CSnapin *
+CSnapin::FindNode(UINT NodeId)
+{
+    if (m_NodeId == NodeId)
+        return this;
+
+    POSITION pos = m_SubNodes.GetHeadPosition();
+    while (pos != NULL)
+    {
+        CSnapin *Found = m_SubNodes.GetNext(pos)->FindNode(NodeId);
+        if (Found)
+            return Found;
+    }
+    return NULL;
+}
+
 CSnapinCacheEntry *CSnapin::CacheEntry()
 {
     return m_CacheEntry;

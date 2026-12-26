@@ -141,7 +141,9 @@ CAddDialog::OnInitDialog(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHan
     /* Get Snapins from the Cache */
     for (int i = 0; i < m_MainWnd->GetSnapinCacheCount(); i++)
     {
-        InsertListItem(m_Available, m_MainWnd->GetSnapinCacheEntry(i));
+        CSnapinCacheEntry *CacheEntry = m_MainWnd->GetSnapinCacheEntry(i);
+        if (CacheEntry->IsStandAlone())
+            InsertListItem(m_Available, CacheEntry);
     }
 
     /* Create the snapin alias tree */

@@ -593,6 +593,16 @@ MscFile::GetString(UINT StringId, BSTR *pString)
 
     CHK_HR(pStringNode->get_text(pString));
 
+    if (*pString && **pString == L'@')
+    {
+        WCHAR szText[MAX_PATH];
+
+        CHK_HR(SHLoadIndirectString(*pString, szText, _countof(szText), NULL));
+        SysFreeString(*pString);
+        *pString = SysAllocString(szText);
+        CHK_ALLOC(*pString);
+    }
+
 CleanUp:
     SAFE_RELEASE(pStringNode);
     SAFE_RELEASE(pDocument2);

@@ -15,6 +15,7 @@ list(APPEND CPP_SOURCE
     CSnapin.cpp
     CSnapinCacheEntry.cpp
     CSnapinAlias.cpp
+    CViewHost.cpp
     misc.cpp
     mscfile.cpp
     mmc.cpp
@@ -25,6 +26,7 @@ list(APPEND CPP_SOURCE
     CConsoleWnd.h
     CMainWnd.h
     CSnapin.h
+    CViewHost.h
     CImageList.h
     precomp.h
     resource.h)
@@ -36,7 +38,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options(mmc PRIVATE -Wno-write-strings)
 endif()
 target_link_libraries(mmc uuid cpprt mmc_uuids)
-add_importlibs(mmc oleaut32 ole32 shlwapi shell32 advapi32 comdlg32 comctl32 user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(mmc oleaut32 ole32 shlwapi shell32 advapi32 comdlg32 comctl32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
 add_pch(mmc precomp.h CPP_SOURCE)
 add_dependencies(mmc psdk)
 add_cd_file(TARGET mmc DESTINATION reactos/system32 FOR all)

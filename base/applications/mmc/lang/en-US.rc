@@ -38,7 +38,7 @@ BEGIN
     END
     POPUP "&View"
     BEGIN
-        MENUITEM "Add/Remove Colums", IDM_VIEW_COLUMNS
+        MENUITEM "Add/Remove Columns", IDM_VIEW_COLUMNS
         MENUITEM SEPARATOR
         MENUITEM "Large Icons", IDM_VIEW_LARGE_ICONS
         MENUITEM "Small Icons", IDM_VIEW_SMALL_ICONS
@@ -81,7 +81,7 @@ BEGIN
     BEGIN
         POPUP "View"
         BEGIN
-            MENUITEM "Add/Remove Colums", IDM_VIEW_COLUMNS
+            MENUITEM "Add/Remove Columns", IDM_VIEW_COLUMNS
             MENUITEM SEPARATOR
             MENUITEM "Large Icons", IDM_VIEW_LARGE_ICONS
             MENUITEM "Small Icons", IDM_VIEW_SMALL_ICONS
@@ -195,6 +195,7 @@ BEGIN
 
     IDS_CONSOLEROOT "Console Root"
     IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
+    IDS_NAME        "Name"
 
     IDS_AUTHORMODE "Author mode"
     IDS_USERMODE_FULL "User mode - full access"
@@ -212,8 +213,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDM_TB_UNDO         "Undo"
-    IDM_TB_REDO         "Redo"
+    IDM_TB_BACK         "Back"
+    IDM_TB_FORWARD      "Forward"
     IDM_TB_UP           "Up One Level"
     IDM_TB_SCOPE_PANE   "Show/Hide Console Tree"
     IDM_TB_EXPORT_LIST  "Export List"

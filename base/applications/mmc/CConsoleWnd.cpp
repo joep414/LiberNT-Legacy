@@ -9,11 +9,19 @@
 
 #include "precomp.h"
 
+#define MIN_PANE_WIDTH 50
+
 CConsoleWnd::CConsoleWnd(CMainWnd *MainWnd, CSnapin *RootNode, CSnapin *SelectedNode)
 {
     m_MainWnd = MainWnd;
     m_ViewRootNode = RootNode;
     m_ViewSelectedNode = SelectedNode ? SelectedNode : RootNode;
+    m_SelectedNodeId = m_ViewSelectedNode->GetNodeId();
+    m_iHistory = -1;
+    m_ActiveHost = NULL;
+    m_bUpdatingTree = FALSE;
+    m_bDraggingSplitter = FALSE;
+    m_hLastFocus = NULL;
     m_ListViewMode = ListView_Detail;
     m_pfnSuperWindowProc = DefMDIChildProc;
 
@@ -34,6 +42,9 @@ CConsoleWnd::OnCreate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
 {
     SetWindowLongPtr(0, (LONG_PTR)this);
 
+    /* The tools paint from their own processes, so this window must not draw over them */
+    ModifyStyle(0, WS_CLIPCHILDREN);
+
     m_bStatusBarVisible = TRUE;
     m_bDescriptionBarVisible = FALSE;
     m_bTreeViewVisible = TRUE;
@@ -44,7 +55,9 @@ CConsoleWnd::OnCreate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
 
     RECT Rect;
     GetClientRect(&Rect);
-    m_iTreeViewWidth = (Rect.right - Rect.left) / 4;
+    m_iTreeViewWidth = m_MainWnd->GetScopePaneWidth();
+    if (m_iTreeViewWidth <= 0)
+        m_iTreeViewWidth = (Rect.right - Rect.left) / 4;
     m_iActionsPaneWidth = (Rect.right - Rect.left) / 4;
 
     m_StatusBar.Create(this->m_hWnd, NULL);
@@ -61,11 +74,21 @@ CConsoleWnd::OnCreate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
     m_DescriptionBar.SetWindowText(L"Test");
 
     m_TreeView.Create(this->m_hWnd,
-                        WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_SHOWSELALWAYS | TVS_EDITLABELS);
+                        WS_CHILD | WS_VISIBLE | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS);
+    SetWindowTheme(m_TreeView, L"Explorer", NULL);
+    TreeView_SetExtendedStyle(m_TreeView.m_hWnd, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
 
     m_TreeView.SetImageList(m_MainWnd->SnapinImageList(), TVSIL_NORMAL);
 
-    m_ListView.Create(this->m_hWnd, &Rect, NULL, WS_CHILD | WS_VISIBLE | ViewModeToStyle(m_ListViewMode), WS_EX_CLIENTEDGE);
+    m_ListView.Create(this->m_hWnd, &Rect, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_SINGLESEL | LVS_SHAREIMAGELISTS | ViewModeToStyle(m_ListViewMode), WS_EX_CLIENTEDGE);
+    m_ListView.SetImageList(m_MainWnd->SnapinImageList(), LVSIL_SMALL);
+    m_ListView.SetImageList(m_MainWnd->SnapinImageList(), LVSIL_NORMAL);
+
+    CAtlString NameColumn(MAKEINTRESOURCE(IDS_NAME));
+    m_ListView.InsertColumn(0, (LPWSTR)NameColumn.GetString(), LVCFMT_LEFT, 250);
+
+    if (m_MainWnd->GetDocumentMode() == DocumentMode_UserSDI)
+        ModifyStyle(WS_SYSMENU, 0);
 
     m_ViewId = m_MainWnd->RegisterView(this);
 
@@ -81,6 +104,7 @@ CConsoleWnd::OnCreate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
 LRESULT
 CConsoleWnd::OnDestroy(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    CloseViewHosts(FALSE);
     m_MainWnd->UnregisterView(this);
     m_MainWnd->PostMessage(WM_USER_CLOSE_CHILD, 0, 0);
     return 0;
@@ -185,12 +209,14 @@ CConsoleWnd::OnNotify(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
     switch (phdr->code)
     {
         case TVN_BEGINLABELEDIT:
-            return FALSE;
+            return !CanRename((CSnapin *)((LPNMTVDISPINFO)lParam)->item.lParam);
 
         case TVN_ENDLABELEDIT:
             {
                 TV_DISPINFO *pNM = (TV_DISPINFO *)lParam;
                 LPWSTR pszText = pNM->item.pszText;
+                if (!pszText)
+                    return FALSE;
                 CSnapin *Snapin = (CSnapin *)pNM->item.lParam;
                 Snapin->SetDisplayName(pszText);
                 TreeView_SetItem(pNM->hdr.hwndFrom, &pNM->item);
@@ -204,11 +230,23 @@ CConsoleWnd::OnNotify(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandle
                 CSnapin *OldSnapin = (CSnapin *)pNmTreeview->itemOld.lParam;
                 CSnapin *NewSnapin = (CSnapin *)pNmTreeview->itemNew.lParam;
 
+                if (m_bUpdatingTree || NewSnapin == NULL)
+                    return FALSE;
+
+                m_ViewSelectedNode = NewSnapin;
+                m_SelectedNodeId = NewSnapin->GetNodeId();
+                ShowNode(NewSnapin);
+                AddToHistory(m_SelectedNodeId);
+
                 m_DescriptionBar.SetWindowText(NewSnapin->DisplayName());
                 m_MainWnd->UpdateAboutSnapinMenu((NewSnapin == m_MainWnd->GetRootSnapin()) ? NULL : NewSnapin);
                 if ((OldSnapin == m_MainWnd->GetRootSnapin()) != (NewSnapin == m_MainWnd->GetRootSnapin()))
                     m_MainWnd->UpdateUpToolButton((NewSnapin == m_MainWnd->GetRootSnapin()) ? FALSE : TRUE);
             }
+            return FALSE;
+
+        case LVN_ITEMACTIVATE:
+            SelectListedNode(((LPNMITEMACTIVATE)lParam)->iItem);
             return FALSE;
     }
 
@@ -220,6 +258,92 @@ CConsoleWnd::OnActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHand
 {
 //    m_MainWnd->UpdateToolbuttons(m_bTreeViewVisible, m_bActionsPaneVisible);
     m_MainWnd->UpdateViewMenu(m_ListViewMode);
+    return 0;
+}
+
+LRESULT
+CConsoleWnd::OnMDIActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    BOOL bActive = (HWND)lParam == m_hWnd;
+
+    m_MainWnd->SetViewToolBar(bActive && m_ActiveHost ? m_ActiveHost->GetToolBar() : NULL);
+    m_MainWnd->UpdateHistoryButtons(bActive && m_iHistory > 0, bActive && m_iHistory < m_History.GetSize() - 1);
+    bHandled = FALSE;
+    return 0;
+}
+
+LRESULT
+CConsoleWnd::OnSetFocus(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    DefMDIChildProc(m_hWnd, nMessage, wParam, lParam);
+
+    if (m_hLastFocus && IsChild(m_hLastFocus) && ::IsWindowVisible(m_hLastFocus))
+        ::SetFocus(m_hLastFocus);
+    else if (m_bTreeViewVisible)
+        m_TreeView.SetFocus();
+    else if (m_ActiveHost)
+        m_ActiveHost->SetFocus();
+    else
+        m_ListView.SetFocus();
+    return 0;
+}
+
+VOID
+CConsoleWnd::SaveFocus()
+{
+    HWND hFocus = ::GetFocus();
+
+    if (hFocus && IsChild(hFocus))
+        m_hLastFocus = hFocus;
+}
+
+BOOL
+CConsoleWnd::CanRename(CSnapin *Node)
+{
+    if (!Node || (m_MainWnd->GetDocumentMode() != DocumentMode_Author && m_MainWnd->GetLogicalReadOnly()))
+        return FALSE;
+
+    return Node == m_MainWnd->GetRootSnapin() || (Node->CacheEntry() && Node->CacheEntry()->IsStandAlone());
+}
+
+LRESULT
+CConsoleWnd::OnLButtonDown(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    int x = GET_X_LPARAM(lParam);
+
+    if (m_bTreeViewVisible && x >= m_iTreeViewWidth && x < m_iTreeViewWidth + m_iSplitterWidth)
+    {
+        SetCapture();
+        m_bDraggingSplitter = TRUE;
+    }
+    return 0;
+}
+
+LRESULT
+CConsoleWnd::OnMouseMove(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    if (m_bDraggingSplitter)
+    {
+        RECT Rect;
+        GetClientRect(&Rect);
+        m_iTreeViewWidth = max(MIN_PANE_WIDTH, min(GET_X_LPARAM(lParam), Rect.right - MIN_PANE_WIDTH));
+        UpdateLayout();
+    }
+    return 0;
+}
+
+LRESULT
+CConsoleWnd::OnLButtonUp(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    if (m_bDraggingSplitter)
+        ReleaseCapture();
+    return 0;
+}
+
+LRESULT
+CConsoleWnd::OnCaptureChanged(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    m_bDraggingSplitter = FALSE;
     return 0;
 }
 
@@ -307,8 +431,141 @@ CConsoleWnd::AddTreeViewItemRecursive(HTREEITEM hParentTreeItem, CSnapin *Node)
 VOID
 CConsoleWnd::UpdateTreeView()
 {
+    m_bUpdatingTree = TRUE;
     m_TreeView.DeleteItem(TVI_ROOT);
+    m_bUpdatingTree = FALSE;
+
     AddTreeViewItemRecursive(TVI_ROOT, m_ViewRootNode);
+}
+
+VOID
+CConsoleWnd::ShowNode(CSnapin *Node)
+{
+    CViewHost *OldHost = m_ActiveHost;
+
+    m_ActiveHost = GetViewHost(Node);
+    if (!m_ActiveHost)
+        FillListView(Node);
+
+    UpdateLayout();
+
+    HWND hNewView = m_ActiveHost ? m_ActiveHost->m_hWnd : m_ListView.m_hWnd;
+    HWND hOldView = OldHost ? OldHost->m_hWnd : m_ListView.m_hWnd;
+    ::SetWindowPos(hNewView, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (hOldView != hNewView)
+        ::ShowWindow(hOldView, SW_HIDE);
+
+    UpdateViewToolBar();
+}
+
+HWND
+CConsoleWnd::GetMainToolBar()
+{
+    return m_MainWnd->GetToolBar();
+}
+
+VOID
+CConsoleWnd::UpdateViewToolBar()
+{
+    if (m_MainWnd->IsActiveView(m_hWnd))
+        m_MainWnd->SetViewToolBar(m_ActiveHost ? m_ActiveHost->GetToolBar() : NULL);
+}
+
+VOID
+CConsoleWnd::FillListView(CSnapin *Node)
+{
+    int iItem = 0;
+
+    m_ListView.SendMessage(LVM_DELETEALLITEMS);
+
+    POSITION pos = Node->m_SubNodes.GetHeadPosition();
+    while (pos)
+    {
+        CSnapin *ChildNode = Node->m_SubNodes.GetNext(pos);
+        LVITEMW Item = { LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM };
+
+        Item.iItem = iItem++;
+        Item.pszText = (LPWSTR)ChildNode->DisplayName().GetString();
+        Item.iImage = ChildNode->CacheEntry()->NormalImageIndex();
+        Item.lParam = (LPARAM)ChildNode;
+        m_ListView.SendMessage(LVM_INSERTITEMW, 0, (LPARAM)&Item);
+    }
+}
+
+VOID
+CConsoleWnd::SelectListedNode(int iItem)
+{
+    LVITEMW Item = { LVIF_PARAM, iItem };
+
+    if (!m_ListView.SendMessage(LVM_GETITEMW, 0, (LPARAM)&Item))
+        return;
+
+    HTREEITEM hItem = m_TreeView.GetNextItem(m_TreeView.GetSelection(), TVGN_CHILD);
+    while (hItem && m_TreeView.GetItemData(hItem) != (DWORD_PTR)Item.lParam)
+        hItem = m_TreeView.GetNextItem(hItem, TVGN_NEXT);
+
+    if (hItem)
+        m_TreeView.SelectItem(hItem);
+}
+
+CViewHost *
+CConsoleWnd::GetViewHost(CSnapin *Node)
+{
+    const CAtlString& Command = Node->CacheEntry()->ViewCommand();
+    if (Command.IsEmpty())
+        return NULL;
+
+    POSITION pos = m_ViewHosts.GetHeadPosition();
+    while (pos)
+    {
+        CViewHost *Host = m_ViewHosts.GetNext(pos);
+        if (Host->GetNodeId() == Node->GetNodeId())
+            return Host->Launch(Command) ? Host : NULL;
+    }
+
+    CViewHost *Host = new CViewHost(this, Node->GetNodeId());
+    RECT Rect;
+    m_ListView.GetWindowRect(&Rect);
+    ::MapWindowPoints(NULL, m_hWnd, (LPPOINT)&Rect, 2);
+    if (!Host->Create(m_hWnd, Rect, NULL, WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, WS_EX_CLIENTEDGE))
+    {
+        delete Host;
+        return NULL;
+    }
+
+    m_ViewHosts.AddTail(Host);
+    return Host->Launch(Command) ? Host : NULL;
+}
+
+VOID
+CConsoleWnd::CloseViewHosts(BOOL bRemovedOnly)
+{
+    POSITION pos = m_ViewHosts.GetHeadPosition();
+    while (pos)
+    {
+        POSITION current = pos;
+        CViewHost *Host = m_ViewHosts.GetNext(pos);
+
+        if (bRemovedOnly && m_ViewRootNode->FindNode(Host->GetNodeId()))
+            continue;
+
+        if (Host == m_ActiveHost)
+        {
+            m_ActiveHost = NULL;
+            UpdateViewToolBar();
+        }
+        m_ViewHosts.RemoveAt(current);
+        Host->Close();
+        delete Host;
+    }
+}
+
+VOID
+CConsoleWnd::ForwardDeviceChange(WPARAM wParam)
+{
+    POSITION pos = m_ViewHosts.GetHeadPosition();
+    while (pos)
+        m_ViewHosts.GetNext(pos)->ForwardDeviceChange(wParam);
 }
 
 BOOL
@@ -422,6 +679,8 @@ CConsoleWnd::UpdateLayout()
 
     /* Move the list view */
     m_ListView.MoveWindow(iListViewPosX, iListViewPosY, iListViewWidth, iListViewHeight);
+    if (m_ActiveHost)
+        m_ActiveHost->MoveWindow(iListViewPosX, iListViewPosY, iListViewWidth, iListViewHeight);
 
     m_DescriptionBar.MoveWindow(iListViewPosX, 0, iListViewWidth, iDescriptionBarHeight);
 }
@@ -429,6 +688,13 @@ CConsoleWnd::UpdateLayout()
 VOID
 CConsoleWnd::UpdateView()
 {
+    CloseViewHosts(TRUE);
+    RemoveDeletedHistory();
+
+    m_ViewSelectedNode = m_ViewRootNode->FindNode(m_SelectedNodeId);
+    if (!m_ViewSelectedNode)
+        m_ViewSelectedNode = m_ViewRootNode;
+
     UpdateTreeView();
 }
 
@@ -436,6 +702,74 @@ VOID
 CConsoleWnd::SetStatusBarText(LPWSTR pszStatusText)
 {
      m_StatusBar.SetText(pszStatusText);
+}
+
+HTREEITEM
+CConsoleWnd::FindTreeItem(HTREEITEM hItem, CSnapin *Node)
+{
+    for (; hItem; hItem = m_TreeView.GetNextItem(hItem, TVGN_NEXT))
+    {
+        if (m_TreeView.GetItemData(hItem) == (DWORD_PTR)Node)
+            return hItem;
+
+        HTREEITEM hFound = FindTreeItem(m_TreeView.GetNextItem(hItem, TVGN_CHILD), Node);
+        if (hFound)
+            return hFound;
+    }
+    return NULL;
+}
+
+VOID
+CConsoleWnd::AddToHistory(UINT NodeId)
+{
+    if (m_iHistory < 0 || m_History[m_iHistory] != NodeId)
+    {
+        m_iHistory++;
+        while (m_History.GetSize() > m_iHistory)
+            m_History.RemoveAt(m_History.GetSize() - 1);
+        m_History.Add(NodeId);
+    }
+    UpdateHistoryButtons();
+}
+
+VOID
+CConsoleWnd::RemoveDeletedHistory()
+{
+    for (int i = 0; i < m_History.GetSize();)
+    {
+        if (m_ViewRootNode->FindNode(m_History[i]) && (i == 0 || m_History[i] != m_History[i - 1]))
+        {
+            i++;
+            continue;
+        }
+
+        m_History.RemoveAt(i);
+        if (i <= m_iHistory)
+            m_iHistory--;
+    }
+}
+
+VOID
+CConsoleWnd::UpdateHistoryButtons()
+{
+    if (m_MainWnd->IsActiveView(m_hWnd))
+        m_MainWnd->UpdateHistoryButtons(m_iHistory > 0, m_iHistory < m_History.GetSize() - 1);
+}
+
+VOID
+CConsoleWnd::MoveInHistory(int iOffset)
+{
+    int iTarget = m_iHistory + iOffset;
+    if (iTarget < 0 || iTarget >= m_History.GetSize())
+        return;
+
+    CSnapin *Node = m_ViewRootNode->FindNode(m_History[iTarget]);
+    HTREEITEM hItem = Node ? FindTreeItem(m_TreeView.GetNextItem(NULL, TVGN_ROOT), Node) : NULL;
+    if (!hItem)
+        return;
+
+    m_iHistory = iTarget;
+    m_TreeView.SelectItem(hItem);
 }
 
 VOID

@@ -67,6 +67,7 @@ HWND hwndListView;                          /* ListView control */          // N
 HWND hwndEventDetails;                      /* Event details pane */
 HWND hwndStatus;                            /* Status bar */
 HWND hwndStatusProgress;                    /* Progress bar in the status bar */
+HWND hwndConsole;                           /* Console window that hosts this one, if any */
 HMENU hMainMenu;                            /* The application's main menu */
 
 HTREEITEM htiSystemLogs = NULL, htiAppLogs = NULL, htiUserLogs = NULL;
@@ -583,6 +584,9 @@ wWinMain(HINSTANCE hInstance,
         return -1;
 
     msg.wParam = (WPARAM)-1;
+
+    if (!MmcGetViewParent(GetCommandLineW(), &hwndConsole))
+        goto Quit;
 
     /* Store the instance handle in the global variable */
     hInst = hInstance;
@@ -3058,7 +3062,8 @@ Quit:
         TreeView_EnsureVisible(hwndTreeView, hItemDefault);
     }
     InvalidateRect(hwndTreeView, NULL, FALSE);
-    SetFocus(hwndTreeView);
+    if (!hwndConsole)
+        SetFocus(hwndTreeView);
 
     return;
 }
@@ -3124,13 +3129,15 @@ InitInstance(HINSTANCE hInstance)
 
     /* Create the main window */
     rs = Settings.wpPos.rcNormalPosition;
+    if (hwndConsole)
+        GetClientRect(hwndConsole, &rs);
     hwndMainWindow = CreateWindowW(EVENTVWR_WNDCLASS,
                                    szTitle,
-                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                   (hwndConsole ? WS_CHILD | WS_CLIPSIBLINGS : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN,
                                    rs.left, rs.top,
                                    (rs.right  != CW_USEDEFAULT && rs.left != CW_USEDEFAULT) ? rs.right - rs.left : CW_USEDEFAULT,
                                    (rs.bottom != CW_USEDEFAULT && rs.top  != CW_USEDEFAULT) ? rs.bottom - rs.top : CW_USEDEFAULT,
-                                   NULL,
+                                   hwndConsole,
                                    NULL,
                                    hInstance,
                                    NULL);
@@ -3141,7 +3148,7 @@ InitInstance(HINSTANCE hInstance)
     hwndStatus = CreateWindowExW(0,                                  // no extended styles
                                  STATUSCLASSNAMEW,                   // status bar
                                  L"",                                // no text
-                                 WS_CHILD | WS_VISIBLE | CCS_BOTTOM | SBARS_SIZEGRIP, // styles
+                                 WS_CHILD | WS_VISIBLE | CCS_BOTTOM | (hwndConsole ? 0 : SBARS_SIZEGRIP), // styles
                                  0, 0, 0, 0,                         // x, y, cx, cy
                                  hwndMainWindow,                     // parent window
                                  (HMENU)100,                         // window ID
@@ -3286,7 +3293,7 @@ InitInstance(HINSTANCE hInstance)
     sfn.Flags           = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_SHAREAWARE;
     sfn.lpstrDefExt     = L"evt";
 
-    ShowWindow(hwndMainWindow, Settings.wpPos.showCmd);
+    ShowWindow(hwndMainWindow, hwndConsole ? SW_SHOW : Settings.wpPos.showCmd);
     UpdateWindow(hwndMainWindow);
 
     return TRUE;
@@ -3369,15 +3376,30 @@ WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     switch (uMsg)
     {
         case WM_CREATE:
-            hMainMenu = GetMenu(hWnd);
+            hMainMenu = hwndConsole ? LoadMenuW(hInst, MAKEINTRESOURCEW(IDM_EVENTVWR)) : GetMenu(hWnd);
+            if (hwndConsole)
+            {
+                HMENU hLogMenu = GetSubMenu(hMainMenu, 0);
+                INT Last = GetMenuItemCount(hLogMenu) - 1;
+
+                /* Exit and the separator above it */
+                DeleteMenu(hLogMenu, Last, MF_BYPOSITION);
+                DeleteMenu(hLogMenu, Last - 1, MF_BYPOSITION);
+                SendMessageW(hwndConsole, MMC_VIEW_SETMENUS, (WPARAM)hLogMenu, (LPARAM)GetSubMenu(hMainMenu, 1));
+            }
             break;
 
         case WM_DESTROY:
         {
-            GetWindowPlacement(hwndMainWindow, &Settings.wpPos);
+            if (!hwndConsole)
+                GetWindowPlacement(hwndMainWindow, &Settings.wpPos);
             PostQuitMessage(0);
             break;
         }
+
+        case WM_SETFOCUS:
+            SetFocus(hwndTreeView);
+            break;
 
         case WM_NOTIFY:
         {

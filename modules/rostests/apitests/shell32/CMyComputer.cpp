@@ -374,6 +374,14 @@ static void TestDesktopThisPCFind()
         ok(find == 0, "Expected no Find or Search entry, found %u\n", find);
     }
     DestroyMenu(menu);
+
+    WCHAR command[MAX_PATH] = L"";
+    DWORD size = sizeof(command);
+    const LSTATUS status = SHGetValueW(HKEY_CLASSES_ROOT,
+                                       L"CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\shell\\Manage\\command",
+                                       NULL, NULL, command, &size);
+    ok(status == ERROR_SUCCESS, "Reading the Manage command returned %ld\n", status);
+    ok(StrStrIW(command, L"\\compmgmt.msc") != NULL, "Manage runs '%ls'\n", command);
 }
 
 START_TEST(DesktopThisPCFind)

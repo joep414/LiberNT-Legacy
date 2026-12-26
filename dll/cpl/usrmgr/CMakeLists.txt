@@ -10,6 +10,7 @@ list(APPEND SOURCE
     userprops.c
     users.c
     usrmgr.c
+    view.c
     usrmgr.h)
 
 file(GLOB usrmgr_rc_deps resources/*.*)

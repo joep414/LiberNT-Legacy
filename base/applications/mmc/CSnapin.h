@@ -42,6 +42,7 @@ public:
 
     void SetDisplayName(LPWSTR pszName);
     UINT GetNodeId();
+    CSnapin *FindNode(UINT NodeId);
 
     CAtlList<CSnapin*> m_SubNodes;
 

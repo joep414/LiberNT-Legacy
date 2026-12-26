@@ -60,14 +60,17 @@
 #define IDM_HELP_ABOUT_MMC     1251
 #define IDM_HELP_ABOUT_SNAPIN  1252
 #define IDM_MDI_FIRSTCHILD     9500
+#define IDM_TOOL_FIRST         20000
+#define IDM_TOOL_LAST          59999
 
-#define IDM_TB_UNDO            1500
-#define IDM_TB_REDO            1501
+#define IDM_TB_BACK            1500
+#define IDM_TB_FORWARD         1501
 #define IDM_TB_UP              1502
 #define IDM_TB_SCOPE_PANE      1503
 #define IDM_TB_EXPORT_LIST     1504
 #define IDM_TB_HELP            1505
 #define IDM_TB_ACTIONS_PANE    1506
+#define IDM_TB_VIEW_SEPARATOR  1507
 
 #define IDD_DIALOG_ADD                3000
 #define IDC_ADD_BUTTON_ADD            3001
@@ -112,6 +115,7 @@
 
 #define IDS_CONSOLEROOT               5010
 #define IDS_OPEN_FAILED               5011
+#define IDS_NAME                      5012
 
 #define IDS_AUTHORMODE                5100
 #define IDS_USERMODE_FULL             5101

@@ -34,6 +34,7 @@
 #define ROUND_UP(n, align) ROUND_DOWN(((ULONG)n) + (align) - 1, (align))
 
 #include <strsafe.h>
+#include <libernt/mmcview.h>
 
 #include <commctrl.h>
 #include <commdlg.h>

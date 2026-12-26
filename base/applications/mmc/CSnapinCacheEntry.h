@@ -26,8 +26,13 @@ private:
 
     HICON m_hIcon;
 
+    CAtlString m_ViewCommand;
+    BOOL m_bStandAlone;
+
+    void LoadViewIcon(const CAtlString& viewIcon, HIMAGELIST hImageList);
+
 public:
-    CSnapinCacheEntry(const CAtlString& guidString, const CAtlString& aboutGuidString, const CAtlString& name, HIMAGELIST hImageList);
+    CSnapinCacheEntry(const CAtlString& guidString, const CAtlString& aboutGuidString, const CAtlString& name, const CAtlString& viewCommand, const CAtlString& viewIcon, BOOL bStandAlone, HIMAGELIST hImageList);
     ~CSnapinCacheEntry();
 
     const CAtlString& GuidString() const { return m_GuidString; }
@@ -36,6 +41,10 @@ public:
     const CAtlString& Provider() const { return m_Provider; }
     const CAtlString& Description() const { return m_Description; }
     const CAtlString& Version() const { return m_Version; }
+
+    const CAtlString& ViewCommand() const { return m_ViewCommand; }
+
+    BOOL IsStandAlone() const { return m_bStandAlone; }
 
     HICON Icon() { return m_hIcon; }
 
@@ -59,11 +68,7 @@ public:
 
         CRegKey NodeTypesKey;
         ret = NodeTypesKey.Open(SnapinKey, L"StandAlone", KEY_READ);
-        if (ret != ERROR_SUCCESS)
-        {
-            SnapinKey.Close();
-            return NULL;
-        }
+        BOOL bStandAlone = (ret == ERROR_SUCCESS);
         NodeTypesKey.Close();
 
         CAtlString Name;
@@ -102,15 +107,25 @@ public:
             AboutGuidString = Buffer;
         }
 
+        CAtlString ViewCommand;
+        dwSize = sizeof(Buffer);
+        if (SHGetValueW(SnapinKey, NULL, L"ViewCommand", NULL, Buffer, &dwSize) == ERROR_SUCCESS)
+            ViewCommand = Buffer;
+
+        CAtlString ViewIcon;
+        dwSize = sizeof(Buffer);
+        if (SHGetValueW(SnapinKey, NULL, L"ViewIcon", NULL, Buffer, &dwSize) == ERROR_SUCCESS)
+            ViewIcon = Buffer;
+
         SnapinKey.Close();
 
-        if (AboutGuidString.IsEmpty())
+        if (ViewIcon.IsEmpty() && (AboutGuidString.IsEmpty() || !bStandAlone))
         {
             return NULL;
         }
 
         CAtlString GuidString = guidString;
 
-        return new CSnapinCacheEntry(GuidString, AboutGuidString, Name, hImageList);
+        return new CSnapinCacheEntry(GuidString, AboutGuidString, Name, ViewCommand, ViewIcon, bStandAlone, hImageList);
     }
 };

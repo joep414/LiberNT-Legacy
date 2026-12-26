@@ -11,8 +11,8 @@
 
 static TBBUTTON TbButtons[] =
 {
-    { BTN_UNDO, IDM_TB_UNDO, 0, BTNS_BUTTON, {0}, 0, 0 },
-    { BTN_REDO, IDM_TB_REDO, 0, BTNS_BUTTON, {0}, 0, 0 },
+    { BTN_BACK, IDM_TB_BACK, 0, BTNS_BUTTON, {0}, 0, 0 },
+    { BTN_FORWARD, IDM_TB_FORWARD, 0, BTNS_BUTTON, {0}, 0, 0 },
     { 4, IDC_STATIC, TBSTATE_ENABLED, BTNS_SEP, {0}, 0, 0 },
     { BTN_UP, IDM_TB_UP, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
     { BTN_SCOPE_PANE, IDM_TB_SCOPE_PANE, TBSTATE_ENABLED | TBSTATE_CHECKED, BTNS_CHECK, {0}, 0, 0 },
@@ -20,7 +20,8 @@ static TBBUTTON TbButtons[] =
     { BTN_EXPORT_LIST, IDM_TB_EXPORT_LIST, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
     { 4, IDC_STATIC, TBSTATE_ENABLED, BTNS_SEP, {0}, 0, 0 },
     { BTN_HELP, IDM_TB_HELP, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-    { BTN_ACTIONS_PANE, IDM_TB_ACTIONS_PANE, TBSTATE_ENABLED, BTNS_CHECK, {0}, 0, 0 }
+    { BTN_ACTIONS_PANE, IDM_TB_ACTIONS_PANE, TBSTATE_ENABLED, BTNS_CHECK, {0}, 0, 0 },
+    { 4, IDM_TB_VIEW_SEPARATOR, TBSTATE_ENABLED | TBSTATE_HIDDEN, BTNS_SEP, {0}, 0, 0 }
 };
 
 CMainWnd::CMainWnd()
@@ -28,16 +29,22 @@ CMainWnd::CMainWnd()
     , m_DocumentMode(DocumentMode_Author)
     , m_LogicalReadOnly(FALSE)
     , m_PreventViewCustomization(FALSE)
+    , m_bUserConsole(FALSE)
+    , m_iScopePaneWidth(0)
+    , m_hViewToolBar(NULL)
     , m_bToolBarVisible(true)
     , m_NextViewId(1)
     , m_RootNode(NULL)
     , m_NextNodeId(1)
 {
+    m_hMenuLastFocus = NULL;
     m_FrameThunk.Init(XDefFrameProc, this);
     m_pfnSuperWindowProc = m_FrameThunk.GetWNDPROC();
     ::CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     m_hMenuConsoleSmall = LoadMenu(_AtlBaseModule.GetModuleInstance(), MAKEINTRESOURCE(IDM_CONSOLE_SMALL));
     m_hMenuConsoleLarge = LoadMenu(_AtlBaseModule.GetModuleInstance(), MAKEINTRESOURCE(IDM_CONSOLE_LARGE));
+    m_hActionMenu = GetSubMenu(m_hMenuConsoleLarge, 1);
+    m_hViewMenu = GetSubMenu(m_hMenuConsoleLarge, 2);
     m_hSnapinImageList = ImageList_Create(GetSystemMetrics(SM_CXSMICON),
                                           GetSystemMetrics(SM_CYSMICON),
                                           ILC_MASK | ILC_COLOR32,
@@ -160,6 +167,98 @@ CMainWnd::OnNotify(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     return 0;
 }
 
+static VOID
+AppendMenuItems(HMENU hMenu, HMENU hSource, UINT IdOffset, INT First)
+{
+    INT Count = GetMenuItemCount(hSource);
+    for (INT i = First; i < Count; i++)
+    {
+        WCHAR Text[256];
+        MENUITEMINFOW Item = { sizeof(Item) };
+        Item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING;
+        Item.dwTypeData = Text;
+        Item.cch = _countof(Text);
+        if (!GetMenuItemInfoW(hSource, i, TRUE, &Item))
+            continue;
+
+        Item.wID += IdOffset;
+        InsertMenuItemW(hMenu, GetMenuItemCount(hMenu), TRUE, &Item);
+    }
+}
+
+LRESULT
+CMainWnd::OnEnterMenuLoop(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    HWND hFocus = ::GetFocus();
+
+    /* The menu gets no keys while a window of a tool process has the focus */
+    if (hFocus && ::GetWindowThreadProcessId(hFocus, NULL) != GetCurrentThreadId())
+    {
+        m_hMenuLastFocus = hFocus;
+        ::SetFocus(m_ToolBar.m_hWnd);
+    }
+    bHandled = FALSE;
+    return 0;
+}
+
+LRESULT
+CMainWnd::OnExitMenuLoop(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    if (m_hMenuLastFocus && ::GetFocus() == m_ToolBar.m_hWnd)
+        ::SetFocus(m_hMenuLastFocus);
+    m_hMenuLastFocus = NULL;
+    bHandled = FALSE;
+    return 0;
+}
+
+LRESULT
+CMainWnd::OnInitMenuPopup(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    HMENU hMenu = (HMENU)wParam;
+    BOOL bView = hMenu == m_hViewMenu;
+
+    bHandled = FALSE;
+    if (!bView && hMenu != m_hActionMenu)
+        return 0;
+
+    CConsoleWnd *Console = GetActiveChildInfo();
+    HMENU hDefault = LoadMenuW(_AtlBaseModule.GetModuleInstance(), MAKEINTRESOURCEW(IDM_CONSOLE_LARGE));
+    if (!Console || !hDefault)
+    {
+        DestroyMenu(hDefault);
+        return 0;
+    }
+
+    while (DeleteMenu(hMenu, 0, MF_BYPOSITION));
+
+    CViewHost *Host = Console->GetActiveHost();
+    HMENU hTool = !Host ? NULL : (bView ? Host->GetViewMenu() : Host->GetActionMenu());
+    if (GetMenuItemCount(hTool) > 0)
+    {
+        AppendMenuItems(hMenu, hTool, IDM_TOOL_FIRST, 0);
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    }
+
+    HMENU hSource = GetSubMenu(hDefault, bView ? 2 : 1);
+    AppendMenuItems(hMenu, hSource, 0, bView && Host ? GetMenuItemCount(hSource) - 1 : 0);
+    DestroyMenu(hDefault);
+
+    if (bView && !Host)
+        UpdateViewMenu(Console->GetListViewMode());
+    return 0;
+}
+
+LRESULT
+CMainWnd::OnToolCommand(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
+{
+    CConsoleWnd *Console = GetActiveChildInfo();
+    CViewHost *Host = Console ? Console->GetActiveHost() : NULL;
+
+    if (Host)
+        Host->ForwardCommand(wID - IDM_TOOL_FIRST);
+    return 0;
+}
+
 LRESULT
 CMainWnd::OnMenuSelect(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
@@ -173,6 +272,26 @@ CMainWnd::OnMenuSelect(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandl
     CAtlString menuText(MAKEINTRESOURCE(menuItem));
     child->SetStatusBarText(menuText.GetString());
     return 0;
+}
+
+LRESULT
+CMainWnd::OnActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    CConsoleWnd *Console = LOWORD(wParam) == WA_INACTIVE ? GetActiveChildInfo() : NULL;
+
+    if (Console)
+        Console->SaveFocus();
+    bHandled = FALSE;
+    return 0;
+}
+
+LRESULT
+CMainWnd::OnDeviceChange(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    POSITION pos = m_ViewList.GetHeadPosition();
+    while (pos)
+        m_ViewList.GetNext(pos)->ForwardDeviceChange(wParam);
+    return TRUE;
 }
 
 LRESULT
@@ -494,6 +613,15 @@ CMainWnd::OnHelpAboutSnapin(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHan
 }
 
 LRESULT
+CMainWnd::OnToolbarHistory(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
+{
+    CConsoleWnd* child = GetActiveChildInfo();
+    if (child)
+        child->MoveInHistory(wID == IDM_TB_BACK ? -1 : 1);
+    return 0;
+}
+
+LRESULT
 CMainWnd::OnToolbarSelectParent(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
 {
     CConsoleWnd* child = GetActiveChildInfo();
@@ -545,7 +673,7 @@ CMainWnd::CreateView(CSnapin *RootNode, CSnapin *SelectedNode)
     MDICREATESTRUCT mcs;
     HWND hChild;
 
-    mcs.szTitle = RootNode->DisplayName().GetString();
+    mcs.szTitle = (m_DocumentMode == DocumentMode_UserSDI) ? L"" : RootNode->DisplayName().GetString();
     mcs.szClass = CConsoleWnd::GetWndClassName();
     mcs.hOwner = _AtlBaseModule.GetModuleInstance();
     mcs.x = mcs.cx = CW_USEDEFAULT;
@@ -592,6 +720,32 @@ CMainWnd::SetToolBarVisible(BOOL bVisible)
 {
     m_bToolBarVisible = bVisible;
     UpdateLayout();
+}
+
+VOID
+CMainWnd::SetViewToolBar(HWND hToolBar)
+{
+    if (m_hViewToolBar && m_hViewToolBar != hToolBar)
+        ::ShowWindowAsync(m_hViewToolBar, SW_HIDE);
+
+    m_hViewToolBar = hToolBar;
+    m_ToolBar.SendMessageW(TB_HIDEBUTTON, IDM_TB_VIEW_SEPARATOR, MAKELPARAM(hToolBar == NULL, 0));
+    LayoutViewToolBar();
+}
+
+void
+CMainWnd::LayoutViewToolBar()
+{
+    RECT rcToolBar, rcSeparator;
+
+    if (!m_hViewToolBar)
+        return;
+
+    m_ToolBar.GetClientRect(&rcToolBar);
+    m_ToolBar.SendMessageW(TB_GETITEMRECT, m_ToolBar.SendMessageW(TB_BUTTONCOUNT) - 1, (LPARAM)&rcSeparator);
+    ::SetWindowPos(m_hViewToolBar, NULL, rcSeparator.right, rcSeparator.top,
+                   max(rcToolBar.right - rcSeparator.right, 0), rcSeparator.bottom - rcSeparator.top,
+                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
 }
 
 BOOL
@@ -734,6 +888,7 @@ CMainWnd::UpdateLayout()
     }
 
     m_ToolBar.SetWindowPos(NULL, rcToolBar.left, rcToolBar.top, rcToolBar.right, rcToolBar.bottom, nToolBarFlags);
+    LayoutViewToolBar();
 
     m_MDIClient.SetWindowPos(NULL, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom, SWP_NOZORDER);
 }
@@ -824,6 +979,14 @@ CMainWnd::UpdateUpToolButton(BOOL bShow)
         if (ToolButton.idCommand == IDM_TB_UP)
             m_ToolBar.DeleteButton(3);
     }
+    LayoutViewToolBar();
+}
+
+VOID
+CMainWnd::UpdateHistoryButtons(BOOL bBack, BOOL bForward)
+{
+    m_ToolBar.SendMessageW(TB_ENABLEBUTTON, IDM_TB_BACK, MAKELPARAM(bBack, 0));
+    m_ToolBar.SendMessageW(TB_ENABLEBUTTON, IDM_TB_FORWARD, MAKELPARAM(bForward, 0));
 }
 
 VOID
@@ -1129,7 +1292,9 @@ CMainWnd::LoadMscFile(const CAtlString &FileName)
     if (hr != S_OK)
         goto done;
 
-    /* Parse the Views Element and create the views */
+    ParseViews(mscFile, pRootElement);
+    ParseVisualAttributes(mscFile, pRootElement);
+    m_bUserConsole = (m_DocumentMode != DocumentMode_Author);
 
 done:
     VariantClear(&ProgramMode);
@@ -1190,4 +1355,36 @@ done:
         pScopeTreeElement->Release();
 
     return hr;
+}
+
+void
+CMainWnd::ParseViews(MscFile *mscFile, IXMLDOMElement *pRootElement)
+{
+    CComPtr<IXMLDOMElement> pViews, pView;
+    CComVariant Width;
+
+    if (mscFile->GetElement(pRootElement, (LPWSTR)L"Views", &pViews) == S_OK &&
+        mscFile->GetElement(pViews, (LPWSTR)L"View", &pView) == S_OK &&
+        mscFile->GetAttribute(pView, (LPWSTR)L"ScopePaneWidth", &Width) == S_OK)
+    {
+        m_iScopePaneWidth = _wtoi(V_BSTR(&Width));
+    }
+}
+
+void
+CMainWnd::ParseVisualAttributes(MscFile *mscFile, IXMLDOMElement *pRootElement)
+{
+    CComPtr<IXMLDOMElement> pAttributes, pString;
+    CComVariant Name, StringId;
+    CComBSTR Title;
+
+    if (mscFile->GetElement(pRootElement, (LPWSTR)L"VisualAttributes", &pAttributes) == S_OK &&
+        mscFile->GetElement(pAttributes, (LPWSTR)L"String", &pString) == S_OK &&
+        mscFile->GetAttribute(pString, (LPWSTR)L"Name", &Name) == S_OK &&
+        _wcsicmp(V_BSTR(&Name), L"ApplicationTitle") == 0 &&
+        mscFile->GetAttribute(pString, (LPWSTR)L"ID", &StringId) == S_OK &&
+        mscFile->GetString(wcstoul(V_BSTR(&StringId), NULL, 10), &Title) == S_OK)
+    {
+        m_ApplicationTitle = Title;
+    }
 }

@@ -39,6 +39,15 @@ private:
 
     CSnapin *m_ViewRootNode;
     CSnapin *m_ViewSelectedNode;
+    UINT m_SelectedNodeId;
+    CSimpleArray<UINT> m_History;
+    int m_iHistory;
+
+    CAtlList<CViewHost*> m_ViewHosts;
+    CViewHost *m_ActiveHost;
+    BOOL m_bUpdatingTree;
+    BOOL m_bDraggingSplitter;
+    HWND m_hLastFocus;
 
 public:
     BEGIN_MSG_MAP(CConsoleWnd)
@@ -49,6 +58,12 @@ public:
         MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
         MESSAGE_HANDLER(WM_ACTIVATE, OnActivate)
+        MESSAGE_HANDLER(WM_MDIACTIVATE, OnMDIActivate)
+        MESSAGE_HANDLER(WM_SETFOCUS, OnSetFocus)
+        MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLButtonDown)
+        MESSAGE_HANDLER(WM_MOUSEMOVE, OnMouseMove)
+        MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
 
         COMMAND_ID_HANDLER(IDM_ACTION_NEW, OnActionNewWindow)
         COMMAND_ID_HANDLER(IDM_ACTION_RENAME, OnActionRename)
@@ -92,6 +107,16 @@ private:
     VOID UpdateLayout();
     VOID AddTreeViewItemRecursive(HTREEITEM hParentTreeItem, CSnapin *Node);
     VOID UpdateTreeView();
+    VOID ShowNode(CSnapin *Node);
+    VOID FillListView(CSnapin *Node);
+    VOID SelectListedNode(int iItem);
+    CViewHost *GetViewHost(CSnapin *Node);
+    VOID CloseViewHosts(BOOL bRemovedOnly);
+    HTREEITEM FindTreeItem(HTREEITEM hItem, CSnapin *Node);
+    VOID AddToHistory(UINT NodeId);
+    VOID RemoveDeletedHistory();
+    VOID UpdateHistoryButtons();
+    BOOL CanRename(CSnapin *Node);
 
 public:
     CConsoleWnd(CMainWnd *MainWnd, CSnapin *RootNode, CSnapin *SelectedNode = NULL);
@@ -104,6 +129,13 @@ public:
     LRESULT OnDrawItem(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnNotify(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnMDIActivate(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+
+    LRESULT OnSetFocus(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnLButtonDown(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnMouseMove(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnLButtonUp(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnCaptureChanged(UINT nMessage, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
 
     LRESULT OnActionNewWindow(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnActionRename(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
@@ -122,8 +154,14 @@ public:
     VOID UpdateView();
     VOID SetStatusBarText(LPWSTR pszStatusText);
     VOID SelectParent();
+    VOID MoveInHistory(int iOffset);
+    VOID ForwardDeviceChange(WPARAM wParam);
+    VOID SaveFocus();
+    HWND GetMainToolBar();
+    VOID UpdateViewToolBar();
 
     LISTVIEW_MODE GetListViewMode();
+    CViewHost *GetActiveHost() { return m_ActiveHost; }
     VOID SetListViewMode(LISTVIEW_MODE ListViewMode);
 
     VOID SaveView(MscFile *mscFile, IXMLDOMElement *pParentElement);

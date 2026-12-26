@@ -202,6 +202,7 @@ BEGIN
 
     IDS_CONSOLEROOT "コンソール ルート"
     IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
+    IDS_NAME        "名前"
 
     IDS_AUTHORMODE "作成者モード"
     IDS_USERMODE_FULL "ユーザー モード - フル アクセス"
@@ -219,8 +220,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDM_TB_UNDO         "元に戻す"
-    IDM_TB_REDO         "やり直し"
+    IDM_TB_BACK         "戻る"
+    IDM_TB_FORWARD      "進む"
     IDM_TB_UP           "1 つ上のレベルへ"
     IDM_TB_SCOPE_PANE   "コンソール ツリーの表示/非表示"
     IDM_TB_EXPORT_LIST  "一覧のエクスポート"

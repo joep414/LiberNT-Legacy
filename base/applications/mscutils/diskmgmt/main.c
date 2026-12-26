@@ -10,10 +10,18 @@
 
 #include <dbt.h>
 #include <libernt/dwmframe.h>
+#include <libernt/mmcview.h>
 
 #define DU_MAIN_CLASS   L"LiberNTDiskManagement"
 #define IDT_REFRESH     1
 #define DU_INFO_MAX     6
+
+/* Icons in shell32.dll */
+#define ICON_REFRESH    145
+#define ICON_INFO       151
+#define ICON_DELETE     161
+#define ICON_CHECK      253
+#define ICON_MOUNT      331
 
 #define ITEM_CATEGORY   1
 #define ITEM_DISK       2
@@ -42,9 +50,24 @@ static const struct
     { IDC_REFRESH, IDS_TB_REFRESH },
 };
 
+static const struct
+{
+    UINT Command;
+    UINT Icon;
+} ToolButtons[] =
+{
+    { IDC_REFRESH, ICON_REFRESH },
+    { 0, 0 },
+    { IDC_DELETE, ICON_DELETE },
+    { IDC_CHECK, ICON_CHECK },
+    { IDC_MOUNT, ICON_MOUNT },
+    { IDC_INFO, ICON_INFO },
+};
+
 typedef struct _DU_MAIN
 {
     HWND hwnd;
+    HWND ToolBar;
     HWND Tree;
     HWND Title;
     HWND Sub1;
@@ -65,6 +88,7 @@ typedef struct _DU_MAIN
     INT LineHeight;
     INT TitleHeight;
     INT SidebarWidth;
+    BOOL Embedded;
     INT Corner;
     BOOL ShowParts;
     BOOL ShowUsage;
@@ -465,6 +489,18 @@ UpdateButtons(VOID)
 
     DuLoadString(DuIsMounted(&Main.Sel) ? IDS_TB_UNMOUNT : IDS_TB_MOUNT, Text, ARRAYSIZE(Text));
     SetWindowTextW(GetDlgItem(Main.hwnd, IDC_MOUNT), Text);
+
+    if (Main.ToolBar)
+    {
+        UINT i;
+
+        for (i = 0; i < ARRAYSIZE(ToolButtons); i++)
+        {
+            if (ToolButtons[i].Command)
+                SendMessageW(Main.ToolBar, TB_ENABLEBUTTON, ToolButtons[i].Command,
+                             IsWindowEnabled(GetDlgItem(Main.hwnd, ToolButtons[i].Command)));
+        }
+    }
 }
 
 static INT
@@ -496,7 +532,7 @@ static VOID
 Layout(VOID)
 {
     RECT rc;
-    INT Left, Right, Width, x, y, i, Rows, Height, Label, Row, PerColumn, Second;
+    INT Left, Right, Width, x, y, i, Rows, Height, Label, Row, PerColumn, Second, NameWidth;
     UINT Flags = SWP_NOZORDER | SWP_NOACTIVATE;
     UINT TextFlags = Flags | SWP_NOCOPYBITS;
     HDWP Defer;
@@ -509,6 +545,7 @@ Layout(VOID)
     Width = max(Right - Left, S(200));
     Row = Main.LineHeight + S(2);
     PerColumn = (Main.InfoCount + 1) / 2;
+    NameWidth = max(S(120), Width - S(170) - 3 * S(90) - S(24));
 
     Defer = BeginDeferWindowPos(40);
     Defer = DeferWindowPos(Defer, Main.Tree, NULL, S(8), S(8), Main.SidebarWidth - S(12), rc.bottom - S(16), Flags);
@@ -526,8 +563,13 @@ Layout(VOID)
     {
         INT w = Main.ButtonWidth[i];
 
+        if (x > Left && x + w > Right)
+        {
+            x = Left;
+            y += S(23) + S(6);
+        }
         if (Commands[i].Command == IDC_REFRESH)
-            x = Right - w;
+            x = max(x, Right - w);
         Defer = DeferWindowPos(Defer, GetDlgItem(Main.hwnd, Commands[i].Command), NULL, x, y, w, S(23), Flags);
         x += w + S(6);
     }
@@ -537,6 +579,8 @@ Layout(VOID)
     {
         Rows = max(ListView_GetItemCount(Main.Parts), 1);
         Height = ListHeaderHeight() + Rows * ListRowHeight() + S(6);
+        if (NameWidth + S(170) + 3 * S(90) > Width)
+            Height += GetSystemMetrics(SM_CYHSCROLL);
         Height = min(Height, max(S(80), rc.bottom - y - PerColumn * Row - S(24)));
         Defer = DeferWindowPos(Defer, Main.Parts, NULL, Left, y, Width, Height, Flags);
         y += Height + S(10);
@@ -566,7 +610,7 @@ Layout(VOID)
     }
     EndDeferWindowPos(Defer);
 
-    ListView_SetColumnWidth(Main.Parts, 0, max(S(120), Width - S(170) - 3 * S(90) - S(24)));
+    ListView_SetColumnWidth(Main.Parts, 0, NameWidth);
 }
 
 static VOID
@@ -758,6 +802,45 @@ CreateButtons(VOID)
 }
 
 static VOID
+CreateConsoleToolBar(VOID)
+{
+    INT Size = GetSystemMetrics(SM_CXSMICON);
+    HIMAGELIST Images = ImageList_Create(Size, Size, ILC_COLOR32 | ILC_MASK, ARRAYSIZE(ToolButtons), 0);
+    HMODULE Shell = GetModuleHandleW(L"shell32.dll");
+    TBBUTTON Buttons[ARRAYSIZE(ToolButtons)];
+    UINT i;
+
+    ZeroMemory(Buttons, sizeof(Buttons));
+    for (i = 0; i < ARRAYSIZE(ToolButtons); i++)
+    {
+        HICON Icon;
+
+        Buttons[i].fsState = TBSTATE_ENABLED;
+        if (!ToolButtons[i].Command)
+        {
+            Buttons[i].fsStyle = BTNS_SEP;
+            continue;
+        }
+        Icon = LoadImageW(Shell, MAKEINTRESOURCEW(ToolButtons[i].Icon), IMAGE_ICON, Size, Size, 0);
+        Buttons[i].iBitmap = ImageList_AddIcon(Images, Icon);
+        Buttons[i].idCommand = ToolButtons[i].Command;
+        DestroyIcon(Icon);
+    }
+
+    Main.ToolBar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL, WS_CHILD | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS,
+                                   0, 0, 0, 0, Main.hwnd, NULL, g_hInstance, NULL);
+    SendMessageW(Main.ToolBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageW(Main.ToolBar, TB_SETIMAGELIST, 0, (LPARAM)Images);
+    SendMessageW(Main.ToolBar, TB_ADDBUTTONSW, ARRAYSIZE(Buttons), (LPARAM)Buttons);
+    if (!MmcShareToolbar(GetParent(Main.hwnd), Main.ToolBar))
+    {
+        DestroyWindow(Main.ToolBar);
+        Main.ToolBar = NULL;
+        ImageList_Destroy(Images);
+    }
+}
+
+static VOID
 PaintPanelEdge(
     _In_ HDC hdc,
     _In_ INT x,
@@ -832,7 +915,7 @@ SidebarUsesGlass(VOID)
 {
     BOOL Composition = FALSE;
 
-    return SUCCEEDED(DwmIsCompositionEnabled(&Composition)) && Composition;
+    return !Main.Embedded && SUCCEEDED(DwmIsCompositionEnabled(&Composition)) && Composition;
 }
 
 static VOID
@@ -932,8 +1015,8 @@ OnCreate(
 
     Main.hwnd = hwnd;
     Main.Dpi = GetDeviceCaps(hdc, LOGPIXELSX);
-    Main.SidebarWidth = S(220);
-    Main.Corner = S(8);
+    Main.SidebarWidth = Main.Embedded ? S(170) : S(220);
+    Main.Corner = Main.Embedded ? 0 : S(8);
     Main.Font = CreateUiFont(0, FW_NORMAL);
     Main.TitleFont = CreateUiFont(12, FW_BOLD);
     Old = SelectObject(hdc, Main.Font);
@@ -960,6 +1043,8 @@ OnCreate(
     Main.Sub1 = CreateLabel(SS_LEFT, NULL);
     Main.Sub2 = CreateLabel(SS_LEFT, NULL);
     CreateButtons();
+    if (Main.Embedded)
+        CreateConsoleToolBar();
 
     Main.Parts = CreateWindowExW(0, WC_LISTVIEWW, NULL,
                                  WS_CHILD | WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL |
@@ -1006,6 +1091,10 @@ MainWndProc(
             Layout();
             return 0;
 
+        case WM_SETFOCUS:
+            SetFocus(Main.Tree);
+            return 0;
+
         case WM_GETMINMAXINFO:
             ((PMINMAXINFO)lParam)->ptMinTrackSize.x = S(800);
             ((PMINMAXINFO)lParam)->ptMinTrackSize.y = S(520);
@@ -1036,6 +1125,16 @@ MainWndProc(
 
                 if ((Change->uNewState & LVIS_SELECTED) && !(Change->uOldState & LVIS_SELECTED))
                     OnPartSelected(Change->iItem);
+            }
+            else if (Main.ToolBar && Header->hwndFrom == Main.ToolBar && Header->code == TBN_GETINFOTIPW)
+            {
+                LPNMTBGETINFOTIPW Tip = (LPNMTBGETINFOTIPW)lParam;
+                PWSTR Mnemonic;
+
+                GetDlgItemTextW(hwnd, Tip->iItem, Tip->pszText, Tip->cchTextMax);
+                Mnemonic = StrChrW(Tip->pszText, L'&');
+                if (Mnemonic)
+                    MoveMemory(Mnemonic, Mnemonic + 1, (wcslen(Mnemonic + 1) + 1) * sizeof(WCHAR));
             }
             break;
         }
@@ -1098,13 +1197,16 @@ wWinMain(
     WNDCLASSEXW wc;
     WCHAR Title[128];
     RECT rcWork;
-    HWND hwnd;
+    HWND hwnd, Parent;
     HDC hdc;
     MSG Msg;
     INT Width, Height;
 
     UNREFERENCED_PARAMETER(hPrevInstance);
-    UNREFERENCED_PARAMETER(lpCmdLine);
+
+    if (!MmcGetViewParent(lpCmdLine, &Parent))
+        return 1;
+    Main.Embedded = (Parent != NULL);
 
     g_hInstance = hInstance;
     InitCommonControlsEx(&Icc);
@@ -1128,13 +1230,19 @@ wWinMain(
     Width = min(MulDiv(1100, GetDeviceCaps(hdc, LOGPIXELSX), 96), rcWork.right - rcWork.left);
     Height = min(MulDiv(720, GetDeviceCaps(hdc, LOGPIXELSY), 96), rcWork.bottom - rcWork.top);
     ReleaseDC(NULL, hdc);
-    hwnd = CreateWindowExW(0, DU_MAIN_CLASS, Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    if (Parent)
+    {
+        GetClientRect(Parent, &rcWork);
+        Width = rcWork.right;
+        Height = rcWork.bottom;
+    }
+    hwnd = CreateWindowExW(0, DU_MAIN_CLASS, Title, (Parent ? WS_CHILD | WS_CLIPSIBLINGS : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN,
                            rcWork.left + (rcWork.right - rcWork.left - Width) / 2,
                            rcWork.top + (rcWork.bottom - rcWork.top - Height) / 2,
-                           Width, Height, NULL, NULL, hInstance, NULL);
+                           Width, Height, Parent, NULL, hInstance, NULL);
     if (!hwnd)
         return 1;
-    ShowWindow(hwnd, nCmdShow);
+    ShowWindow(hwnd, Parent ? SW_SHOW : nCmdShow);
     UpdateWindow(hwnd);
 
     while (GetMessageW(&Msg, NULL, 0, 0))

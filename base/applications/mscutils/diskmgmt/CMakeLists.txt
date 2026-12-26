@@ -8,8 +8,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/sdk/lib/storageutils/mountmgrutil.c
     diskmgmt.h)
 
-file(GLOB diskmgmt_rc_deps res/*.*)
-add_rc_deps(diskmgmt.rc ${diskmgmt_rc_deps})
+add_rc_deps(diskmgmt.rc ${REACTOS_SOURCE_DIR}/dll/win32/setupapi/res/53.ico)
 add_executable(diskmgmt ${SOURCE} guid.c diskmgmt.rc)
 set_module_type(diskmgmt win32gui UNICODE)
 target_link_libraries(diskmgmt uuid volresize)

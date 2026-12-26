@@ -51,7 +51,7 @@ ListViewSelectionChanged(PMAIN_WND_INFO Info,
     HMENU hMainMenu;
 
     /* get handle to menu */
-    hMainMenu = GetMenu(Info->hMainWnd);
+    hMainMenu = Info->hMainMenu;
 
     /* activate properties menu item, if not already */
     if (GetMenuState(hMainMenu,
@@ -358,11 +358,12 @@ CreateListView(PMAIN_WND_INFO Info)
     WCHAR szTemp[256];
     HDITEM hdi;
     int i, n;
+    BOOL bFramed = (GetWindowLongPtrW(Info->hMainWnd, GWL_STYLE) & WS_CHILD) != 0;
 
-    Info->hListView = CreateWindowExW(WS_EX_CLIENTEDGE,
+    Info->hListView = CreateWindowExW(bFramed ? 0 : WS_EX_CLIENTEDGE,
                                       WC_LISTVIEWW,
                                       NULL,
-                                      WS_CHILD | WS_VISIBLE | LVS_REPORT | WS_BORDER |
+                                      WS_CHILD | WS_VISIBLE | LVS_REPORT | (bFramed ? 0 : WS_BORDER) |
                                          LBS_NOTIFY | LVS_SORTASCENDING | LBS_NOREDRAW,
                                       0, 0, 0, 0,
                                       Info->hMainWnd,
@@ -408,7 +409,7 @@ CreateListView(PMAIN_WND_INFO Info)
     InitListViewImage(Info);
 
     /* check the details view menu item */
-    CheckMenuRadioItem(GetMenu(Info->hMainWnd),
+    CheckMenuRadioItem(Info->hMainMenu,
                        ID_VIEW_LARGE,
                        ID_VIEW_DETAILS,
                        ID_VIEW_DETAILS,

@@ -24,11 +24,13 @@
 #include <atlsimpcoll.h>
 #include <ui/rosctrls.h>
 #include <shlwapi.h>
+#include <strsafe.h>
 #include <wincon.h>
 #include <shlobj.h>
 #include <libernt/debug.h>
 #include <shellutils.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 #include <msxml2.h>
 #include <mmc.h>
 
@@ -63,6 +65,7 @@ class CMainWnd;
 #include "CSnapinCacheEntry.h"
 #include "CSnapin.h"
 #include "CSnapinAlias.h"
+#include "CViewHost.h"
 #include "CConsoleWnd.h"
 #include "CMainWnd.h"
 

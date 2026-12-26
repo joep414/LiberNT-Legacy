@@ -7,6 +7,8 @@
 
 #include <apitest.h>
 #include <winuser.h>
+#include <winnls.h>
+#include <commctrl.h>
 #include <strsafe.h>
 
 #define START_LIMIT 30000
@@ -363,6 +365,182 @@ START_TEST(toolconsole)
             Stop(Tool);
             CloseHandle(Tool);
         }
+    }
+    if (Process.hProcess)
+    {
+        Stop(Process.hProcess);
+        CloseHandle(Process.hProcess);
+    }
+}
+
+typedef struct _TOOL_VIEW
+{
+    INT Group;
+    INT Item;
+    PCWSTR Class;
+    BOOL HasToolbar;
+} TOOL_VIEW;
+
+static const TOOL_VIEW ToolViews[] =
+{
+    { 0, 0, L"EVENTVWR", FALSE },
+    { 0, 1, L"LocalUsersView", FALSE },
+    { 0, 2, L"DevMgmtWndClass", TRUE },
+    { 1, 0, L"LiberNTDiskManagement", TRUE },
+    { 2, 0, L"ServManWndClass", TRUE },
+};
+
+static LRESULT
+NextItem(HWND Tree, UINT Code, LRESULT Item, INT Skip)
+{
+    LRESULT Next = SendMessageW(Tree, TVM_GETNEXTITEM, Code, Item);
+
+    while (Next != 0 && Skip-- > 0)
+        Next = SendMessageW(Tree, TVM_GETNEXTITEM, TVGN_NEXT, Next);
+    return Next;
+}
+
+static HWND
+FindToolView(HWND Child, PCWSTR Class)
+{
+    HWND Host = NULL;
+
+    while ((Host = FindWindowExW(Child, Host, L"MMCViewHost", NULL)) != NULL)
+    {
+        HWND View = FindWindowExW(Host, NULL, Class, NULL);
+        if (View)
+            return View;
+    }
+    return NULL;
+}
+
+static HWND
+FindShownToolbar(HWND Frame, DWORD *Owner)
+{
+    HWND Bar = FindWindowExW(Frame, NULL, TOOLBARCLASSNAMEW, NULL);
+    HWND Toolbar = NULL;
+
+    *Owner = 0;
+    while ((Toolbar = FindWindowExW(Bar, Toolbar, TOOLBARCLASSNAMEW, NULL)) != NULL)
+    {
+        if (IsWindowVisible(Toolbar))
+        {
+            GetWindowThreadProcessId(Toolbar, Owner);
+            return Toolbar;
+        }
+    }
+    return NULL;
+}
+
+#define ID_BACK     1500
+#define ID_FORWARD  1501
+
+static VOID
+TestHistory(HWND Frame, HWND Tree)
+{
+    HWND Bar = FindWindowExW(Frame, NULL, TOOLBARCLASSNAMEW, NULL);
+    LRESULT Last = NextItem(Tree, TVGN_CARET, 0, 0), Previous, Root = NextItem(Tree, TVGN_ROOT, 0, 0);
+
+    ok(SendMessageW(Bar, TB_ISBUTTONENABLED, ID_BACK, 0) != 0, "Back is disabled after visiting several items\n");
+    ok(SendMessageW(Bar, TB_ISBUTTONENABLED, ID_FORWARD, 0) == 0, "Forward is enabled on the newest item\n");
+
+    SendMessageW(Frame, WM_COMMAND, ID_BACK, 0);
+    Previous = NextItem(Tree, TVGN_CARET, 0, 0);
+    ok(Previous != Last, "Back did not change the selected item\n");
+    ok(SendMessageW(Bar, TB_ISBUTTONENABLED, ID_FORWARD, 0) != 0, "Forward is disabled after Back\n");
+
+    SendMessageW(Frame, WM_COMMAND, ID_FORWARD, 0);
+    ok(NextItem(Tree, TVGN_CARET, 0, 0) == Last, "Forward did not return to the last item\n");
+    ok(SendMessageW(Bar, TB_ISBUTTONENABLED, ID_FORWARD, 0) == 0, "Forward is enabled on the newest item\n");
+
+    SendMessageW(Frame, WM_COMMAND, ID_BACK, 0);
+    SendMessageW(Tree, TVM_SELECTITEM, TVGN_CARET, Root);
+    ok(SendMessageW(Bar, TB_ISBUTTONENABLED, ID_FORWARD, 0) == 0, "a new selection kept the forward items\n");
+    SendMessageW(Frame, WM_COMMAND, ID_BACK, 0);
+    ok(NextItem(Tree, TVGN_CARET, 0, 0) == Previous, "Back did not return to the item before the new selection\n");
+}
+
+START_TEST(compmgmt)
+{
+    PROCESS_INFORMATION Process = { 0 };
+    WATCH Wanted = { 0, L"MMCMainFrame", NULL, NULL, NULL };
+    HANDLE Tools[_countof(ToolViews)] = { 0 };
+    WCHAR Path[MAX_PATH];
+    HWND Frame, Child, Tree;
+    LRESULT Root, Item;
+    DWORD Owner, Start, ToolbarOwner;
+    UINT Length, i;
+
+    Length = GetSystemDirectoryW(Path, _countof(Path));
+    ok(Length != 0 && Length < _countof(Path), "GetSystemDirectory failed, error %lu\n", GetLastError());
+    StringCchCatW(Path, _countof(Path), L"\\compmgmt.msc");
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+        Wanted.Title = L"Computer Management";
+    Frame = RunConsole(Path, &Wanted, FALSE, &Process);
+    ok(Frame != NULL, "no Computer Management console opened for %ls\n", Path);
+    if (!Frame)
+        goto Cleanup;
+
+    Child = FindWindowExW(FindWindowExW(Frame, NULL, L"MDIClient", NULL), NULL, L"MMCChildFrm", NULL);
+    Tree = FindWindowExW(Child, NULL, WC_TREEVIEWW, NULL);
+    ok(Tree != NULL, "the console has no scope tree\n");
+    if (!Tree)
+        goto Cleanup;
+    ok_long((LONG)SendMessageW(Tree, TVM_GETCOUNT, 0, 0), 9);
+    Root = NextItem(Tree, TVGN_ROOT, 0, 0);
+
+    for (i = 0; i < _countof(ToolViews); i++)
+    {
+        HWND View = NULL, Toolbar;
+
+        Item = NextItem(Tree, TVGN_CHILD, NextItem(Tree, TVGN_CHILD, Root, ToolViews[i].Group), ToolViews[i].Item);
+        ok(Item != 0, "the item for %ls is missing\n", ToolViews[i].Class);
+        if (Item == 0)
+            continue;
+        ok(SendMessageW(Tree, TVM_SELECTITEM, TVGN_CARET, Item), "the item for %ls was not selected\n", ToolViews[i].Class);
+
+        Start = GetTickCount();
+        while ((View = FindToolView(Child, ToolViews[i].Class)) == NULL && GetTickCount() - Start < START_LIMIT)
+            Sleep(100);
+        ok(View != NULL, "no %ls window appeared in the console\n", ToolViews[i].Class);
+        if (!View)
+            continue;
+
+        ok(GetAncestor(View, GA_ROOT) == Frame, "%ls is not inside the console\n", ToolViews[i].Class);
+        ok(IsWindowVisible(GetParent(View)), "the view for %ls is hidden\n", ToolViews[i].Class);
+        Owner = 0;
+        GetWindowThreadProcessId(View, &Owner);
+        ok(Owner != 0 && Owner != Process.dwProcessId, "%ls runs in the console process\n", ToolViews[i].Class);
+
+        Start = GetTickCount();
+        do
+        {
+            Toolbar = FindShownToolbar(Frame, &ToolbarOwner);
+            if (ToolViews[i].HasToolbar ? ToolbarOwner == Owner : !Toolbar)
+                break;
+            Sleep(100);
+        } while (GetTickCount() - Start < START_LIMIT);
+        ok(ToolbarOwner == (ToolViews[i].HasToolbar ? Owner : 0), "%ls: the console shows the toolbar of process %lu\n",
+           ToolViews[i].Class, ToolbarOwner);
+
+        Tools[i] = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, Owner);
+        ok(Tools[i] != NULL, "OpenProcess(%lu) failed, error %lu\n", Owner, GetLastError());
+    }
+
+    TestHistory(Frame, Tree);
+
+    PostMessageW(Frame, WM_CLOSE, 0, 0);
+    ok_long(WaitForSingleObject(Process.hProcess, EXIT_LIMIT), WAIT_OBJECT_0);
+
+Cleanup:
+    for (i = 0; i < _countof(Tools); i++)
+    {
+        if (!Tools[i])
+            continue;
+        ok(WaitForSingleObject(Tools[i], EXIT_LIMIT) == WAIT_OBJECT_0, "%ls outlived the console\n", ToolViews[i].Class);
+        Stop(Tools[i]);
+        CloseHandle(Tools[i]);
     }
     if (Process.hProcess)
     {

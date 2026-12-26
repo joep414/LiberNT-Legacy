@@ -1,7 +1,80 @@
 <?xml version="1.0"?>
-<MMC_ConsoleFile ConsoleVersion="2.0">
+<MMC_ConsoleFile ConsoleVersion="3.0" ProgramMode="UserSDI">
+  <FrameState ShowStatusBar="true">
+    <WindowPlacement ShowCommand="SW_SHOWNORMAL">
+      <Point Name="MinPosition" X="-1" Y="-1"/>
+      <Point Name="MaxPosition" X="-1" Y="-1"/>
+      <Rectangle Name="NormalPosition" Top="20" Bottom="540" Left="20" Right="780"/>
+    </WindowPlacement>
+  </FrameState>
+  <Views>
+    <View ID="1" ScopePaneWidth="215" ActionsPaneWidth="-1">
+      <BookMark Name="RootNode" NodeID="1"/>
+      <BookMark Name="SelectedNode" NodeID="1"/>
+    </View>
+  </Views>
   <VisualAttributes>
+    <String Name="ApplicationTitle" ID="1"/>
     <Icon File="%windir%\system32\mmc.exe" />
   </VisualAttributes>
-  <RosLaunch File="%windir%\explorer.exe" Parameters="/E,shell:Common Administrative Tools" />
+  <ScopeTree>
+    <Nodes>
+      <Node ID="1" ImageIdx="0" CLSID="{58221C67-EA27-11CF-ADCF-00AA00A80033}" Preload="true">
+        <Nodes>
+          <Node ID="2" ImageIdx="0" CLSID="{476E6448-AAFF-11D0-B944-00C04FD8D5B0}" Preload="true">
+            <Nodes>
+              <Node ID="3" ImageIdx="0" CLSID="{975797FC-4E2A-11D0-B702-00C04FD8DBF7}" Preload="true">
+                <Nodes/>
+                <String Name="Name" ID="4"/>
+              </Node>
+              <Node ID="4" ImageIdx="0" CLSID="{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}" Preload="true">
+                <Nodes/>
+                <String Name="Name" ID="5"/>
+              </Node>
+              <Node ID="5" ImageIdx="0" CLSID="{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}" Preload="true">
+                <Nodes/>
+                <String Name="Name" ID="6"/>
+              </Node>
+            </Nodes>
+            <String Name="Name" ID="3"/>
+          </Node>
+          <Node ID="6" ImageIdx="0" CLSID="{476E644A-AAFF-11D0-B944-00C04FD8D5B0}" Preload="true">
+            <Nodes>
+              <Node ID="7" ImageIdx="0" CLSID="{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}" Preload="true">
+                <Nodes/>
+                <String Name="Name" ID="8"/>
+              </Node>
+            </Nodes>
+            <String Name="Name" ID="7"/>
+          </Node>
+          <Node ID="8" ImageIdx="0" CLSID="{476E6449-AAFF-11D0-B944-00C04FD8D5B0}" Preload="true">
+            <Nodes>
+              <Node ID="9" ImageIdx="0" CLSID="{58221C66-EA27-11CF-ADCF-00AA00A80033}" Preload="true">
+                <Nodes/>
+                <String Name="Name" ID="10"/>
+              </Node>
+            </Nodes>
+            <String Name="Name" ID="9"/>
+          </Node>
+        </Nodes>
+        <String Name="Name" ID="2"/>
+      </Node>
+    </Nodes>
+  </ScopeTree>
+  <StringTables>
+    <StringTable>
+      <Strings>
+        <String ID="1" Refs="1">@%SystemRoot%\system32\mycomput.dll,-416</String>
+        <String ID="2" Refs="1">@%SystemRoot%\system32\mycomput.dll,-417</String>
+        <String ID="3" Refs="1">@%SystemRoot%\system32\mycomput.dll,-418</String>
+        <String ID="4" Refs="1">@%SystemRoot%\system32\mycomput.dll,-421</String>
+        <String ID="5" Refs="1">@%SystemRoot%\system32\mycomput.dll,-422</String>
+        <String ID="6" Refs="1">@%SystemRoot%\system32\mycomput.dll,-423</String>
+        <String ID="7" Refs="1">@%SystemRoot%\system32\mycomput.dll,-419</String>
+        <String ID="8" Refs="1">@%SystemRoot%\system32\mycomput.dll,-424</String>
+        <String ID="9" Refs="1">@%SystemRoot%\system32\mycomput.dll,-420</String>
+        <String ID="10" Refs="1">@%SystemRoot%\system32\mycomput.dll,-425</String>
+      </Strings>
+    </StringTable>
+  </StringTables>
 </MMC_ConsoleFile>

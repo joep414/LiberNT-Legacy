@@ -200,6 +200,52 @@ HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}","Na
 HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}\NodeTypes\{C96401CE-0E17-11D3-885B-00C04F72C717}",,0x00000012
 HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}\StandAlone",,0x00000012
 
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C67-EA27-11CF-ADCF-00AA00A80033}","NameString",0x00000000,"Computer Management"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C67-EA27-11CF-ADCF-00AA00A80033}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-416"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C67-EA27-11CF-ADCF-00AA00A80033}","ViewIcon",0x00020000,"%SystemRoot%\system32\devmgr.dll,-20"
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6448-AAFF-11D0-B944-00C04FD8D5B0}","NameString",0x00000000,"System Tools"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6448-AAFF-11D0-B944-00C04FD8D5B0}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-418"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6448-AAFF-11D0-B944-00C04FD8D5B0}","ViewIcon",0x00020000,"%SystemRoot%\system32\shell32.dll,-22"
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E644A-AAFF-11D0-B944-00C04FD8D5B0}","NameString",0x00000000,"Storage"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E644A-AAFF-11D0-B944-00C04FD8D5B0}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-419"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E644A-AAFF-11D0-B944-00C04FD8D5B0}","ViewIcon",0x00020000,"%SystemRoot%\system32\setupapi.dll,-12"
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6449-AAFF-11D0-B944-00C04FD8D5B0}","NameString",0x00000000,"Services and Applications"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6449-AAFF-11D0-B944-00C04FD8D5B0}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-420"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{476E6449-AAFF-11D0-B944-00C04FD8D5B0}","ViewIcon",0x00020000,"%SystemRoot%\system32\shell32.dll,-25"
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}","NameString",0x00000000,"Event Viewer"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-421"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}","ViewCommand",0x00020000,"%SystemRoot%\system32\eventvwr.exe"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}","ViewIcon",0x00020000,"%SystemRoot%\system32\eventvwr.exe,-10"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{975797FC-4E2A-11D0-B702-00C04FD8DBF7}\StandAlone",,0x00000012
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}","NameString",0x00000000,"Local Users and Groups"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-422"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}","ViewCommand",0x00020000,"%SystemRoot%\system32\rundll32.exe usrmgr.cpl,LocalUsers"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}","ViewIcon",0x00020000,"%SystemRoot%\system32\usrmgr.cpl,-40"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{5D6179C8-17EC-11D1-9AA9-00C04FD8FE93}\StandAlone",,0x00000012
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}","NameString",0x00000000,"Device Manager"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-423"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}","ViewCommand",0x00020000,"%SystemRoot%\system32\devmgmt.exe"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}","ViewIcon",0x00020000,"%SystemRoot%\system32\devmgmt.exe,0"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{74246BFC-4C96-11D0-ABEF-0020AF6B0B7A}\StandAlone",,0x00000012
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}","NameString",0x00000000,"Disk Management"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-424"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}","ViewCommand",0x00020000,"%SystemRoot%\system32\diskmgmt.exe"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}","ViewIcon",0x00020000,"%SystemRoot%\system32\diskmgmt.exe,-100"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{8EAD3A12-B2C1-11D0-83AA-00A0C92C9D5D}\StandAlone",,0x00000012
+
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C66-EA27-11CF-ADCF-00AA00A80033}","NameString",0x00000000,"Services"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C66-EA27-11CF-ADCF-00AA00A80033}","NameStringIndirect",0x00020000,"@%SystemRoot%\system32\mycomput.dll,-425"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C66-EA27-11CF-ADCF-00AA00A80033}","ViewCommand",0x00020000,"%SystemRoot%\system32\servman.exe"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C66-EA27-11CF-ADCF-00AA00A80033}","ViewIcon",0x00020000,"%SystemRoot%\system32\servman.exe,-50"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{58221C66-EA27-11CF-ADCF-00AA00A80033}\StandAlone",,0x00000012
+
 ; NetSH
 HKLM,"SOFTWARE\Microsoft\NetSh",,0x00000012
 HKLM,"SOFTWARE\Microsoft\NetSh","2",0x00000002,"ifmon.dll"
