@@ -177,14 +177,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 100, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "Penanda tangan Digital:", -1, 37, 81, 60, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 100, 81, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "Rincian &Driver...", IDC_DRIVERDETAILS, 7, 106, 75, 15
-    LTEXT "Untuk melihat rincian tentang berkas driver.", -1, 91, 110, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Perbarui Driver...", IDC_UPDATEDRIVER, 7, 134, 75, 15
-    LTEXT "Memperbarui driver perangkat.", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "P&utar kembali Driver", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
-    LTEXT "Jika terjadi kegagalan perangkat setelah diperbarui, putar ulang ke driver yang telah dipasang sebelumnya.", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "&Bongkar", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
-    LTEXT "Untuk membongkar driver (Tingkat lanjut).", -1, 91, 194, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "Rincian &Driver...", IDC_DRIVERDETAILS, 7, 100, 75, 15
+    LTEXT "Untuk melihat rincian tentang berkas driver.", -1, 91, 104, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Perbarui Driver...", IDC_UPDATEDRIVER, 7, 123, 75, 15
+    LTEXT "Memperbarui driver perangkat.", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "P&utar kembali Driver", IDC_ROLLBACKDRIVER, 7, 146, 75, 15
+    LTEXT "Jika terjadi kegagalan perangkat setelah diperbarui, putar ulang ke driver yang telah dipasang sebelumnya.", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 7, 169, 75, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Bongkar", IDC_UNINSTALLDRIVER, 7, 192, 75, 15
+    LTEXT "Untuk membongkar driver (Tingkat lanjut).", -1, 91, 196, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -277,7 +279,7 @@ BEGIN
         MENUITEM "Jenis perangkat",             IDM_DEVBYTYPE
         MENUITEM "Sambungan perangkat",       IDM_DEVBYCONN
         MENUITEM "Jenis sumber daya",           IDM_RESBYTYPE
-        MENUITEM "Sambungan sumber daya",     IDM_RESBYCONN, GRAYED
+        MENUITEM "Sambungan sumber daya",     IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "Tunjukkan perangkat tersembunyi",         IDM_SHOWHIDDEN
     END

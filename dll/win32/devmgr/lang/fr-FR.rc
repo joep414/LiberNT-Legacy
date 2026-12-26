@@ -176,14 +176,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 120, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "Signature numérique :", -1, 37, 81, 80, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 120, 81, 126, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "&Détails...", IDC_DRIVERDETAILS, 5, 106, 79, 15
-    LTEXT "Voir les détails à propos des fichiers du Pilote.", -1, 91, 110, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Mettre le pilote à jour...", IDC_UPDATEDRIVER, 5, 134, 79, 15
-    LTEXT "Mettre à jour le pilote du périphérique.", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Restaurer le pilote", IDC_ROLLBACKDRIVER, 5, 162, 79, 15
-    LTEXT "Si le périphérique ne fonctionne plus après la mise à jour du pilote, permet de retourner au pilote précédemment installé.", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "Dé&sinstaller", IDC_UNINSTALLDRIVER, 5, 190, 79, 15
-    LTEXT "Désinstaller le pilote (Avancé).", -1, 91, 194, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Détails...", IDC_DRIVERDETAILS, 5, 100, 79, 15
+    LTEXT "Voir les détails à propos des fichiers du Pilote.", -1, 91, 104, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Mettre le pilote à jour...", IDC_UPDATEDRIVER, 5, 123, 79, 15
+    LTEXT "Mettre à jour le pilote du périphérique.", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Restaurer le pilote", IDC_ROLLBACKDRIVER, 5, 146, 79, 15
+    LTEXT "Si le périphérique ne fonctionne plus après la mise à jour du pilote, permet de retourner au pilote précédemment installé.", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 5, 169, 79, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "Dé&sinstaller", IDC_UNINSTALLDRIVER, 5, 192, 79, 15
+    LTEXT "Désinstaller le pilote (Avancé).", -1, 91, 196, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -276,7 +278,7 @@ BEGIN
         MENUITEM "Périphériques par type",            IDM_DEVBYTYPE
         MENUITEM "Périphériques par connexion",       IDM_DEVBYCONN
         MENUITEM "Ressources par type",               IDM_RESBYTYPE
-        MENUITEM "Ressources par connexion",          IDM_RESBYCONN, GRAYED
+        MENUITEM "Ressources par connexion",          IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "Afficher les périphériques cachés", IDM_SHOWHIDDEN
     END

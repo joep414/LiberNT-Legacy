@@ -25,17 +25,21 @@ CNode::CNode(_In_ NodeType Type,
     m_ClassGuid = GUID_NULL;
 }
 
-CNode::CNode(const CNode &Node)
-{
-    m_NodeType = Node.m_NodeType;
-    m_ImageListData = Node.m_ImageListData;
-    m_DeviceId = Node.m_DeviceId;
-    m_ClassImage = Node.m_ClassImage;
-
-    StringCbCopyW(m_DisplayName, sizeof(m_DisplayName), Node.m_DisplayName);
-    CopyMemory(&m_ClassGuid, &Node.m_ClassGuid, sizeof(GUID));
-}
-
 CNode::~CNode()
 {
+}
+
+CAtlStringW
+CNode::GetKey()
+{
+    WCHAR ClassGuidString[MAX_GUID_STRING_LEN];
+    CAtlStringW Key;
+
+    StringFromGUID2(m_ClassGuid, ClassGuidString, _countof(ClassGuidString));
+    Key.Format(L"%d|%s|%s|%s",
+               m_NodeType,
+               ClassGuidString,
+               m_DeviceId ? m_DeviceId : L"",
+               m_NodeType == RootNode ? L"" : m_DisplayName);
+    return Key;
 }

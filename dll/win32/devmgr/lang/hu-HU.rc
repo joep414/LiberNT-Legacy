@@ -176,14 +176,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 103, 67, 143, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "Digitális aláíró:", -1, 16, 81, 90, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 103, 81, 143, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "&Részletek...", IDC_DRIVERDETAILS, 7, 106, 75, 15
-    LTEXT "Az illesztőprogram fájlok részleteinek megtekintése.", -1, 91, 106, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Frissítés...", IDC_UPDATEDRIVER, 7, 134, 75, 15
-    LTEXT "Az eszköz illesztőprogramjának frissítése.", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Visszaállítás", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
-    LTEXT "Ha az eszköz az illesztőprogram frissítése után nem működik, visszaállíthatja az előző illesztőprogramot.", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "&Eltávolítás", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
-    LTEXT "Az illesztőprogram eltávolítása (haladó felhasználóknak).", -1, 91, 190, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Részletek...", IDC_DRIVERDETAILS, 7, 100, 75, 15
+    LTEXT "Az illesztőprogram fájlok részleteinek megtekintése.", -1, 91, 100, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Frissítés...", IDC_UPDATEDRIVER, 7, 123, 75, 15
+    LTEXT "Az eszköz illesztőprogramjának frissítése.", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Visszaállítás", IDC_ROLLBACKDRIVER, 7, 146, 75, 15
+    LTEXT "Ha az eszköz az illesztőprogram frissítése után nem működik, visszaállíthatja az előző illesztőprogramot.", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 7, 169, 75, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Eltávolítás", IDC_UNINSTALLDRIVER, 7, 192, 75, 15
+    LTEXT "Az illesztőprogram eltávolítása (haladó felhasználóknak).", -1, 91, 192, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -276,7 +278,7 @@ BEGIN
         MENUITEM "Eszközök típus szerint",          IDM_DEVBYTYPE
         MENUITEM "Eszközök kapcsolódás szerint",    IDM_DEVBYCONN
         MENUITEM "Erőforrások típus szerint",       IDM_RESBYTYPE
-        MENUITEM "Erőforrások kapcsolódás szerint", IDM_RESBYCONN, GRAYED
+        MENUITEM "Erőforrások kapcsolódás szerint", IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "Rejtett eszközök megjelenítése",  IDM_SHOWHIDDEN
     END

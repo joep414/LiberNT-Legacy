@@ -20,7 +20,7 @@ CResourceTypeNode::CResourceTypeNode(
 {
     CAtlStringW str;
     if (str.LoadStringW(g_hThisInstance, ResId))
-        StringCchCopyW(m_DisplayName, MAX_PATH, str.GetBuffer());
+        StringCchCopyW(m_DisplayName, _countof(m_DisplayName), str);
 }
 
 

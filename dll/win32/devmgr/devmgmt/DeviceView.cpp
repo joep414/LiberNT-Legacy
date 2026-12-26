@@ -15,36 +15,70 @@
 
 // DATA ********************************************/
 
-#define CLASS_NAME_LEN      256
-#define CLASS_DESC_LEN      256
-#define ROOT_NAME_SIZE      MAX_COMPUTERNAME_LENGTH + 1
-
-
 typedef VOID(WINAPI *PADDHARDWAREWIZARD)(HWND hwnd, LPWSTR lpName);
 
-struct RefreshThreadData
+DeviceList::DeviceList() :
+    Root(NULL)
 {
-    CDeviceView *This;
-    BOOL ScanForChanges;
-    BOOL UpdateView;
-};
+}
 
-class CSelectionSnapshot : public CNode
+DeviceList::~DeviceList()
 {
-    CAtlStringW m_DeviceIdCopy;
+    while (!Classes.IsEmpty())
+        delete Classes.RemoveTail();
+    while (!Devices.IsEmpty())
+        delete Devices.RemoveTail();
+    delete Root;
+}
 
-public:
-    explicit CSelectionSnapshot(const CNode &Node) : CNode(Node)
+CClassNode*
+DeviceList::FindClass(
+    _In_ LPGUID ClassGuid
+    )
+{
+    POSITION Pos = Classes.GetHeadPosition();
+
+    while (Pos != NULL)
     {
-        if (m_DeviceId)
+        CClassNode *Node = Classes.GetNext(Pos);
+        if (IsEqualGUID(*Node->GetClassGuid(), *ClassGuid))
+            return Node;
+    }
+    return nullptr;
+}
+
+bool
+DeviceList::IsSame(
+    _In_ DeviceList *List
+    )
+{
+    if (Devices.GetCount() != List->Devices.GetCount() ||
+        Classes.GetCount() != List->Classes.GetCount() ||
+        wcscmp(Root->GetDisplayName(), List->Root->GetDisplayName()) != 0)
+    {
+        return false;
+    }
+
+    POSITION Pos = Classes.GetHeadPosition(), OtherPos = List->Classes.GetHeadPosition();
+    while (Pos != NULL)
+    {
+        CClassNode *Node = Classes.GetNext(Pos), *Other = List->Classes.GetNext(OtherPos);
+        if (!IsEqualGUID(*Node->GetClassGuid(), *Other->GetClassGuid()) ||
+            wcscmp(Node->GetDisplayName(), Other->GetDisplayName()) != 0)
         {
-            m_DeviceIdCopy = m_DeviceId;
-            m_DeviceId = m_DeviceIdCopy.GetBuffer();
+            return false;
         }
     }
 
-    virtual bool SetupNode() { return true; }
-};
+    Pos = Devices.GetHeadPosition();
+    OtherPos = List->Devices.GetHeadPosition();
+    while (Pos != NULL)
+    {
+        if (!Devices.GetNext(Pos)->IsSame(List->Devices.GetNext(OtherPos)))
+            return false;
+    }
+    return true;
+}
 
 
 // PUBLIC METHODS ************************************/
@@ -54,14 +88,18 @@ CDeviceView::CDeviceView(
     ) :
     m_hMainWnd(hMainWnd),
     m_hTreeView(NULL),
-    m_hPropertyDialog(NULL),
-    m_hMenu(NULL),
     m_ViewType(DevicesByType),
     m_ShowHidden(false),
-    m_RefreshRunning(FALSE),
-    m_RefreshRerun(FALSE),
-    m_ScanHardware(FALSE),
-    m_RootNode(NULL)
+    m_ScanHardware(false),
+    m_RefreshAgain(false),
+    m_Building(false),
+    m_ActionDepth(0),
+    m_hRefreshThread(NULL),
+    m_RootImage(0),
+    m_Devices(NULL),
+    m_NewDevices(NULL),
+    m_hSelectItem(NULL),
+    m_hFirstVisibleItem(NULL)
 {
     ZeroMemory(&m_ImageListData, sizeof(SP_CLASSIMAGELIST_DATA));
 }
@@ -79,11 +117,14 @@ CDeviceView::Initialize()
     if (bSuccess == FALSE)
         return false;
 
+    // The management console frames the whole view
+    BOOL bFramed = (GetWindowLongPtrW(m_hMainWnd, GWL_STYLE) & WS_CHILD) != 0;
+
     // Create the main treeview
-    m_hTreeView = CreateWindowExW(WS_EX_CLIENTEDGE,
+    m_hTreeView = CreateWindowExW(bFramed ? 0 : WS_EX_CLIENTEDGE,
                                   WC_TREEVIEW,
                                   NULL,
-                                  WS_CHILD | WS_VISIBLE | WS_BORDER | TVS_HASLINES |
+                                  WS_CHILD | WS_VISIBLE | (bFramed ? 0 : WS_BORDER) | TVS_HASLINES |
                                   TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_LINESATROOT,
                                   0, 0, 0, 0,
                                   m_hMainWnd,
@@ -100,12 +141,16 @@ CDeviceView::Initialize()
         // Give the treeview arrows instead of +/- boxes (on Win7)
         SetWindowTheme(m_hTreeView, L"explorer", NULL);
 
-        // Create the root node
-        m_RootNode = new CRootNode(&m_ImageListData);
-        m_RootNode->SetupNode();
+        TreeView_SetExtendedStyle(m_hTreeView, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
     }
 
-
+    // Add the image of the root node to the device image list
+    HBITMAP hRootImage = LoadBitmapW(g_hThisInstance, MAKEINTRESOURCEW(IDB_ROOT_IMAGE));
+    if (hRootImage != NULL)
+    {
+        m_RootImage = ImageList_Add(m_ImageListData.ImageList, hRootImage, NULL);
+        DeleteObject(hRootImage);
+    }
 
     return !!(m_hTreeView);
 }
@@ -113,7 +158,19 @@ CDeviceView::Initialize()
 bool
 CDeviceView::Uninitialize()
 {
+    if (m_hRefreshThread != NULL)
+    {
+        WaitForSingleObject(m_hRefreshThread, INFINITE);
+        CloseHandle(m_hRefreshThread);
+        m_hRefreshThread = NULL;
+    }
+
+    m_Building = true;
     EmptyDeviceView();
+    delete m_NewDevices;
+    m_NewDevices = NULL;
+    delete m_Devices;
+    m_Devices = NULL;
 
     if (m_ImageListData.ImageList != NULL)
     {
@@ -159,7 +216,7 @@ CDeviceView::OnDoubleClick(
     hItem = TreeView_HitTest(m_hTreeView, &hitInfo);
     if (hItem != NULL && (hitInfo.flags & (TVHT_ONITEM | TVHT_ONITEMICON)))
     {
-        DisplayPropertySheet();
+        OnAction(IDM_PROPERTIES);
     }
 
     return 0;
@@ -235,41 +292,64 @@ CDeviceView::OnContextMenu(
 void
 CDeviceView::Refresh(
     _In_ ViewType Type,
-    _In_ bool ScanForChanges,
-    _In_ bool UpdateView
+    _In_ bool ScanForChanges
     )
 {
-    // Enum devices on a separate thread to keep the gui responsive
+    bool SameView = (Type == m_ViewType);
 
     m_ViewType = Type;
 
-    InterlockedExchange(&m_RefreshRerun, TRUE);
-    if (InterlockedCompareExchange(&m_RefreshRunning, TRUE, FALSE))
+    if (!ScanForChanges)
+    {
+        if (m_Devices != NULL)
+            BuildView(SameView);
         return;
-    InterlockedExchange(&m_RefreshRerun, FALSE);
-
-    RefreshThreadData *ThreadData;
-    ThreadData = new RefreshThreadData;
-    ThreadData->This = this;
-    ThreadData->ScanForChanges = ScanForChanges;
-    ThreadData->UpdateView = UpdateView;
-
-    HANDLE hThread;
-    hThread = (HANDLE)_beginthreadex(NULL,
-                                     0,
-                                     RefreshThread,
-                                     ThreadData,
-                                     0,
-                                     NULL);
-    if (hThread)
-    {
-        CloseHandle(hThread);
     }
+
+    if (m_hRefreshThread != NULL)
+        m_RefreshAgain = true;
     else
+        StartRefreshThread();
+}
+
+// Shows the devices the refresh thread has found; returns true if the tree has changed
+bool
+CDeviceView::OnDeviceListReady()
+{
+    // The running action uses the current nodes
+    if (m_NewDevices == NULL || m_ActionDepth != 0)
+        return false;
+
+    WaitForSingleObject(m_hRefreshThread, INFINITE);
+    CloseHandle(m_hRefreshThread);
+    m_hRefreshThread = NULL;
+
+    DeviceList *NewDevices = m_NewDevices;
+    m_NewDevices = NULL;
+
+    if (m_RefreshAgain)
     {
-        delete ThreadData;
-        InterlockedExchange(&m_RefreshRunning, FALSE);
+        m_RefreshAgain = false;
+        StartRefreshThread();
     }
+
+    bool DeviceView = (m_ViewType == DevicesByType || m_ViewType == DevicesByConnection);
+    if (m_Devices != NULL && DeviceView && NewDevices->IsSame(m_Devices))
+    {
+        delete NewDevices;
+        return false;
+    }
+
+    DeviceList *OldDevices = m_Devices;
+
+    SaveTreeState();
+    m_Building = true;
+    SendMessageW(m_hTreeView, WM_SETREDRAW, FALSE, 0);
+    EmptyDeviceView();
+    m_Devices = NewDevices;
+    delete OldDevices;
+    BuildView(true);
+    return true;
 }
 
 LRESULT
@@ -277,6 +357,11 @@ CDeviceView::OnAction(
     _In_ UINT Action
 )
 {
+    bool NeedsReboot = false;
+    bool Changed = false;
+
+    m_ActionDepth++;
+
     switch (Action)
     {
         case IDM_PROPERTIES:
@@ -287,51 +372,45 @@ CDeviceView::OnAction(
 
         case IDM_SCAN_HARDWARE:
         {
-            InterlockedExchange(&m_ScanHardware, TRUE);
-            Refresh(GetCurrentView(),
-                    true,
-                    true);
+            m_ScanHardware = true;
+            Changed = true;
             break;
         }
 
         case IDM_ENABLE_DRV:
-        {
-            bool NeedsReboot;
-            if (EnableSelectedDevice(true, NeedsReboot) &&
-                NeedsReboot)
-            {
-                MessageBox(m_hMainWnd, L"Rebooting", L"Enable", MB_OK);
-            }
-            break;
-        }
-
         case IDM_DISABLE_DRV:
         {
-            bool NeedsReboot;
-            EnableSelectedDevice(false, NeedsReboot);
+            Changed = EnableSelectedDevice(Action == IDM_ENABLE_DRV, NeedsReboot);
             break;
         }
 
         case IDM_UPDATE_DRV:
         {
-            bool NeedsReboot;
-            if (UpdateSelectedDevice(NeedsReboot))
-                Refresh(GetCurrentView(), false, true);
+            Changed = UpdateSelectedDevice(NeedsReboot);
             break;
         }
 
         case IDM_UNINSTALL_DRV:
         {
-            UninstallSelectedDevice();
+            Changed = UninstallSelectedDevice();
             break;
         }
 
         case IDM_ADD_HARDWARE:
         {
-            RunAddHardwareWizard();
+            Changed = RunAddHardwareWizard();
             break;
         }
     }
+
+    m_ActionDepth--;
+
+    if (Changed)
+        Refresh(GetCurrentView(), true);
+    PostMessageW(m_hMainWnd, WM_DEVICELISTREADY, 0, 0);
+
+    if (NeedsReboot)
+        RestartDialog(GetAncestor(m_hMainWnd, GA_ROOT), NULL, EWX_REBOOT);
 
     return 0;
 }
@@ -342,9 +421,11 @@ CDeviceView::DisplayPropertySheet()
     CNode *Node = GetSelectedNode();
     if (Node && Node->HasProperties())
     {
-        DevicePropertiesExW(m_hTreeView,
+        CAtlStringW DeviceId(Node->GetDeviceId());
+
+        DevicePropertiesExW(GetAncestor(m_hTreeView, GA_ROOT),
                             NULL,
-                            Node->GetDeviceId(),
+                            DeviceId,
                             1,//DPF_EXTENDED,
                             FALSE);
     }
@@ -375,300 +456,266 @@ CDeviceView::CreateActionMenu(
 CNode*
 CDeviceView::GetSelectedNode()
 {
-    TV_ITEM TvItem;
-    TvItem.hItem = TreeView_GetSelection(m_hTreeView);
-    return GetNode(&TvItem);
+    return GetNode(TreeView_GetSelection(m_hTreeView));
 }
 
 
 
 // PRIVATE METHODS *******************************************/
 
-bool
-CDeviceView::AddRootDevice()
+void
+CDeviceView::StartRefreshThread()
 {
-    m_hTreeRoot = InsertIntoTreeView(NULL, m_RootNode);
-    return (m_hTreeRoot != NULL);
-}
-
-bool
-CDeviceView::GetNextClass(
-    _In_ ULONG ClassIndex,
-    _Out_ LPGUID ClassGuid,
-    _Out_ HDEVINFO *hDevInfo
-    )
-{
-    CONFIGRET cr;
-
-    // Get the next class in the list
-    cr = CM_Enumerate_Classes(ClassIndex,
-                              ClassGuid,
-                              0);
-    if (cr != CR_SUCCESS)
-        return false;
-
-    // We only want the devices for this class
-    *hDevInfo = SetupDiGetClassDevsW(ClassGuid,
-                                     NULL,
-                                     NULL,
-                                     DIGCF_PRESENT);
-
-    return (hDevInfo != INVALID_HANDLE_VALUE);
+    // Enum devices on a separate thread to keep the gui responsive
+    m_hRefreshThread = (HANDLE)_beginthreadex(NULL,
+                                              0,
+                                              RefreshThread,
+                                              this,
+                                              CREATE_SUSPENDED,
+                                              NULL);
+    if (m_hRefreshThread != NULL)
+        ResumeThread(m_hRefreshThread);
 }
 
 unsigned int __stdcall CDeviceView::RefreshThread(void *Param)
 {
-    RefreshThreadData *ThreadData = (RefreshThreadData *)Param;
-    CDeviceView *This = ThreadData->This;
+    CDeviceView *This = (CDeviceView *)Param;
+    SP_DEVINFO_DATA DeviceInfoData;
+    HDEVINFO hDevInfo;
     DEVINST Root;
+    GUID ClassGuid;
+    ULONG i;
 
-    // Get a copy of the currently selected node
-    CNode *LastSelectedNode = This->GetSelectedNode();
-    CSelectionSnapshot Selection(LastSelectedNode ? *LastSelectedNode : *This->m_RootNode);
-
-    // Empty the treeview
-    This->EmptyDeviceView();
-
-    if (InterlockedExchange(&This->m_ScanHardware, FALSE) &&
-        CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+    if (This->m_ScanHardware)
     {
-        CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS);
+        This->m_ScanHardware = false;
+        if (CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+            CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS);
     }
 
-    // Refresh the devices only if requested
-    if (ThreadData->ScanForChanges)
+    DeviceList *List = new DeviceList;
+    List->Root = new CRootNode(&This->m_ImageListData, This->m_RootImage);
+    List->Root->SetupNode();
+
+    // Loop through all the classes
+    for (i = 0; CM_Enumerate_Classes(i, &ClassGuid, 0) == CR_SUCCESS; i++)
     {
-        This->RefreshDeviceList();
+        CClassNode *ClassNode = new CClassNode(&ClassGuid, &This->m_ImageListData);
+        if (ClassNode->SetupNode())
+            List->Classes.AddTail(ClassNode);
+        else
+            delete ClassNode;
     }
 
-    // Re-add the root node to the tree
-    if (This->AddRootDevice() != false)
+    // Get all the devices on the local machine
+    hDevInfo = SetupDiGetClassDevsW(NULL,
+                                    0,
+                                    0,
+                                    DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (hDevInfo != INVALID_HANDLE_VALUE)
     {
-        // display the type of view the user wants
-        switch (This->m_ViewType)
+        DeviceInfoData.cbSize = sizeof(SP_DEVINFO_DATA);
+        for (i = 0; SetupDiEnumDeviceInfo(hDevInfo, i, &DeviceInfoData); i++)
+        {
+            CDeviceNode *DeviceNode = new CDeviceNode(DeviceInfoData.DevInst, &This->m_ImageListData);
+            if (DeviceNode->SetupNode())
+                List->Devices.AddTail(DeviceNode);
+            else
+                delete DeviceNode;
+        }
+        SetupDiDestroyDeviceInfoList(hDevInfo);
+    }
+
+    This->m_NewDevices = List;
+    PostMessageW(This->m_hMainWnd, WM_DEVICELISTREADY, 0, 0);
+
+    return 0;
+}
+
+void
+CDeviceView::SaveExpandStates(
+    _In_ HTREEITEM hItem
+    )
+{
+    for (; hItem != NULL; hItem = TreeView_GetNextSibling(m_hTreeView, hItem))
+    {
+        HTREEITEM hChild = TreeView_GetChild(m_hTreeView, hItem);
+        CNode *Node = GetNode(hItem);
+
+        if (hChild == NULL || Node == nullptr)
+            continue;
+
+        ExpandState State;
+        State.Key = Node->GetKey();
+        State.Expanded = (TreeView_GetItemState(m_hTreeView, hItem, TVIS_EXPANDED) & TVIS_EXPANDED) != 0;
+        m_ExpandStates.Add(State);
+        SaveExpandStates(hChild);
+    }
+}
+
+void
+CDeviceView::SaveTreeState()
+{
+    CNode *Node;
+
+    m_ExpandStates.SetCount(0);
+    SaveExpandStates(TreeView_GetRoot(m_hTreeView));
+
+    Node = GetSelectedNode();
+    m_SelectedKey = Node ? Node->GetKey() : CAtlStringW();
+    Node = GetNode(TreeView_GetFirstVisible(m_hTreeView));
+    m_FirstVisibleKey = Node ? Node->GetKey() : CAtlStringW();
+}
+
+void
+CDeviceView::ExpandItem(
+    _In_ HTREEITEM hItem,
+    _In_ CNode *Node,
+    _In_ bool Default
+    )
+{
+    if (m_ExpandStates.GetCount() != 0 && TreeView_GetChild(m_hTreeView, hItem) != NULL)
+    {
+        CAtlStringW Key = Node->GetKey();
+
+        for (size_t i = 0; i < m_ExpandStates.GetCount(); i++)
+        {
+            if (m_ExpandStates[i].Key == Key)
+            {
+                Default = m_ExpandStates[i].Expanded;
+                break;
+            }
+        }
+    }
+
+    if (Default)
+        (void)TreeView_Expand(m_hTreeView, hItem, TVE_EXPAND);
+}
+
+void
+CDeviceView::BuildView(
+    _In_ bool KeepState
+    )
+{
+    // The old nodes may be gone already, along with their items
+    if (TreeView_GetRoot(m_hTreeView) != NULL)
+        SaveTreeState();
+    if (!KeepState)
+    {
+        m_ExpandStates.SetCount(0);
+        m_FirstVisibleKey.Empty();
+    }
+
+    m_Building = true;
+    m_hSelectItem = NULL;
+    m_hFirstVisibleItem = NULL;
+    SendMessageW(m_hTreeView, WM_SETREDRAW, FALSE, 0);
+    EmptyDeviceView();
+
+    HTREEITEM hRoot = InsertIntoTreeView(NULL, m_Devices->Root);
+    if (hRoot != NULL)
+    {
+        switch (m_ViewType)
         {
             case DevicesByType:
-                (void)This->ListDevicesByType();
+                ListDevicesByType();
                 break;
 
             case DevicesByConnection:
-                (VOID)This->ListDevicesByConnection();
+                (void)ListChildDevices(m_Devices->Root->GetDeviceInst(), hRoot, m_Devices->Root);
                 break;
 
             case ResourcesByType:
-                (VOID)This->ListResourcesByType();
+                ListResources(false);
                 break;
 
             case ResourcesByConnection:
+                ListResources(true);
                 break;
         }
 
-        This->SelectNode(&Selection);
+        ExpandItem(hRoot, m_Devices->Root, true);
+        (void)TreeView_SelectItem(m_hTreeView, m_hSelectItem ? m_hSelectItem : hRoot);
+        if (m_hFirstVisibleItem != NULL)
+            (void)TreeView_Select(m_hTreeView, m_hFirstVisibleItem, TVGN_FIRSTVISIBLE);
     }
 
-    delete ThreadData;
-
-    InterlockedExchange(&This->m_RefreshRunning, FALSE);
-    if (InterlockedExchange(&This->m_RefreshRerun, FALSE))
-        This->Refresh(This->m_ViewType, true, true);
-
-    return 0;
+    SendMessageW(m_hTreeView, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(m_hTreeView, NULL, TRUE);
+    m_Building = false;
 }
 
-
-bool
-CDeviceView::ListClasslessDevices(
-    _In_ CClassNode *ClassNode,
-    _In_ bool AddedParent,
-    _Inout_ HTREEITEM *ClassItem)
-{
-    WCHAR ClassGuidString[MAX_GUID_STRING_LEN];
-    CDeviceNode *DeviceNode;
-    DEVINST RootInst = 0;
-    ULONG Length;
-    POSITION Pos;
-
-    (void)CM_Locate_DevNodeW(&RootInst, NULL, CM_LOCATE_DEVNODE_NORMAL);
-    Pos = m_DeviceNodeList.GetHeadPosition();
-    while (Pos != NULL)
-    {
-        DeviceNode = m_DeviceNodeList.GetNext(Pos);
-        if (!IsEqualGUID(*DeviceNode->GetClassGuid(), GUID_DEVCLASS_UNKNOWN) ||
-            DeviceNode->GetDeviceInst() == RootInst)
-        {
-            continue;
-        }
-
-        // Only the devices with no class at all: those of the Unknown class are already listed
-        Length = sizeof(ClassGuidString);
-        if (CM_Get_DevNode_Registry_PropertyW(DeviceNode->GetDeviceInst(), CM_DRP_CLASSGUID, NULL,
-                                              ClassGuidString, &Length, 0) == CR_SUCCESS)
-        {
-            continue;
-        }
-        if (DeviceNode->IsHidden() && m_ShowHidden == FALSE)
-            continue;
-
-        if (!AddedParent)
-        {
-            *ClassItem = InsertIntoTreeView(m_hTreeRoot, ClassNode);
-            AddedParent = true;
-        }
-        (void)InsertIntoTreeView(*ClassItem, DeviceNode);
-        if (DeviceNode->HasProblem())
-            (void)TreeView_Expand(m_hTreeView, *ClassItem, TVE_EXPAND);
-    }
-    return AddedParent;
-}
-
-bool
+void
 CDeviceView::ListDevicesByType()
 {
-    CClassNode *ClassNode;
-    CDeviceNode *DeviceNode;
-    HDEVINFO hDevInfo;
-    HTREEITEM hTreeItem = NULL;
-    GUID ClassGuid;
-    INT ClassIndex;
-    BOOL bClassSuccess, bSuccess;
+    HTREEITEM hRoot = TreeView_GetRoot(m_hTreeView);
+    POSITION ClassPos = m_Devices->Classes.GetHeadPosition();
 
-    ClassIndex = 0;
-    do
+    while (ClassPos != NULL)
     {
-        // Loop through all the device classes
-        bClassSuccess = GetNextClass(ClassIndex, &ClassGuid, &hDevInfo);
-        if (bClassSuccess)
-        {
-            bool AddedParent = false;
-            INT DeviceIndex = 0;
-            bool MoreItems = false;
+        CClassNode *ClassNode = m_Devices->Classes.GetNext(ClassPos);
+        bool OtherDevices = !!IsEqualGUID(*ClassNode->GetClassGuid(), GUID_DEVCLASS_UNKNOWN);
+        POSITION Pos = m_Devices->Devices.GetHeadPosition();
+        HTREEITEM hClassItem = NULL;
+        bool HasProblem = false;
 
-            // Get the cached class node
-            ClassNode = GetClassNode(&ClassGuid);
-            if (ClassNode == nullptr)
+        while (Pos != NULL)
+        {
+            CDeviceNode *DeviceNode = m_Devices->Devices.GetNext(Pos);
+
+            if (!IsEqualGUID(*DeviceNode->GetClassGuid(), *ClassNode->GetClassGuid()) &&
+                !(OtherDevices && m_Devices->FindClass(DeviceNode->GetClassGuid()) == nullptr))
             {
-                ClassIndex++;
                 continue;
             }
+            if (DeviceNode->IsHidden() && !m_ShowHidden)
+                continue;
 
-            // Check if this is a hidden class
-            if (IsEqualGUID(ClassGuid, GUID_DEVCLASS_LEGACYDRIVER) ||
-                IsEqualGUID(ClassGuid, GUID_DEVCLASS_VOLUME))
-            {
-                // Ignore this device if we aren't displaying hidden devices
-                if (m_ShowHidden == FALSE)
-                {
-                    ClassIndex++;
-                    continue;
-                }
-            }
-
-            do
-            {
-                // Get a handle to all the devices in this class
-                SP_DEVINFO_DATA DeviceInfoData;
-                ZeroMemory(&DeviceInfoData, sizeof(SP_DEVINFO_DATA));
-                DeviceInfoData.cbSize = sizeof(SP_DEVINFO_DATA);
-                bSuccess = SetupDiEnumDeviceInfo(hDevInfo,
-                                                 DeviceIndex,
-                                                 &DeviceInfoData);
-                if (bSuccess == FALSE && GetLastError() == ERROR_NO_MORE_ITEMS)
-                    MoreItems = false;
-
-                if (bSuccess)
-                {
-                    MoreItems = true;
-
-                    // Get the cached device node
-                    DeviceNode = GetDeviceNode(DeviceInfoData.DevInst);
-                    if (DeviceNode == nullptr)
-                    {
-                        DeviceIndex++;
-                        continue;
-                    }
-
-                    // Check if this is a hidden device
-                    if (DeviceNode->IsHidden())
-                    {
-                        // Ignore this device if we aren't displaying hidden devices
-                        if (m_ShowHidden == FALSE)
-                        {
-                            DeviceIndex++;
-                            continue;
-                        }
-                    }
-
-                    // We have a device, we need to add the parent if it hasn't yet been added
-                    if (AddedParent == false)
-                    {
-                        // Insert the new class under the root item
-                        hTreeItem = InsertIntoTreeView(m_hTreeRoot,
-                                                       ClassNode);
-                        AddedParent = true;
-                    }
-
-                    // Add the device under the class item node
-                    (void)InsertIntoTreeView(hTreeItem, DeviceNode);
-
-                    // Expand the class if it has a problem device
-                    if (DeviceNode->HasProblem())
-                    {
-                        (void)TreeView_Expand(m_hTreeView,
-                                              hTreeItem,
-                                              TVE_EXPAND);
-                    }
-                }
-
-                DeviceIndex++;
-
-            } while (MoreItems);
-
-            // A device without a class belongs to no class key; it is listed with the Unknown class ("Other devices")
-            if (IsEqualGUID(ClassGuid, GUID_DEVCLASS_UNKNOWN))
-                AddedParent = ListClasslessDevices(ClassNode, AddedParent, &hTreeItem);
-
-            // If this class has devices, sort them alphabetically
-            if (AddedParent == true)
-            {
-                (void)TreeView_SortChildren(m_hTreeView,
-                                            hTreeItem,
-                                            0);
-            }
+            if (hClassItem == NULL)
+                hClassItem = InsertIntoTreeView(hRoot, ClassNode);
+            (void)InsertIntoTreeView(hClassItem, DeviceNode);
+            HasProblem |= DeviceNode->HasProblem();
         }
 
-        ClassIndex++;
+        if (hClassItem != NULL)
+        {
+            (void)TreeView_SortChildren(m_hTreeView, hClassItem, 0);
 
-    } while (bClassSuccess);
+            // Expand the class if it has a problem device
+            ExpandItem(hClassItem, ClassNode, HasProblem);
+        }
+    }
 
-    // Sort the classes alphabetically
-    (void)TreeView_SortChildren(m_hTreeView,
-                                m_hTreeRoot,
-                                0);
-
-    // Expand the root item
-    (void)TreeView_Expand(m_hTreeView,
-                          m_hTreeRoot,
-                          TVE_EXPAND);
-
-    // Pre-select the root item
-    (VOID)TreeView_SelectItem(m_hTreeView,
-                              m_hTreeRoot);
-
-    return 0;
+    (void)TreeView_SortChildren(m_hTreeView, hRoot, 0);
 }
 
+// Returns true if one of the descendants has a problem
 bool
-CDeviceView::ListDevicesByConnection()
+CDeviceView::ListChildDevices(
+    _In_ DEVINST ParentDevice,
+    _In_ HTREEITEM hParentItem,
+    _In_ CNode *ParentNode
+    )
 {
-    // Walk the device tree and add all the devices
-    (void)RecurseChildDevices(m_RootNode->GetDeviceInst(), m_hTreeRoot);
+    POSITION Pos = m_Devices->Devices.GetHeadPosition();
+    bool HasProblem = false;
 
-    // Expand the root item
-    (void)TreeView_Expand(m_hTreeView,
-                          m_hTreeRoot,
-                          TVE_EXPAND);
+    while (Pos != NULL)
+    {
+        CDeviceNode *DeviceNode = m_Devices->Devices.GetNext(Pos);
 
-    return true;
+        if (DeviceNode->GetParentInst() != ParentDevice || (DeviceNode->IsHidden() && !m_ShowHidden))
+            continue;
+
+        HTREEITEM hItem = InsertIntoTreeView(hParentItem, DeviceNode);
+        if (hItem != NULL && ListChildDevices(DeviceNode->GetDeviceInst(), hItem, DeviceNode))
+            HasProblem = true;
+        HasProblem |= DeviceNode->HasProblem();
+    }
+
+    (void)TreeView_SortChildren(m_hTreeView, hParentItem, 0);
+    ExpandItem(hParentItem, ParentNode, HasProblem);
+    return HasProblem;
 }
 
 static int CALLBACK
@@ -690,67 +737,139 @@ ResourceNodeCompare(
     return wcscmp(Node1->GetDisplayName(), Node2->GetDisplayName());
 }
 
-void
-CDeviceView::SortResourceNodes(
-    _In_ HTREEITEM hTreeItem
+static UINT
+GetResourceTypeId(
+    _In_ CResourceNode *Node
     )
 {
+    switch (Node->GetResourceType())
+    {
+        case CmResourceTypeInterrupt:
+            return IDS_TYPE_IRQ;
+        case CmResourceTypePort:
+            return IDS_TYPE_PORT;
+        case CmResourceTypeDma:
+            return IDS_TYPE_DMA;
+        default:
+            return Node->GetSortKey() >= 0x100000000ULL ? IDS_TYPE_LARGEMEMORY : IDS_TYPE_MEMORY;
+    }
+}
+
+void
+CDeviceView::InsertResources(
+    _In_ HTREEITEM hParentItem,
+    _In_ INT Parent,
+    _In_ UINT TypeId,
+    _In_ CAtlArray<CResourceNode *> &Resources,
+    _In_ CAtlArray<INT> &Parents
+    )
+{
+    for (size_t i = 0; i < Resources.GetCount(); i++)
+    {
+        if (Parents[i] != Parent || GetResourceTypeId(Resources[i]) != TypeId)
+            continue;
+
+        HTREEITEM hItem = InsertIntoTreeView(hParentItem, Resources[i]);
+        if (hItem != NULL)
+        {
+            InsertResources(hItem, (INT)i, TypeId, Resources, Parents);
+            ExpandItem(hItem, Resources[i], false);
+        }
+    }
+
     TVSORTCB SortCb;
-
-    if (hTreeItem == NULL)
-        return;
-
-    SortCb.hParent = hTreeItem;
+    SortCb.hParent = hParentItem;
     SortCb.lpfnCompare = ResourceNodeCompare;
     SortCb.lParam = 0;
     (void)TreeView_SortChildrenCB(m_hTreeView, &SortCb, 0);
 }
 
-bool
-CDeviceView::ListResourcesByType()
+void
+CDeviceView::ListResources(
+    _In_ bool ByConnection
+    )
 {
-    RESOURCE_TREE_ITEMS Items;
+    static const UINT TypeIds[] =
+    {
+        IDS_TYPE_MEMORY,
+        IDS_TYPE_LARGEMEMORY,
+        IDS_TYPE_PORT,
+        IDS_TYPE_IRQ,
+        IDS_TYPE_DMA
+    };
+    CAtlArray<CResourceNode *> Resources;
+    CAtlArray<INT> Parents;
+    HTREEITEM hRoot = TreeView_GetRoot(m_hTreeView);
+    POSITION Pos = m_Devices->Devices.GetHeadPosition();
+    size_t i, j;
 
-    ZeroMemory(&Items, sizeof(Items));
+    while (Pos != NULL)
+        AddResourceNodes(m_Devices->Devices.GetNext(Pos), Resources);
 
-    CResourceTypeNode *MemoryNode = new CResourceTypeNode(IDS_TYPE_MEMORY, &m_ImageListData);
-    Items.hMemory = InsertIntoTreeView(m_hTreeRoot, MemoryNode);
+    // A resource belongs to the range of the nearest parent device it was taken from
+    for (i = 0; i < Resources.GetCount(); i++)
+    {
+        DEVINST Device = ByConnection ? Resources[i]->GetParentInst() : 0;
+        INT Parent = -1;
 
-    CResourceTypeNode *LargeMemoryNode = new CResourceTypeNode(IDS_TYPE_LARGEMEMORY, &m_ImageListData);
-    Items.hLargeMemory = InsertIntoTreeView(m_hTreeRoot, LargeMemoryNode);
+        while (Device != 0 && Parent == -1)
+        {
+            DEVINST NextDevice = 0;
 
-    CResourceTypeNode *PortNode = new CResourceTypeNode(IDS_TYPE_PORT, &m_ImageListData);
-    Items.hPort = InsertIntoTreeView(m_hTreeRoot, PortNode);
+            for (j = 0; j < Resources.GetCount(); j++)
+            {
+                if (Resources[j]->GetDeviceInst() == Device &&
+                    GetResourceTypeId(Resources[j]) == GetResourceTypeId(Resources[i]) &&
+                    Resources[j]->Contains(Resources[i]) &&
+                    (Parent == -1 || Resources[j]->GetLength() < Resources[Parent]->GetLength()))
+                {
+                    Parent = (INT)j;
+                }
+            }
 
-    CResourceTypeNode *IrqNode = new CResourceTypeNode(IDS_TYPE_IRQ, &m_ImageListData);
-    Items.hIrq = InsertIntoTreeView(m_hTreeRoot, IrqNode);
+            Pos = m_Devices->Devices.GetHeadPosition();
+            while (Pos != NULL)
+            {
+                CDeviceNode *DeviceNode = m_Devices->Devices.GetNext(Pos);
+                if (DeviceNode->GetDeviceInst() == Device)
+                {
+                    NextDevice = DeviceNode->GetParentInst();
+                    break;
+                }
+            }
+            Device = NextDevice;
+        }
+        Parents.Add(Parent);
+    }
 
-    // Walk the device tree and add all the resources
-    (void)RecurseResources(m_RootNode->GetDeviceInst(), &Items);
+    for (i = 0; i < _countof(TypeIds); i++)
+    {
+        bool Found = (TypeIds[i] != IDS_TYPE_DMA);
 
-    SortResourceNodes(Items.hMemory);
-    SortResourceNodes(Items.hLargeMemory);
-    SortResourceNodes(Items.hPort);
-    SortResourceNodes(Items.hIrq);
-    SortResourceNodes(Items.hDma);
+        for (j = 0; j < Resources.GetCount() && !Found; j++)
+            Found = (GetResourceTypeId(Resources[j]) == TypeIds[i]);
+        if (!Found)
+            continue;
+
+        CResourceTypeNode *TypeNode = new CResourceTypeNode(TypeIds[i], &m_ImageListData);
+        m_ResourceNodes.AddTail(TypeNode);
+
+        HTREEITEM hTypeItem = InsertIntoTreeView(hRoot, TypeNode);
+        if (hTypeItem != NULL)
+        {
+            InsertResources(hTypeItem, -1, TypeIds[i], Resources, Parents);
+            ExpandItem(hTypeItem, TypeNode, false);
+        }
+    }
 
     // Sort the resource types alphabetically
-    (void)TreeView_SortChildren(m_hTreeView,
-                                m_hTreeRoot,
-                                0);
-
-    // Expand the root item
-    (void)TreeView_Expand(m_hTreeView,
-                          m_hTreeRoot,
-                          TVE_EXPAND);
-
-    return true;
+    (void)TreeView_SortChildren(m_hTreeView, hRoot, 0);
 }
 
 void
 CDeviceView::AddResourceNodes(
     _In_ CDeviceNode *DeviceNode,
-    _Inout_ PRESOURCE_TREE_ITEMS Items
+    _Inout_ CAtlArray<CResourceNode *> &Resources
     )
 {
     ULONG Index;
@@ -764,184 +883,23 @@ CDeviceView::AddResourceNodes(
     for (Index = 0; Index < pResourceList->List[0].PartialResourceList.Count; Index++)
     {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor = &pResourceList->List[0].PartialResourceList.PartialDescriptors[Index];
-        HTREEITEM hParent = NULL;
 
-        if (Descriptor->Type == CmResourceTypeInterrupt)
+        if (Descriptor->Type == CmResourceTypeInterrupt ||
+            Descriptor->Type == CmResourceTypePort ||
+            Descriptor->Type == CmResourceTypeMemory ||
+            Descriptor->Type == CmResourceTypeDma)
         {
-            hParent = Items->hIrq;
-        }
-        else if (Descriptor->Type == CmResourceTypePort)
-        {
-            hParent = Items->hPort;
-        }
-        else if (Descriptor->Type == CmResourceTypeMemory)
-        {
-            hParent = ((ULONGLONG)Descriptor->u.Memory.Start.QuadPart >= 0x100000000ULL) ? Items->hLargeMemory : Items->hMemory;
-        }
-        else if (Descriptor->Type == CmResourceTypeDma)
-        {
-            if (Items->hDma == NULL)
-            {
-                CResourceTypeNode *DmaNode = new CResourceTypeNode(IDS_TYPE_DMA, &m_ImageListData);
-                Items->hDma = InsertIntoTreeView(m_hTreeRoot, DmaNode);
-            }
-            hParent = Items->hDma;
+            CResourceNode *Node = new CResourceNode(DeviceNode, InterfaceType, Descriptor, &m_ImageListData);
+            m_ResourceNodes.AddTail(Node);
+            Resources.Add(Node);
         }
         else if (Descriptor->Type == CmResourceTypeDeviceSpecific)
         {
             Index += (Descriptor->u.DeviceSpecificData.DataSize + sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR) - 1) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
         }
-
-        if (hParent != NULL)
-        {
-            CResourceNode *resNode = new CResourceNode(DeviceNode, InterfaceType, Descriptor, &m_ImageListData);
-            InsertIntoTreeView(hParent, resNode);
-        }
     }
 
     HeapFree(GetProcessHeap(), 0, pResourceList);
-}
-
-bool
-CDeviceView::RecurseResources(
-    _In_ DEVINST ParentDevice,
-    _Inout_ PRESOURCE_TREE_ITEMS Items
-    )
-{
-    DEVINST Device;
-    bool bSuccess;
-
-    // Check if the parent has any child devices
-    if (GetChildDevice(ParentDevice, &Device) == FALSE)
-        return true;
-
-    // Get the cached device node
-    CDeviceNode *DeviceNode;
-    DeviceNode = dynamic_cast<CDeviceNode *>(GetDeviceNode(Device));
-    if (DeviceNode == nullptr)
-    {
-        return false;
-    }
-
-    AddResourceNodes(DeviceNode, Items);
-    RecurseResources(Device, Items);
-
-    // Check for siblings
-    for (;;)
-    {
-        // Check if the parent device has anything at the same level
-        bSuccess = GetSiblingDevice(Device, &Device);
-        if (bSuccess == FALSE)
-            break;
-
-        DeviceNode = dynamic_cast<CDeviceNode *>(GetDeviceNode(Device));
-        if (DeviceNode == nullptr)
-        {
-            continue;
-        }
-
-        AddResourceNodes(DeviceNode, Items);
-        RecurseResources(Device, Items);
-    }
-
-    return true;
-}
-
-
-bool
-CDeviceView::RecurseChildDevices(
-    _In_ DEVINST ParentDevice,
-    _In_ HTREEITEM hParentTreeItem
-    )
-{
-    HTREEITEM hDevItem = NULL;
-    DEVINST Device;
-    bool HasProblem = false;
-    bool bSuccess;
-
-    // Check if the parent has any child devices
-    if (GetChildDevice(ParentDevice, &Device) == FALSE)
-        return true;
-
-    // Get the cached device node
-    CDeviceNode *DeviceNode;
-    DeviceNode = dynamic_cast<CDeviceNode *>(GetDeviceNode(Device));
-    if (DeviceNode == nullptr)
-    {
-        return false;
-    }
-
-    // Don't show hidden devices if not requested
-    if ((m_ShowHidden == TRUE) || (!(DeviceNode->IsHidden())))
-    {
-        // Add this device to the tree under its parent
-        hDevItem = InsertIntoTreeView(hParentTreeItem,
-                                      DeviceNode);
-        if (hDevItem)
-        {
-            // Check if this child has any children itself
-            if (!RecurseChildDevices(Device, hDevItem))
-                HasProblem = true;
-        }
-
-        if (DeviceNode->HasProblem())
-        {
-            HasProblem = true;
-        }
-    }
-
-
-    // Check for siblings
-    for (;;)
-    {
-        // Check if the parent device has anything at the same level
-        bSuccess = GetSiblingDevice(Device, &Device);
-        if (bSuccess == FALSE)
-            break;
-
-        DeviceNode = dynamic_cast<CDeviceNode *>(GetDeviceNode(Device));
-        if (DeviceNode == nullptr)
-        {
-            continue;
-        }
-
-        // Don't show hidden devices if not requested
-        if ((m_ShowHidden == TRUE) || (!(DeviceNode->IsHidden())))
-        {
-            if (DeviceNode->HasProblem())
-            {
-                HasProblem = true;
-            }
-
-            // Add this device to the tree under its parent
-            hDevItem = InsertIntoTreeView(hParentTreeItem,
-                                          DeviceNode);
-            if (hDevItem)
-            {
-                // Check if this child has any children itself
-                if (!RecurseChildDevices(Device, hDevItem))
-                    HasProblem = true;
-            }
-        }
-    }
-
-    (void)TreeView_SortChildren(m_hTreeView,
-                                hParentTreeItem,
-                                0);
-
-    // Expand the class if it has a problem device
-    if (HasProblem == true)
-    {
-        (void)TreeView_Expand(m_hTreeView,
-                              hParentTreeItem,
-                              TVE_EXPAND);
-    }
-
-    // If there was a problem, expand the ancestors
-    if (HasProblem)
-        return false;
-
-    return true;
 }
 
 bool
@@ -983,7 +941,7 @@ CDeviceView::UpdateSelectedDevice(
 
     DWORD dwReboot = 0;
     NeedsReboot = false;
-    if (InstallDevInst(m_hMainWnd, Node->GetDeviceId(), TRUE, &dwReboot))
+    if (InstallDevInst(GetAncestor(m_hMainWnd, GA_ROOT), Node->GetDeviceId(), TRUE, &dwReboot))
     {
         NeedsReboot = (dwReboot & (DI_NEEDRESTART | DI_NEEDREBOOT)) != 0;
         return true;
@@ -1033,36 +991,10 @@ CDeviceView::RunAddHardwareWizard()
         return false;
     }
 
-    pAddHardwareWizard(m_hMainWnd, NULL);
+    pAddHardwareWizard(GetAncestor(m_hMainWnd, GA_ROOT), NULL);
 
     FreeLibrary(hModule);
     return true;
-}
-
-bool
-CDeviceView::GetChildDevice(
-    _In_ DEVINST ParentDevInst,
-    _Out_ PDEVINST DevInst
-)
-{
-    CONFIGRET cr;
-    cr = CM_Get_Child(DevInst,
-                      ParentDevInst,
-                      0);
-    return (cr == CR_SUCCESS);
-}
-
-bool
-CDeviceView::GetSiblingDevice(
-    _In_ DEVINST PrevDevice,
-    _Out_ PDEVINST DevInst
-)
-{
-    CONFIGRET cr;
-    cr = CM_Get_Sibling(DevInst,
-                        PrevDevice,
-                        0);
-    return (cr == CR_SUCCESS);
 }
 
 HTREEITEM
@@ -1098,7 +1030,17 @@ CDeviceView::InsertIntoTreeView(
     tvins.item = tvi;
     tvins.hParent = hParent;
 
-    return TreeView_InsertItem(m_hTreeView, &tvins);
+    HTREEITEM hItem = TreeView_InsertItem(m_hTreeView, &tvins);
+    if (m_hSelectItem == NULL || m_hFirstVisibleItem == NULL)
+    {
+        CAtlStringW Key = Node->GetKey();
+        if (m_hSelectItem == NULL && Key == m_SelectedKey)
+            m_hSelectItem = hItem;
+        if (m_hFirstVisibleItem == NULL && Key == m_FirstVisibleKey)
+            m_hFirstVisibleItem = hItem;
+    }
+
+    return hItem;
 }
 
 void
@@ -1194,291 +1136,27 @@ CDeviceView::BuildActionMenuForNode(
         InsertMenuItemW(OwnerMenu, i, TRUE, &MenuItemInfo);
         i++;
 
-        SetMenuDefaultItem(OwnerMenu, IDC_PROPERTIES, FALSE);
+        SetMenuDefaultItem(OwnerMenu, IDM_PROPERTIES, FALSE);
     }
 }
-
-HTREEITEM
-CDeviceView::RecurseFindDevice(
-    _In_ HTREEITEM hParentItem,
-    _In_ CNode *Node
-    )
-{
-    HTREEITEM FoundItem;
-    HTREEITEM hItem;
-    TVITEMW tvItem;
-    CNode *FoundNode;
-
-    // Check if this node has any children
-    hItem = TreeView_GetChild(m_hTreeView, hParentItem);
-    if (hItem == NULL)
-        return NULL;
-
-    // The lParam contains the node pointer data
-    tvItem.hItem = hItem;
-    tvItem.mask = TVIF_PARAM;
-    if (TreeView_GetItem(m_hTreeView, &tvItem) &&
-        tvItem.lParam != NULL)
-    {
-        // check for a matching node
-        FoundNode = reinterpret_cast<CNode *>(tvItem.lParam);
-        if ((FoundNode->GetNodeType() == Node->GetNodeType()) &&
-            (IsEqualGUID(*FoundNode->GetClassGuid(), *Node->GetClassGuid())))
-        {
-            // check if this is a class node, or a device with matching ID's
-            if ((FoundNode->GetNodeType() == ClassNode) ||
-                (FoundNode->GetNodeType() == ResourceTypeNode &&
-                 wcscmp(FoundNode->GetDisplayName(), Node->GetDisplayName()) == 0) ||
-                (FoundNode->GetDeviceId() && Node->GetDeviceId() &&
-                 wcscmp(FoundNode->GetDeviceId(), Node->GetDeviceId()) == 0 &&
-                 (FoundNode->GetNodeType() != ResourceNode ||
-                  wcscmp(FoundNode->GetDisplayName(), Node->GetDisplayName()) == 0)))
-            {
-                return hItem;
-            }
-        }
-    }
-
-    // This node may have its own children
-    FoundItem = RecurseFindDevice(hItem, Node);
-    if (FoundItem)
-        return FoundItem;
-
-    // Loop all the siblings
-    for (;;)
-    {
-        // Get the next item at this level
-        hItem = TreeView_GetNextSibling(m_hTreeView, hItem);
-        if (hItem == NULL)
-            break;
-
-        // The lParam contains the node pointer data
-        tvItem.hItem = hItem;
-        tvItem.mask = TVIF_PARAM;
-        if (TreeView_GetItem(m_hTreeView, &tvItem) && tvItem.lParam != NULL)
-        {
-            // check for a matching class
-            FoundNode = reinterpret_cast<CNode *>(tvItem.lParam);
-            if ((FoundNode->GetNodeType() == Node->GetNodeType()) &&
-                (IsEqualGUID(*FoundNode->GetClassGuid(), *Node->GetClassGuid())))
-            {
-                // check if this is a class node, or a device with matching ID's
-                if ((FoundNode->GetNodeType() == ClassNode) ||
-                    (FoundNode->GetNodeType() == ResourceTypeNode &&
-                     wcscmp(FoundNode->GetDisplayName(), Node->GetDisplayName()) == 0) ||
-                    (FoundNode->GetDeviceId() && Node->GetDeviceId() &&
-                     wcscmp(FoundNode->GetDeviceId(), Node->GetDeviceId()) == 0 &&
-                     (FoundNode->GetNodeType() != ResourceNode ||
-                      wcscmp(FoundNode->GetDisplayName(), Node->GetDisplayName()) == 0)))
-                {
-                    return hItem;
-                }
-            }
-        }
-
-        // This node may have its own children
-        FoundItem = RecurseFindDevice(hItem, Node);
-        if (FoundItem)
-            return FoundItem;
-    }
-
-    return hItem;
-}
-
-void
-CDeviceView::SelectNode(
-    _In_ CNode *Node
-    )
-{
-    HTREEITEM hRoot, hItem;
-
-    // Check if there are any items in the tree
-    hRoot = TreeView_GetRoot(m_hTreeView);
-    if (hRoot == NULL)
-        return;
-
-    // If we don't want to set select a node, just select root
-    if (Node == nullptr || Node->GetNodeType() == RootNode)
-    {
-        TreeView_SelectItem(m_hTreeView, hRoot);
-        return;
-    }
-
-    // Scan the tree looking for the node we want
-    hItem = RecurseFindDevice(hRoot, Node);
-    if (hItem)
-    {
-        TreeView_SelectItem(m_hTreeView, hItem);
-    }
-    else
-    {
-        TreeView_SelectItem(m_hTreeView, hRoot);
-    }
-}
-
 
 void
 CDeviceView::EmptyDeviceView()
 {
     (VOID)TreeView_DeleteAllItems(m_hTreeView);
-}
-
-
-CClassNode*
-CDeviceView::GetClassNode(
-    _In_ LPGUID ClassGuid
-    )
-{
-    POSITION Pos;
-    CClassNode *Node = nullptr;
-
-    Pos = m_ClassNodeList.GetHeadPosition();
-    if (Pos == NULL)
-        return nullptr;
-
-    do
-    {
-        Node = m_ClassNodeList.GetNext(Pos);
-        if (IsEqualGUID(*Node->GetClassGuid(), *ClassGuid))
-        {
-            ATLASSERT(Node->GetNodeType() == ClassNode);
-            break;
-        }
-
-        Node = nullptr;
-
-    } while (Pos != NULL);
-
-    return Node;
-}
-
-CDeviceNode*
-CDeviceView::GetDeviceNode(
-    _In_ DEVINST Device
-    )
-{
-    POSITION Pos;
-    CDeviceNode *Node = nullptr;
-
-    Pos = m_DeviceNodeList.GetHeadPosition();
-    if (Pos == NULL)
-        return nullptr;
-
-    do
-    {
-        Node = m_DeviceNodeList.GetNext(Pos);
-        if (Node->GetDeviceInst() == Device)
-        {
-            ATLASSERT(Node->GetNodeType() == DeviceNode);
-            break;
-        }
-
-        Node = nullptr;
-
-    } while (Pos != NULL);
-
-    return Node;
+    while (!m_ResourceNodes.IsEmpty())
+        delete m_ResourceNodes.RemoveTail();
 }
 
 CNode* CDeviceView::GetNode(
-    _In_ LPTV_ITEMW TvItem
+    _In_ HTREEITEM hItem
     )
 {
-    TvItem->mask = TVIF_PARAM;
-    if (TreeView_GetItem(m_hTreeView, TvItem))
-    {
-        return (CNode *)TvItem->lParam;
-    }
+    TV_ITEMW TvItem;
+
+    TvItem.mask = TVIF_PARAM;
+    TvItem.hItem = hItem;
+    if (hItem != NULL && TreeView_GetItem(m_hTreeView, &TvItem))
+        return (CNode *)TvItem.lParam;
     return nullptr;
-}
-
-void
-CDeviceView::EmptyLists()
-{
-    CNode *Node;
-
-    while (!m_ClassNodeList.IsEmpty())
-    {
-        Node = m_ClassNodeList.RemoveTail();
-        delete Node;
-    }
-
-    while (!m_DeviceNodeList.IsEmpty())
-    {
-        Node = m_DeviceNodeList.RemoveTail();
-        delete Node;
-    }
-}
-
-bool
-CDeviceView::RefreshDeviceList()
-{
-    GUID ClassGuid;
-    CClassNode *ClassNode;
-    CDeviceNode *DeviceNode;
-    HDEVINFO hDevInfo;
-    SP_DEVINFO_DATA DeviceInfoData;
-    DWORD i;
-    BOOL Success;
-
-    ULONG ClassIndex = 0;
-
-    EmptyLists();
-
-    if (m_RootNode) delete m_RootNode;
-    m_RootNode = new CRootNode(&m_ImageListData);
-    m_RootNode->SetupNode();
-
-    // Loop through all the classes
-    do
-    {
-        Success = GetNextClass(ClassIndex, &ClassGuid, &hDevInfo);
-        if (Success)
-        {
-            // Create a new class node and add it to the list
-            ClassNode = new CClassNode(&ClassGuid, &m_ImageListData);
-            if (ClassNode->SetupNode())
-            {
-                m_ClassNodeList.AddTail(ClassNode);
-            }
-
-            SetupDiDestroyDeviceInfoList(hDevInfo);
-        }
-        ClassIndex++;
-    } while (Success);
-
-    // Get all the devices on the local machine
-    hDevInfo = SetupDiGetClassDevsW(NULL,
-                                    0,
-                                    0,
-                                    DIGCF_PRESENT | DIGCF_ALLCLASSES);
-    if (hDevInfo == INVALID_HANDLE_VALUE)
-    {
-        return false;
-    }
-
-    // loop though all the devices
-    DeviceInfoData.cbSize = sizeof(SP_DEVINFO_DATA);
-    for (i = 0;; i++)
-    {
-        // Get the devinst for this device
-        Success = SetupDiEnumDeviceInfo(hDevInfo, i, &DeviceInfoData);
-        if (Success == FALSE)
-            break;
-
-        // create a new device node and add it to the list
-        DeviceNode = new CDeviceNode(DeviceInfoData.DevInst, &m_ImageListData);
-        if (DeviceNode->SetupNode())
-        {
-            m_DeviceNodeList.AddTail(DeviceNode);
-        }
-        else
-        {
-            ATLASSERT(FALSE);
-        }
-    }
-
-    SetupDiDestroyDeviceInfoList(hDevInfo);
-
-    return TRUE;
 }

@@ -18,29 +18,13 @@ CDeviceNode::CDeviceNode(
     ) :
     CNode(DeviceNode, ImageListData),
     m_DevInst(Device),
-    m_hDevInfo(NULL),
+    m_ParentInst(0),
+    m_hDevInfo(INVALID_HANDLE_VALUE),
     m_Status(0),
     m_ProblemNumber(0),
     m_OverlayImage(0)
 {
     ZeroMemory(&m_DevinfoData, sizeof(SP_DEVINFO_DATA));
-}
-
-CDeviceNode::CDeviceNode(
-    _In_ const CDeviceNode &Node
-    ) :
-    CNode(Node)
-{
-    m_DevInst = Node.m_DevInst;
-    m_hDevInfo = Node.m_hDevInfo;
-    m_Status = Node.m_Status;
-    m_ProblemNumber = Node.m_ProblemNumber;
-    m_OverlayImage = Node.m_OverlayImage;
-    CopyMemory(&m_DevinfoData, &Node.m_DevinfoData, sizeof(SP_DEVINFO_DATA));
-
-    size_t size = wcslen(Node.m_DeviceId) + 1;
-    m_DeviceId = new WCHAR[size];
-    StringCbCopyW(m_DeviceId, size * sizeof(WCHAR), Node.m_DeviceId);
 }
 
 CDeviceNode::~CDeviceNode()
@@ -78,19 +62,13 @@ CDeviceNode::SetupNode()
     if (m_DeviceId == NULL)
         return false;
 
-    // Build up a handle a and devinfodata struct
-    m_hDevInfo = SetupDiCreateDeviceInfoListExW(NULL,
-                                                NULL,
-                                                NULL,
-                                                NULL);
-    if (m_hDevInfo != INVALID_HANDLE_VALUE)
+    if (CM_Get_Parent(&m_ParentInst, m_DevInst, 0) != CR_SUCCESS)
+        m_ParentInst = 0;
+
+    if (CM_Get_DevNode_Status_Ex(&m_Status, &m_ProblemNumber, m_DevInst, 0, NULL) != CR_SUCCESS)
     {
-        m_DevinfoData.cbSize = sizeof(SP_DEVINFO_DATA);
-        SetupDiOpenDeviceInfoW(m_hDevInfo,
-                               m_DeviceId,
-                               NULL,
-                               0,
-                               &m_DevinfoData);
+        m_Status = 0;
+        m_ProblemNumber = 0;
     }
 
     // Check if the device has a problem
@@ -153,7 +131,7 @@ CDeviceNode::SetupNode()
     {
         CAtlStringW str;
         if (str.LoadStringW(g_hThisInstance, IDS_UNKNOWNDEVICE))
-            StringCchCopyW(m_DisplayName, MAX_PATH, str.GetBuffer());
+            StringCchCopyW(m_DisplayName, _countof(m_DisplayName), str);
     }
 
     return true;
@@ -162,128 +140,59 @@ CDeviceNode::SetupNode()
 bool
 CDeviceNode::HasProblem()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        return ((m_Status & (DN_HAS_PROBLEM | DN_PRIVATE_PROBLEM)) != 0);
-    }
-
-    return false;
+    return ((m_Status & (DN_HAS_PROBLEM | DN_PRIVATE_PROBLEM)) != 0);
 }
 
 bool
 CDeviceNode::IsHidden()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        if (m_Status & DN_NO_SHOW_IN_DM)
-            return true;
-    }
-
-    if (IsEqualGUID(*GetClassGuid(), GUID_DEVCLASS_LEGACYDRIVER) ||
-        IsEqualGUID(*GetClassGuid(), GUID_DEVCLASS_VOLUME))
-        return true;
-
-    return false;
+    return ((m_Status & DN_NO_SHOW_IN_DM) != 0 ||
+            IsEqualGUID(m_ClassGuid, GUID_DEVCLASS_LEGACYDRIVER) ||
+            IsEqualGUID(m_ClassGuid, GUID_DEVCLASS_VOLUME));
 }
 
 bool
 CDeviceNode::CanDisable()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        return ((m_Status & DN_DISABLEABLE) != 0);
-    }
-
-    return false;
+    return ((m_Status & DN_DISABLEABLE) != 0);
 }
 
 bool
 CDeviceNode::IsDisabled()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        return ((m_ProblemNumber == CM_PROB_DISABLED) || (m_ProblemNumber == CM_PROB_HARDWARE_DISABLED));
-    }
-
-    return false;
+    return ((m_ProblemNumber == CM_PROB_DISABLED) || (m_ProblemNumber == CM_PROB_HARDWARE_DISABLED));
 }
 
 bool
 CDeviceNode::IsStarted()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        return ((m_Status & DN_STARTED) != 0);
-    }
-
-    return false;
+    return ((m_Status & DN_STARTED) != 0);
 }
 
 bool
 CDeviceNode::IsInstalled()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        return ((m_Status & DN_HAS_PROBLEM) != 0 ||
-                (m_Status & (DN_DRIVER_LOADED | DN_STARTED)) != 0);
-    }
-
-    return false;
+    return ((m_Status & (DN_HAS_PROBLEM | DN_DRIVER_LOADED | DN_STARTED)) != 0);
 }
 
 bool
 CDeviceNode::CanUninstall()
 {
-    CONFIGRET cr;
-    cr = CM_Get_DevNode_Status_Ex(&m_Status,
-                                  &m_ProblemNumber,
-                                  m_DevInst,
-                                  0,
-                                  NULL);
-    if (cr == CR_SUCCESS)
-    {
-        if ((m_Status & DN_ROOT_ENUMERATED) != 0 &&
-            (m_Status & DN_DISABLEABLE) == 0)
-                return false;
-    }
+    return ((m_Status & DN_ROOT_ENUMERATED) == 0 || (m_Status & DN_DISABLEABLE) != 0);
+}
 
-    return true;
+bool
+CDeviceNode::IsSame(
+    _In_ CDeviceNode *Node
+    )
+{
+    return m_DevInst == Node->m_DevInst &&
+           m_ParentInst == Node->m_ParentInst &&
+           m_Status == Node->m_Status &&
+           m_ProblemNumber == Node->m_ProblemNumber &&
+           IsEqualGUID(m_ClassGuid, Node->m_ClassGuid) &&
+           wcscmp(m_DeviceId, Node->m_DeviceId) == 0 &&
+           wcscmp(m_DisplayName, Node->m_DisplayName) == 0;
 }
 
 bool
@@ -293,6 +202,10 @@ CDeviceNode::EnableDevice(
     )
 {
     bool Canceled = false;
+
+    NeedsReboot = false;
+    if (!OpenDevInfo())
+        return false;
 
     SetFlags(DI_NODI_DEFAULTACTION, 0);
 
@@ -307,6 +220,8 @@ CDeviceNode::EnableDevice(
     {
         // Check globally first, then check config specific
         pcp.Scope = (i == 0) ? DICS_FLAG_CONFIGGENERAL : DICS_FLAG_CONFIGSPECIFIC;
+
+        SetLastError(ERROR_SUCCESS);
 
         if (SetupDiSetClassInstallParamsW(m_hDevInfo,
                                           &m_DevinfoData,
@@ -358,13 +273,13 @@ CDeviceNode::EnableDevice(
 
     RemoveFlags(DI_NODI_DEFAULTACTION, 0);
 
-    return true;
+    return !Canceled;
 }
 
 bool
 CDeviceNode::UninstallDevice()
 {
-    if (CanUninstall() == false)
+    if (CanUninstall() == false || !OpenDevInfo())
         return false;
 
     SP_REMOVEDEVICE_PARAMS RemoveDevParams;
@@ -394,26 +309,6 @@ CDeviceNode::UninstallDevice()
     return true;
 }
 
-bool
-CDeviceNode::HasResources()
-{
-    HKEY hKey = NULL;
-    DWORD dwError, dwSize = 0;
-
-    CStringW keyName = L"SYSTEM\\CurrentControlSet\\Enum\\";
-    keyName += m_DeviceId;
-    keyName += L"\\Control";
-
-    dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyName, 0, KEY_READ, &hKey);
-    if (dwError == ERROR_SUCCESS)
-    {
-        RegQueryValueExW(hKey, L"AllocConfig", NULL, NULL, NULL, &dwSize);
-        RegCloseKey(hKey);
-    }
-
-    return (dwSize != 0);
-}
-
 /* PRIVATE METHODS ******************************************************/
 
 void
@@ -424,11 +319,39 @@ CDeviceNode::Cleanup()
         delete[] m_DeviceId;
         m_DeviceId = NULL;
     }
-    if (m_hDevInfo)
+    if (m_hDevInfo != INVALID_HANDLE_VALUE)
     {
         SetupDiDestroyDeviceInfoList(m_hDevInfo);
-        m_hDevInfo = NULL;
+        m_hDevInfo = INVALID_HANDLE_VALUE;
     }
+}
+
+bool
+CDeviceNode::OpenDevInfo()
+{
+    if (m_hDevInfo != INVALID_HANDLE_VALUE)
+        return true;
+
+    m_hDevInfo = SetupDiCreateDeviceInfoListExW(NULL,
+                                                NULL,
+                                                NULL,
+                                                NULL);
+    if (m_hDevInfo == INVALID_HANDLE_VALUE)
+        return false;
+
+    m_DevinfoData.cbSize = sizeof(SP_DEVINFO_DATA);
+    if (SetupDiOpenDeviceInfoW(m_hDevInfo,
+                               m_DeviceId,
+                               NULL,
+                               0,
+                               &m_DevinfoData))
+    {
+        return true;
+    }
+
+    SetupDiDestroyDeviceInfoList(m_hDevInfo);
+    m_hDevInfo = INVALID_HANDLE_VALUE;
+    return false;
 }
 
 DWORD

@@ -10,6 +10,7 @@
 #include "precomp.h"
 #include "devmgmt.h"
 #include "MainWindow.h"
+#include <libernt/mmcview.h>
 
 /* DATA *****************************************************/
 
@@ -79,6 +80,7 @@ static TBBUTTON TbButtons[] =
 
 CDeviceManager::CDeviceManager(void) :
     m_hMainWnd(NULL),
+    m_hConsole(NULL),
     m_hStatusBar(NULL),
     m_hToolBar(NULL),
     m_CmdShow(0),
@@ -92,7 +94,7 @@ CDeviceManager::~CDeviceManager(void)
 }
 
 bool
-CDeviceManager::Create(_In_ HWND /*hWndParent*/,
+CDeviceManager::Create(_In_ HWND hWndParent,
                        _In_ HINSTANCE hInst,
                        _In_opt_z_ LPCWSTR /*lpMachineName*/,
                        _In_ int nCmdShow)
@@ -105,6 +107,11 @@ CDeviceManager::Create(_In_ HWND /*hWndParent*/,
     // Store the instances
     g_hParentInstance = hInst;
     g_hThisInstance = GetModuleHandleW(L"devmgr.dll");
+
+    // Only a management console view takes the window as a child
+    WCHAR szClass[ARRAYSIZE(MMC_VIEW_CLASS) + 1];
+    if (GetClassNameW(hWndParent, szClass, _countof(szClass)) && wcscmp(szClass, MMC_VIEW_CLASS) == 0)
+        MainWindow.m_hConsole = hWndParent;
 
     // Initialize common controls
     icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
@@ -139,7 +146,7 @@ CDeviceManager::Initialize(_In_z_ LPCTSTR lpCaption,
     WNDCLASSEXW wc = {0};
 
     // Store the show window value
-    m_CmdShow = nCmdShow;
+    m_CmdShow = m_hConsole ? SW_SHOW : nCmdShow;
 
     // Setup the window class struct
     wc.cbSize = sizeof(WNDCLASSEXW);
@@ -160,16 +167,20 @@ CDeviceManager::Initialize(_In_z_ LPCTSTR lpCaption,
     // Register the window
     if (RegisterClassExW(&wc))
     {
+        RECT rc = {0};
+        if (m_hConsole)
+            GetClientRect(m_hConsole, &rc);
+
         // Create the main window and store the object pointer
-        m_hMainWnd = CreateWindowExW(WS_EX_WINDOWEDGE,
+        m_hMainWnd = CreateWindowExW(m_hConsole ? 0 : WS_EX_WINDOWEDGE,
                                      m_szMainWndClass,
                                      lpCaption,
-                                     WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                     CW_USEDEFAULT,
-                                     CW_USEDEFAULT,
-                                     550,
-                                     500,
-                                     NULL,
+                                     (m_hConsole ? WS_CHILD : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                     m_hConsole ? 0 : CW_USEDEFAULT,
+                                     m_hConsole ? 0 : CW_USEDEFAULT,
+                                     m_hConsole ? rc.right : 550,
+                                     m_hConsole ? rc.bottom : 500,
+                                     m_hConsole,
                                      NULL,
                                      g_hThisInstance,
                                      this);
@@ -247,7 +258,9 @@ CDeviceManager::RefreshView(_In_ ViewType Type,
     UINT CheckId = 0;
 
     // Refreshed the cached view
-    m_DeviceView->Refresh(Type, ScanForChanges, true);
+    m_DeviceView->Refresh(Type, ScanForChanges);
+    if (!ScanForChanges)
+        OnSelectionChanged();
 
     // Get the menu item id
     switch (Type)
@@ -325,7 +338,7 @@ CDeviceManager::CreateToolBar(void)
     SendMessageW(m_hToolBar, TB_ADDBUTTONSW, _countof(TbButtons), (LPARAM)TbButtons);
     SendMessageW(m_hToolBar, TB_AUTOSIZE, 0, 0);
 
-    if (TRUE)
+    if (!m_hConsole || !MmcShareToolbar(m_hConsole, m_hToolBar))
     {
         ShowWindow(m_hToolBar, SW_SHOW);
     }
@@ -361,49 +374,35 @@ CDeviceManager::CreateStatusBar(void)
     return bRet;
 }
 
+void CDeviceManager::SetButtonState(_In_ UINT Id, _In_ bool Visible)
+{
+    WORD State = Visible ? TBSTATE_ENABLED : TBSTATE_HIDDEN;
+
+    if (SendMessageW(m_hToolBar, TB_GETSTATE, Id, 0) != State)
+        SendMessageW(m_hToolBar, TB_SETSTATE, Id, MAKELPARAM(State, 0));
+}
+
 void CDeviceManager::UpdateToolbar()
 {
-    WORD State;
-
     CNode *Node = m_DeviceView->GetSelectedNode();
+    CDeviceNode *Device = dynamic_cast<CDeviceNode *>(Node);
 
-    // properties button
-    if (Node->HasProperties())
-    {
-        State = TBSTATE_ENABLED;
-    }
-    else
-    {
-        State = TBSTATE_HIDDEN;
-    }
-    SendMessageW(m_hToolBar, TB_SETSTATE, IDM_PROPERTIES, MAKELPARAM(State, 0));
-    SendMessageW(m_hToolBar, TB_SETSTATE, IDM_UPDATE_DRV, MAKELPARAM(State, 0)); //hack
-    SendMessageW(m_hToolBar, TB_SETSTATE, IDM_UNINSTALL_DRV, MAKELPARAM(State, 0)); // hack
+    SetButtonState(IDM_PROPERTIES, Node && Node->HasProperties());
+    SetButtonState(IDM_UPDATE_DRV, Device && Device->CanUpdate());
+    SetButtonState(IDM_UNINSTALL_DRV, Device && Device->CanUninstall());
+    SetButtonState(IDM_ENABLE_DRV, Device && Device->IsDisabled());
+    SetButtonState(IDM_DISABLE_DRV, Device && Device->CanDisable() && !Device->IsDisabled());
+}
 
-    // enable driver button
-    if (Node->GetNodeType() == DeviceNode &&
-        dynamic_cast<CDeviceNode *>(Node)->IsDisabled())
+void CDeviceManager::OnSelectionChanged()
+{
+    HMENU hMenu = GetSubMenu(m_hMenu, 1);
+    for (INT i = GetMenuItemCount(hMenu) - 1; i >= 0; i--)
     {
-        State = TBSTATE_ENABLED;
+        DeleteMenu(hMenu, i, MF_BYPOSITION);
     }
-    else
-    {
-        State = TBSTATE_HIDDEN;
-    }
-    SendMessageW(m_hToolBar, TB_SETSTATE, IDM_ENABLE_DRV, MAKELPARAM(State, 0));
-
-    // disable driver button
-    if (Node->GetNodeType() == DeviceNode &&
-        dynamic_cast<CDeviceNode *>(Node)->CanDisable() &&
-        !dynamic_cast<CDeviceNode *>(Node)->IsDisabled())
-    {
-        State = TBSTATE_ENABLED;
-    }
-    else
-    {
-        State = TBSTATE_HIDDEN;
-    }
-    SendMessageW(m_hToolBar, TB_SETSTATE, IDM_DISABLE_DRV, MAKELPARAM(State, 0));
+    m_DeviceView->CreateActionMenu(hMenu, true);
+    UpdateToolbar();
 }
 
 bool
@@ -437,10 +436,12 @@ CDeviceManager::OnCreate(_In_ HWND hwnd)
     m_hMainWnd = hwnd;
 
     // Store a handle to the main menu
-    m_hMenu = GetMenu(m_hMainWnd);
+    m_hMenu = m_hConsole ? LoadMenuW(g_hThisInstance, MAKEINTRESOURCEW(IDM_MAINMENU)) : GetMenu(m_hMainWnd);
+    if (m_hConsole)
+        SendMessageW(m_hConsole, MMC_VIEW_SETMENUS, (WPARAM)GetSubMenu(m_hMenu, 1), (LPARAM)GetSubMenu(m_hMenu, 2));
 
     // Create the toolbar and statusbar
-    if (CreateToolBar() && CreateStatusBar())
+    if (CreateToolBar() && (m_hConsole || CreateStatusBar()))
     {
         // Create the device view object
         m_DeviceView = new CDeviceView(m_hMainWnd);
@@ -462,21 +463,27 @@ LRESULT
 CDeviceManager::OnSize(void)
 {
     RECT rcClient, rcTool, rcStatus;
-    INT lvHeight, iToolHeight, iStatusHeight;
+    INT lvHeight, iToolHeight = 0, iStatusHeight = 0;
 
-    // Autosize the toolbar
-    SendMessage(m_hToolBar, TB_AUTOSIZE, 0, 0);
+    if (GetParent(m_hToolBar) == m_hMainWnd)
+    {
+        // Autosize the toolbar
+        SendMessage(m_hToolBar, TB_AUTOSIZE, 0, 0);
 
-    // Get the toolbar rect and save the height
-    GetWindowRect(m_hToolBar, &rcTool);
-    iToolHeight = rcTool.bottom - rcTool.top;
+        // Get the toolbar rect and save the height
+        GetWindowRect(m_hToolBar, &rcTool);
+        iToolHeight = rcTool.bottom - rcTool.top;
+    }
 
-    // Resize the status bar
-    SendMessage(m_hStatusBar, WM_SIZE, 0, 0);
+    if (m_hStatusBar != NULL)
+    {
+        // Resize the status bar
+        SendMessage(m_hStatusBar, WM_SIZE, 0, 0);
 
-    // Get the statusbar rect and save the height
-    GetWindowRect(m_hStatusBar, &rcStatus);
-    iStatusHeight = rcStatus.bottom - rcStatus.top;
+        // Get the statusbar rect and save the height
+        GetWindowRect(m_hStatusBar, &rcStatus);
+        iStatusHeight = rcStatus.bottom - rcStatus.top;
+    }
 
     // Get the full client rect
     GetClientRect(m_hMainWnd, &rcClient);
@@ -503,13 +510,8 @@ CDeviceManager::OnNotify(_In_ LPARAM lParam)
     {
         case TVN_SELCHANGED:
         {
-            HMENU hMenu = GetSubMenu(m_hMenu, 1);
-            for (INT i = GetMenuItemCount(hMenu) - 1; i >= 0; i--)
-            {
-                DeleteMenu(hMenu, i, MF_BYPOSITION);
-            }
-            m_DeviceView->CreateActionMenu(hMenu, true);
-            UpdateToolbar();
+            if (!m_DeviceView->IsBuilding())
+                OnSelectionChanged();
             break;
         }
 
@@ -527,7 +529,7 @@ CDeviceManager::OnNotify(_In_ LPARAM lParam)
 
         case NM_RETURN:
         {
-            m_DeviceView->DisplayPropertySheet();
+            m_DeviceView->OnAction(IDM_PROPERTIES);
             break;
         }
 
@@ -633,6 +635,12 @@ CDeviceManager::OnCommand(_In_ WPARAM wParam,
         case IDM_RESBYTYPE:
         {
             RefreshView(ResourcesByType, false);
+            break;
+        }
+
+        case IDM_RESBYCONN:
+        {
+            RefreshView(ResourcesByConnection, false);
             break;
         }
 
@@ -856,8 +864,21 @@ CDeviceManager::MainWndProc(_In_ HWND hwnd,
 
         case WM_ACTIVATE:
         {
-            if (LOWORD(hwnd))
+            if (LOWORD(wParam) != WA_INACTIVE)
                 This->OnActivate();
+            break;
+        }
+
+        case WM_SETFOCUS:
+        {
+            This->OnActivate();
+            break;
+        }
+
+        case WM_DEVICELISTREADY:
+        {
+            if (This->m_DeviceView->OnDeviceListReady())
+                This->OnSelectionChanged();
             break;
         }
 

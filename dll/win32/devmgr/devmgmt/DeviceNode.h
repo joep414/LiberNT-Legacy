@@ -13,6 +13,7 @@ class CDeviceNode : public CNode
 private:
     SP_DEVINFO_DATA m_DevinfoData;
     DEVINST m_DevInst;
+    DEVINST m_ParentInst;
     HDEVINFO m_hDevInfo;
 
     ULONG m_Status;
@@ -27,13 +28,10 @@ public:
 
     ~CDeviceNode();
 
-    CDeviceNode(
-        _In_ const CDeviceNode &Node
-        );
-
     virtual bool SetupNode();
 
     DEVINST GetDeviceInst() { return m_DevInst; }
+    DEVINST GetParentInst() { return m_ParentInst; }
     int GetOverlayImage() { return m_OverlayImage; }
 
     bool HasProblem();
@@ -53,11 +51,15 @@ public:
     bool UninstallDevice(
         );
 
-    bool HasResources(
+    bool IsSame(
+        _In_ CDeviceNode *Node
         );
 
 private:
     void Cleanup(
+        );
+
+    bool OpenDevInfo(
         );
 
     bool SetFlags(

@@ -533,8 +533,6 @@ UpdateDriver(
     IN HWND hwndDlg,
     IN PDEVADVPROP_INFO dap)
 {
-    TOKEN_PRIVILEGES Privileges;
-    HANDLE hToken;
     DWORD dwReboot = 0;
 
     // Better use InstallDevInst:
@@ -553,41 +551,51 @@ UpdateDriver(
     if (!(dwReboot & (DI_NEEDRESTART | DI_NEEDREBOOT)))
         return;
 
-    //FIXME: load text from resource file
-    if (MessageBoxW(hwndDlg, L"Reboot now?", L"Reboot required", MB_YESNO | MB_ICONQUESTION) != IDYES)
-        return;
+    RestartDialog(GetParent(hwndDlg), NULL, EWX_REBOOT);
+}
 
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &hToken))
+
+static VOID
+UpdateDisableButton(
+    IN HWND hwndDlg,
+    IN PDEVADVPROP_INFO dap)
+{
+    WCHAR szText[128];
+
+    LoadStringW(hDllInstance, dap->DeviceEnabled ? IDS_MENU_DISABLE : IDS_MENU_ENABLE, szText, _countof(szText));
+    SetDlgItemTextW(hwndDlg, IDC_DISABLEDEVICE, szText);
+    LoadStringW(hDllInstance, dap->DeviceEnabled ? IDS_DISABLEDEVICE : IDS_ENABLEDEVICE, szText, _countof(szText));
+    SetDlgItemTextW(hwndDlg, IDC_DISABLETEXT, szText);
+}
+
+
+static VOID
+ToggleDevice(
+    IN HWND hwndDlg,
+    IN PDEVADVPROP_INFO dap)
+{
+    HWND hPropSheetDlg = GetParent(hwndDlg);
+    WCHAR szText[256];
+    BOOL Enable = !dap->DeviceEnabled;
+    BOOL NeedReboot = FALSE;
+
+    if (!Enable)
     {
-        ERR("OpenProcessToken failed\n");
+        LoadStringW(hDllInstance, IDS_CONFIRM_DISABLE, szText, _countof(szText));
+        if (MessageBoxW(hwndDlg, szText, dap->szDevName, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+            return;
+    }
+
+    if (!EnableDevice(dap->DeviceInfoSet, &dap->DeviceInfoData, Enable, 0, &NeedReboot))
+    {
+        ERR("Failed to %s the device, error %lu\n", Enable ? "enable" : "disable", GetLastError());
         return;
     }
 
-    /* Get the LUID for the Shutdown privilege */
-    if (!LookupPrivilegeValueW(NULL, SE_SHUTDOWN_NAME, &Privileges.Privileges[0].Luid))
-    {
-        ERR("LookupPrivilegeValue failed\n");
-        CloseHandle(hToken);
-        return;
-    }
-
-    /* Assign the Shutdown privilege to our process */
-    Privileges.PrivilegeCount = 1;
-    Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-
-    if (!AdjustTokenPrivileges(hToken, FALSE, &Privileges, 0, NULL, NULL))
-    {
-        ERR("AdjustTokenPrivileges failed\n");
-        CloseHandle(hToken);
-        return;
-    }
-
-    /* Finally shut down the system */
-    if (!ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED))
-    {
-        ERR("ExitWindowsEx failed\n");
-        CloseHandle(hToken);
-    }
+    dap->DeviceEnabled = Enable;
+    UpdateDisableButton(hwndDlg, dap);
+    if (NeedReboot)
+        PropSheet_RebootSystem(hPropSheetDlg);
 }
 
 
@@ -669,6 +677,11 @@ UpdateDriverDlg(IN HWND hwndDlg,
             (dwStatus & DN_DISABLEABLE) == 0)
             EnableWindow(GetDlgItem(hwndDlg, IDC_UNINSTALLDRIVER), FALSE);
     }
+
+    dap->DeviceEnabled = !(cr == CR_SUCCESS && (dwStatus & DN_HAS_PROBLEM) && dwProblem == CM_PROB_DISABLED);
+    UpdateDisableButton(hwndDlg, dap);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_DISABLEDEVICE),
+                 dap->IsAdmin && cr == CR_SUCCESS && (dwStatus & DN_DISABLEABLE));
 }
 
 
@@ -706,6 +719,10 @@ AdvProcDriverDlgProc(IN HWND hwndDlg,
 
                     case IDC_ROLLBACKDRIVER:
                         // FIXME
+                        break;
+
+                    case IDC_DISABLEDEVICE:
+                        ToggleDevice(hwndDlg, dap);
                         break;
 
                     case IDC_UNINSTALLDRIVER:
@@ -2770,6 +2787,12 @@ DlgParentSubWndProc(IN HWND hwnd,
                         lParam);
         }
 
+        if (uMsg == WM_ENABLE && wParam && dap->UpdatePending)
+        {
+            dap->UpdatePending = FALSE;
+            PostMessage(dap->hWndGeneralPage, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0);
+        }
+
         /* pass the message the the old window proc */
         return CallWindowProc(dap->ParentOldWndProc,
                               hwnd,
@@ -2896,10 +2919,23 @@ AdvPropGeneralDlgProc(IN HWND hwndDlg,
 
             case WM_DEVICECHANGE:
             {
+                HWND hPropSheetDlg = GetParent(hwndDlg);
+                INT iPage;
+
+                if (!IsWindowEnabled(hPropSheetDlg))
+                {
+                    dap->UpdatePending = TRUE;
+                    break;
+                }
+
+                iPage = PropSheet_HwndToIndex(hPropSheetDlg, PropSheet_GetCurrentPageHwnd(hPropSheetDlg));
+
                 /* FIXME - don't call UpdateDevInfo for all events */
                 UpdateDevInfo(hwndDlg,
                               dap,
                               TRUE);
+                if (iPage > 0)
+                    PropSheet_SetCurSel(hPropSheetDlg, NULL, iPage);
                 Ret = TRUE;
                 break;
             }

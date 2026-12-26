@@ -27,10 +27,6 @@ public:
         _In_ PSP_CLASSIMAGELIST_DATA ImageListData
         );
 
-    CNode(
-        _In_ const CNode& Node
-        );
-
     virtual ~CNode();
 
     virtual bool SetupNode() = 0;
@@ -41,5 +37,6 @@ public:
     INT GetClassImage() { return m_ClassImage; }
     LPWSTR GetDeviceId() { return m_DeviceId; }
     bool HasProperties() { return (m_DeviceId != NULL); }
+    CAtlStringW GetKey();
 };
 

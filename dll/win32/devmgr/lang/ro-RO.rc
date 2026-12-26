@@ -184,14 +184,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 100, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "Semnatar digital:", -1, 15, 81, 81, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 100, 81, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "&Detalii…", IDC_DRIVERDETAILS, 7, 106, 75, 15
-    LTEXT "Mai multe detalii despre driverele.", -1, 91, 110, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Actualizare…", IDC_UPDATEDRIVER, 7, 134, 75, 15
-    LTEXT "Actualizare driver pentru dispozitiv.", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "&Restabilire", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
-    LTEXT "Dacă dispozitivul manifestă disfuncții după actualizarea driverului, restabiliți o versiune precedentă.", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "De&zinstalare", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
-    LTEXT "Pentru a dezinstala un driver (opțiuni avansate).", -1, 91, 194, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Detalii…", IDC_DRIVERDETAILS, 7, 100, 75, 15
+    LTEXT "Mai multe detalii despre driverele.", -1, 91, 104, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Actualizare…", IDC_UPDATEDRIVER, 7, 123, 75, 15
+    LTEXT "Actualizare driver pentru dispozitiv.", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&Restabilire", IDC_ROLLBACKDRIVER, 7, 146, 75, 15
+    LTEXT "Dacă dispozitivul manifestă disfuncții după actualizarea driverului, restabiliți o versiune precedentă.", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 7, 169, 75, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "De&zinstalare", IDC_UNINSTALLDRIVER, 7, 192, 75, 15
+    LTEXT "Pentru a dezinstala un driver (opțiuni avansate).", -1, 91, 196, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -284,7 +286,7 @@ BEGIN
         MENUITEM "Dispozitive după tip",        IDM_DEVBYTYPE
         MENUITEM "Dispozitive după conexiune",  IDM_DEVBYCONN
         MENUITEM "Resurse după tip",            IDM_RESBYTYPE
-        MENUITEM "Resurse după conexiune",      IDM_RESBYCONN, GRAYED
+        MENUITEM "Resurse după conexiune",      IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "Dispozitive ascunse",         IDM_SHOWHIDDEN
     END

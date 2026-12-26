@@ -14,32 +14,55 @@ enum ViewType
 };
 
 
-typedef struct _RESOURCE_TREE_ITEMS
+#define WM_DEVICELISTREADY  (WM_APP + 1)
+
+struct DeviceList
 {
-    HTREEITEM hMemory;
-    HTREEITEM hLargeMemory;
-    HTREEITEM hPort;
-    HTREEITEM hDma;
-    HTREEITEM hIrq;
-} RESOURCE_TREE_ITEMS, *PRESOURCE_TREE_ITEMS;
+    CRootNode *Root;
+    CAtlList<CClassNode *> Classes;
+    CAtlList<CDeviceNode *> Devices;
+
+    DeviceList();
+    ~DeviceList();
+
+    CClassNode* FindClass(
+        _In_ LPGUID ClassGuid
+        );
+    bool IsSame(
+        _In_ DeviceList *List
+        );
+};
+
+struct ExpandState
+{
+    CAtlStringW Key;
+    bool Expanded;
+};
 
 class CDeviceView
 {
 
     HWND m_hMainWnd;
     HWND m_hTreeView;
-    HWND m_hPropertyDialog;
-    HMENU m_hMenu;
     ViewType m_ViewType;
-    HTREEITEM m_hTreeRoot;
     bool m_ShowHidden;
-    LONG m_RefreshRunning;
-    LONG m_RefreshRerun;
-    LONG m_ScanHardware;
+    bool m_ScanHardware;
+    bool m_RefreshAgain;
+    bool m_Building;
+    int m_ActionDepth;
+    HANDLE m_hRefreshThread;
+    int m_RootImage;
 
-    CRootNode *m_RootNode;
-    CAtlList<CClassNode *> m_ClassNodeList;
-    CAtlList<CDeviceNode *> m_DeviceNodeList;
+    DeviceList *m_Devices;
+    DeviceList *m_NewDevices;
+    CAtlList<CNode *> m_ResourceNodes;
+
+    CAtlArray<ExpandState> m_ExpandStates;
+    CAtlStringW m_SelectedKey;
+    CAtlStringW m_FirstVisibleKey;
+    HTREEITEM m_hSelectItem;
+    HTREEITEM m_hFirstVisibleItem;
+
     SP_CLASSIMAGELIST_DATA m_ImageListData;
 
 public:
@@ -77,9 +100,11 @@ public:
 
     VOID Refresh(
         _In_ ViewType Type,
-        _In_ bool ScanForChanges,
-        _In_ bool UpdateView
+        _In_ bool ScanForChanges
         );
+
+    bool OnDeviceListReady();
+    bool IsBuilding() const { return m_Building; }
 
     VOID DisplayPropertySheet();
     VOID SetFocus();
@@ -99,54 +124,50 @@ public:
     CNode* GetSelectedNode(
         );
 
-    bool SelDeviceIsStarted();
-    bool SelDeviceIsInstalled();
-
 private:
-    bool AddRootDevice();
-
-    bool RefreshDeviceList();
-
     static unsigned int __stdcall RefreshThread(
         void *Param
         );
 
-    bool ListDevicesByConnection(
-        );
-    bool ListClasslessDevices(
-        _In_ CClassNode *ClassNode,
-        _In_ bool AddedParent,
-        _Inout_ HTREEITEM *ClassItem
+    void StartRefreshThread(
         );
 
-    bool ListDevicesByType(
-        );
-    bool ListResourcesByType(
+    void BuildView(
+        _In_ bool KeepState
         );
 
-    bool RecurseResources(
+    void SaveTreeState(
+        );
+    void SaveExpandStates(
+        _In_ HTREEITEM hItem
+        );
+    void ExpandItem(
+        _In_ HTREEITEM hItem,
+        _In_ CNode *Node,
+        _In_ bool Default
+        );
+
+    void ListDevicesByType(
+        );
+    bool ListChildDevices(
         _In_ DEVINST ParentDevice,
-        _Inout_ PRESOURCE_TREE_ITEMS Items
+        _In_ HTREEITEM hParentItem,
+        _In_ CNode *ParentNode
         );
 
+    void ListResources(
+        _In_ bool ByConnection
+        );
     void AddResourceNodes(
         _In_ CDeviceNode *DeviceNode,
-        _Inout_ PRESOURCE_TREE_ITEMS Items
+        _Inout_ CAtlArray<CResourceNode *> &Resources
         );
-
-    void SortResourceNodes(
-        _In_ HTREEITEM hTreeItem
-        );
-
-    bool GetNextClass(
-        _In_ ULONG ClassIndex,
-        _Out_ LPGUID ClassGuid,
-        _Out_ HDEVINFO *hDevInfo
-        );
-
-    bool RecurseChildDevices(
-        _In_ DEVINST ParentDevice,
-        _In_ HTREEITEM hParentTreeItem
+    void InsertResources(
+        _In_ HTREEITEM hParentItem,
+        _In_ INT Parent,
+        _In_ UINT TypeId,
+        _In_ CAtlArray<CResourceNode *> &Resources,
+        _In_ CAtlArray<INT> &Parents
         );
 
     bool EnableSelectedDevice(
@@ -164,16 +185,6 @@ private:
     bool RunAddHardwareWizard(
         );
 
-    bool GetChildDevice(
-        _In_ DEVINST ParentDevInst,
-        _Out_ PDEVINST DevInst
-        );
-
-    bool GetSiblingDevice(
-        _In_ DEVINST PrevDevice,
-        _Out_ PDEVINST DevInst
-        );
-
     HTREEITEM InsertIntoTreeView(
         _In_opt_ HTREEITEM hParent,
         _In_ CNode *Node
@@ -185,29 +196,11 @@ private:
         _In_ bool MainMenu
         );
 
-    HTREEITEM RecurseFindDevice(
-        _In_ HTREEITEM hParentItem,
-        _In_ CNode *Node
-        );
-
-    void SelectNode(
-        _In_ CNode *Node
-        );
-
     void EmptyDeviceView(
         );
 
     CNode* GetNode(
-        _In_ LPTV_ITEMW TvItem
-        );
-
-    CClassNode* GetClassNode(
-        _In_ LPGUID ClassGuid
-        );
-    CDeviceNode* GetDeviceNode(
-        _In_ DEVINST Device
-        );
-    void EmptyLists(
+        _In_ HTREEITEM hItem
         );
 };
 

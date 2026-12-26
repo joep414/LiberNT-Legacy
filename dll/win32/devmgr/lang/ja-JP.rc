@@ -175,14 +175,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 104, 67, 141, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "デジタル署名者:", -1, 37, 81, 66, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 104, 81, 141, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "ドライバーの詳細(&D)...", IDC_DRIVERDETAILS, 7, 106, 75, 15
-    LTEXT "ドライバー ファイルの詳細を表示します。", -1, 91, 110, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "ドライバーの更新(&U)...", IDC_UPDATEDRIVER, 7, 134, 75, 15
-    LTEXT "デバイス ドライバーを更新します。", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "ロールバック ドライバー(&R)", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
-    LTEXT "ドライバーの更新後にデバイスに障害が発生した場合は、以前にインストールしたドライバーにロールバックします。", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "アンインストール(&U)", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
-    LTEXT "ドライバーをアンインストールする（詳細）", -1, 91, 194, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "ドライバーの詳細(&D)...", IDC_DRIVERDETAILS, 7, 100, 75, 15
+    LTEXT "ドライバー ファイルの詳細を表示します。", -1, 91, 104, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "ドライバーの更新(&U)...", IDC_UPDATEDRIVER, 7, 123, 75, 15
+    LTEXT "デバイス ドライバーを更新します。", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "ロールバック ドライバー(&R)", IDC_ROLLBACKDRIVER, 7, 146, 75, 15
+    LTEXT "ドライバーの更新後にデバイスに障害が発生した場合は、以前にインストールしたドライバーにロールバックします。", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 7, 169, 75, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "アンインストール(&U)", IDC_UNINSTALLDRIVER, 7, 192, 75, 15
+    LTEXT "ドライバーをアンインストールする（詳細）", -1, 91, 196, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -275,7 +277,7 @@ BEGIN
         MENUITEM "種類別デバイス(&E)",           IDM_DEVBYTYPE
         MENUITEM "接続別デバイス(&V)",           IDM_DEVBYCONN
         MENUITEM "種類別リソース(&Y)",           IDM_RESBYTYPE
-        MENUITEM "接続別リソース(&N)",           IDM_RESBYCONN, GRAYED
+        MENUITEM "接続別リソース(&N)",           IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "隠しデバイスを表示(&W)",       IDM_SHOWHIDDEN
     END

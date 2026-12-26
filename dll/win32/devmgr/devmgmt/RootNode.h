@@ -7,7 +7,7 @@ private:
     DEVINST m_DevInst;
 
 public:
-    CRootNode(_In_ PSP_CLASSIMAGELIST_DATA ImageListData);
+    CRootNode(_In_ PSP_CLASSIMAGELIST_DATA ImageListData, _In_ INT RootImage);
     ~CRootNode();
 
     virtual bool SetupNode();

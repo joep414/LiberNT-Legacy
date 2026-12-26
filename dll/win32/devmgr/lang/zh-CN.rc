@@ -184,14 +184,16 @@ BEGIN
     EDITTEXT IDC_DRVVERSION, 100, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
     LTEXT "数字签名：", -1, 37, 81, 60, 8, SS_NOPREFIX
     EDITTEXT IDC_DIGITALSIGNER, 100, 81, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON "驱动程序详细信息(&D)...", IDC_DRIVERDETAILS, 7, 106, 75, 15
-    LTEXT "要查看有关驱动程序文件的详细信息。", -1, 91, 110, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "更新驱动程序(&U)...", IDC_UPDATEDRIVER, 7, 134, 75, 15
-    LTEXT "更新设备驱动程序。", -1, 91, 138, 154, 17, SS_NOPREFIX
-    PUSHBUTTON "回滚驱动程序(&R)", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
-    LTEXT "如果在升级驱动程序后设备不能正常工作，请回滚至之前安装的驱动程序版本。", -1, 91, 162, 154, 25, SS_NOPREFIX
-    PUSHBUTTON "卸载(&U)", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
-    LTEXT "卸载驱动程序（高级）。", -1, 91, 194, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "驱动程序详细信息(&D)...", IDC_DRIVERDETAILS, 7, 100, 75, 15
+    LTEXT "要查看有关驱动程序文件的详细信息。", -1, 91, 104, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "更新驱动程序(&U)...", IDC_UPDATEDRIVER, 7, 123, 75, 15
+    LTEXT "更新设备驱动程序。", -1, 91, 127, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "回滚驱动程序(&R)", IDC_ROLLBACKDRIVER, 7, 146, 75, 15
+    LTEXT "如果在升级驱动程序后设备不能正常工作，请回滚至之前安装的驱动程序版本。", -1, 91, 146, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "", IDC_DISABLEDEVICE, 7, 169, 75, 15
+    LTEXT "", IDC_DISABLETEXT, 91, 173, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "卸载(&U)", IDC_UNINSTALLDRIVER, 7, 192, 75, 15
+    LTEXT "卸载驱动程序（高级）。", -1, 91, 196, 154, 17, SS_NOPREFIX
 END
 
 IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
@@ -284,7 +286,7 @@ BEGIN
         MENUITEM "依类型排序的设备(&E)",             IDM_DEVBYTYPE
         MENUITEM "依连接排序的设备(&V)",       IDM_DEVBYCONN
         MENUITEM "依类型排序的资源(&Y)",           IDM_RESBYTYPE
-        MENUITEM "依连接排序的资源(&N)",     IDM_RESBYCONN, GRAYED
+        MENUITEM "依连接排序的资源(&N)",     IDM_RESBYCONN
         MENUITEM SEPARATOR
         MENUITEM "显示隐藏的设备(&W)",         IDM_SHOWHIDDEN
     END

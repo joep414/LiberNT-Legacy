@@ -41,11 +41,13 @@ typedef struct _DEVADVPROP_INFO
             UINT FreeDevPropSheets : 1;
             UINT CanDisable : 1;
             UINT DeviceStarted : 1;
+            UINT DeviceEnabled : 1;
             UINT DeviceUsageChanged : 1;
             UINT CloseDevInst : 1;
             UINT IsAdmin : 1;
             UINT DoDefaultDevAction : 1;
             UINT PageInitialized : 1;
+            UINT UpdatePending : 1;
             UINT ShowRemotePages : 1;
             UINT HasDriverPage : 1;
             UINT HasResourcePage : 1;

@@ -20,7 +20,11 @@ CResourceNode::CResourceNode(
     _In_ PSP_CLASSIMAGELIST_DATA ImageListData
     ) :
     CNode(ResourceNode, ImageListData),
-    m_SortKey(0)
+    m_SortKey(0),
+    m_Length(0),
+    m_ResourceType(Descriptor->Type),
+    m_DevInst(Node->GetDeviceInst()),
+    m_ParentInst(Node->GetParentInst())
 {
     WCHAR szDetail[200];
     WCHAR szDescription[100];
@@ -50,31 +54,33 @@ CResourceNode::CResourceNode(
                  (InterfaceType == PCIBus) ? L"PCI" : L"ISA",
                  Descriptor->u.Interrupt.Vector, (INT)Descriptor->u.Interrupt.Vector,
                  szDescription);
-        StringCchCopyW(m_DisplayName, MAX_PATH, szDetail);
+        StringCchCopyW(m_DisplayName, _countof(m_DisplayName), szDetail);
     }
     else if (Descriptor->Type == CmResourceTypePort)
     {
         ullStart = Descriptor->u.Port.Start.QuadPart;
         m_SortKey = ullStart;
+        m_Length = Descriptor->u.Port.Length;
         wsprintf(szDetail, L"[%016I64X - %016I64X] %s",
                  ullStart, ullStart + Descriptor->u.Port.Length - 1,
                  szDescription);
-        StringCchCopyW(m_DisplayName, MAX_PATH, szDetail);
+        StringCchCopyW(m_DisplayName, _countof(m_DisplayName), szDetail);
     }
     else if (Descriptor->Type == CmResourceTypeMemory)
     {
         ullStart = Descriptor->u.Memory.Start.QuadPart;
         m_SortKey = ullStart;
+        m_Length = Descriptor->u.Memory.Length;
         wsprintf(szDetail, L"[%016I64X - %016I64X] %s",
                  ullStart, ullStart + Descriptor->u.Memory.Length - 1,
                  szDescription);
-        StringCchCopyW(m_DisplayName, MAX_PATH, szDetail);
+        StringCchCopyW(m_DisplayName, _countof(m_DisplayName), szDetail);
     }
     else if (Descriptor->Type == CmResourceTypeDma)
     {
         m_SortKey = Descriptor->u.Dma.Channel;
         wsprintf(szDetail, L"%02lu %s", Descriptor->u.Dma.Channel, szDescription);
-        StringCchCopyW(m_DisplayName, MAX_PATH, szDetail);
+        StringCchCopyW(m_DisplayName, _countof(m_DisplayName), szDetail);
     }
 }
 
@@ -88,4 +94,14 @@ bool
 CResourceNode::SetupNode()
 {
     return true;
+}
+
+bool
+CResourceNode::Contains(_In_ const CResourceNode *Node) const
+{
+    return m_ResourceType == Node->m_ResourceType &&
+           m_Length != 0 && Node->m_Length != 0 &&
+           Node->m_SortKey >= m_SortKey &&
+           Node->m_SortKey - m_SortKey < m_Length &&
+           Node->m_Length <= m_Length - (Node->m_SortKey - m_SortKey);
 }

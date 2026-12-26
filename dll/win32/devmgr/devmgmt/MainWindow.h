@@ -12,6 +12,7 @@ class CDeviceManager
     CAtlStringW m_szMainWndClass;
     CDeviceView *m_DeviceView;
     HWND m_hMainWnd;
+    HWND m_hConsole;
     HWND m_hStatusBar;
     HWND m_hToolBar;
     HMENU m_hMenu;
@@ -71,6 +72,8 @@ private:
     bool CreateStatusBar(void);
 
     void UpdateToolbar(void);
+    void SetButtonState(_In_ UINT Id, _In_ bool Visible);
+    void OnSelectionChanged(void);
 
     bool StatusBarLoadString(
         _In_ HWND hStatusBar,
