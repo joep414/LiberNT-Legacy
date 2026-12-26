@@ -210,7 +210,7 @@ void ThemeExcludeScrollBarCorner(PDRAW_CONTEXT pcontext)
     if (pcontext->hDC == NULL || (pcontext->wi.dwStyle & (WS_HSCROLL | WS_VSCROLL)) != (WS_HSCROLL | WS_VSCROLL))
         return;
 
-    OffsetRect(&r, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &r);
     if (pcontext->wi.dwExStyle & WS_EX_LEFTSCROLLBAR)
         r.right = r.left;
     else

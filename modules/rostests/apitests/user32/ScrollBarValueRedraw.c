@@ -314,7 +314,7 @@ static void CheckWholeBar(const char *Name, HWND Wnd, int Bar, const char *Step,
 }
 
 /* The two bars of a window and the corner between them keep to their own places */
-static void TestBothBars(const char *Name, DWORD Style, HWND Parent, int Bar)
+static void TestBothBars(const char *Name, DWORD Style, DWORD ExStyle, HWND Parent, int Bar)
 {
     static const int Positions[] = { 3, 6, 15, 21, 51, 0 };
     int Other = Bar == SB_HORZ ? SB_VERT : SB_HORZ;
@@ -324,7 +324,7 @@ static void TestBothBars(const char *Name, DWORD Style, HWND Parent, int Bar)
     HWND Wnd;
     int i;
 
-    Wnd = CreateWindowExA(0, "ScrollBarValueRedrawTest", Name, Style | WS_VISIBLE, 40, 40, 260, 220, Parent, NULL, NULL, NULL);
+    Wnd = CreateWindowExA(ExStyle, "ScrollBarValueRedrawTest", Name, Style | WS_VISIBLE, 40, 40, 260, 220, Parent, NULL, NULL, NULL);
     ok(Wnd != NULL, "%s: CreateWindowExA failed, error %lu\n", Name, GetLastError());
     if (!Wnd)
         return;
@@ -423,10 +423,12 @@ START_TEST(ScrollBarValueRedraw)
     TestBar("child vertical", WS_CHILD | WS_BORDER, 0, Parent, SB_VERT);
     TestDrawnParts("child horizontal parts", WS_CHILD | WS_BORDER, Parent, SB_HORZ);
     TestDrawnParts("child vertical parts", WS_CHILD | WS_BORDER, Parent, SB_VERT);
-    TestBothBars("horizontal of two", WS_CHILD, Parent, SB_HORZ);
-    TestBothBars("vertical of two", WS_CHILD, Parent, SB_VERT);
-    TestBothBars("horizontal of two, border", WS_CHILD | WS_BORDER, Parent, SB_HORZ);
-    TestBothBars("vertical of two, border", WS_CHILD | WS_BORDER, Parent, SB_VERT);
+    TestBothBars("horizontal of two", WS_CHILD, 0, Parent, SB_HORZ);
+    TestBothBars("vertical of two", WS_CHILD, 0, Parent, SB_VERT);
+    TestBothBars("horizontal of two, border", WS_CHILD | WS_BORDER, 0, Parent, SB_HORZ);
+    TestBothBars("vertical of two, border", WS_CHILD | WS_BORDER, 0, Parent, SB_VERT);
+    TestBothBars("horizontal of two, mirrored", WS_CHILD, WS_EX_LAYOUTRTL, Parent, SB_HORZ);
+    TestBothBars("vertical of two, mirrored", WS_CHILD, WS_EX_LAYOUTRTL, Parent, SB_VERT);
     DestroyWindow(Parent);
 
     UnregisterClassA("ScrollBarValueRedrawTest", GetModuleHandleA(NULL));
