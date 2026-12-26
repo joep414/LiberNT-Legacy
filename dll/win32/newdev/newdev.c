@@ -1898,6 +1898,9 @@ InstallCurrentDriver(
         debugstr_w(DevInstData->drvInfoData.MfgName),
         debugstr_w(DevInstData->drvInfoData.Description));
 
+    if (DevInstData->bDriverSelected)
+        return InstallSelectedDriver(DevInstData);
+
     ret = SetupDiCallClassInstaller(
         DIF_SELECTBESTCOMPATDRV,
         DevInstData->hDevInfo,

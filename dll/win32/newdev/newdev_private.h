@@ -31,6 +31,7 @@ typedef struct _DEVINSTDATA
 	HFONT hTitleFont;
 	BOOL bUpdate;
 	BOOL bInstalled;
+	BOOL bDriverSelected;
 	PBYTE buffer;
 	DWORD requiredSize;
 	DWORD regDataType;
@@ -72,6 +73,19 @@ NewDevSetFailedInstall(
     IN HDEVINFO DeviceInfoSet,
     IN PSP_DEVINFO_DATA DevInfoData OPTIONAL,
     IN BOOLEAN Set);
+
+/* selectdrv.c */
+
+VOID
+ResetDriverSelection(
+	IN PDEVINSTDATA DevInstData);
+
+INT_PTR CALLBACK
+SelectDrvDlgProc(
+	IN HWND hwndDlg,
+	IN UINT uMsg,
+	IN WPARAM wParam,
+	IN LPARAM lParam);
 
 /* wizard.c */
 BOOL

@@ -94,6 +94,19 @@ BEGIN
     LTEXT "НЕВІДОМИЙ ПРИСТРІЙ", IDC_DEVICE, 148, 53, 147, 17
 END
 
+IDD_SELECTDRV DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Встановлення пристрою"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_SELDRVICON, 14, 8, 20, 20
+    LTEXT "Select the manufacturer and model of your hardware device and then click Next. If you have a disk that contains the driver you want to install, click Have Disk.", IDC_STATIC, 44, 8, 266, 26
+    CONTROL "", IDC_MFGLIST, "SysListView32", WS_BORDER | WS_GROUP | WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING, 7, 40, 112, 76
+    CONTROL "", IDC_MODELLIST, "SysListView32", WS_BORDER | WS_GROUP | WS_TABSTOP | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | LVS_SHAREIMAGELISTS, 125, 40, 185, 76
+    AUTOCHECKBOX "Show &compatible hardware", IDC_SHOWCOMPAT, 7, 124, 225, 10
+    PUSHBUTTON "&Have Disk...", IDC_HAVEDISK, 240, 122, 70, 14
+END
+
 STRINGTABLE
 BEGIN
     IDS_INSTALLWIZARDTITLE "Встановлення нового пристрою"
@@ -102,4 +115,9 @@ BEGIN
     IDS_SEARCHDRV_TITLE "Пошук драйверів..."
     IDS_INSTALLDRV_TITLE "Встановлення драйверу..."
     IDS_BROWSE_FOR_FOLDER_TITLE "Select the folder containing proper drivers for this hardware."
+    IDS_SELECTDRV_TITLE "Select the device driver you want to install for this hardware."
+    IDS_MANUFACTURER "Manufacturer"
+    IDS_MODEL "Model"
+    IDS_INFFILTER "Setup Information (*.inf)"
+    IDS_NOTCOMPATIBLE "Installing this device driver is not recommended because LiberNT cannot verify that it is compatible with your hardware. If the driver is not compatible, your hardware will not work correctly and your computer might become unstable or stop working completely. Do you want to continue installing this driver?"
 END

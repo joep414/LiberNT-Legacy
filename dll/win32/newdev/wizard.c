@@ -549,6 +549,7 @@ WelcomeDlgProc(
             switch (lpnm->code)
             {
                 case PSN_SETACTIVE:
+                    ResetDriverSelection(DevInstData);
                     /* Enable the Next button */
                     PropSheet_SetWizButtons(GetParent(hwndDlg), PSWIZB_NEXT);
                     break;
@@ -672,9 +673,6 @@ CHSourceDlgProc(
             AutoDriver(hwndDlg, TRUE);
             IncludePath(hwndDlg, FALSE);
 
-            /* Disable manual driver choice for now */
-            EnableWindow(GetDlgItem(hwndDlg, IDC_RADIO_CHOOSE), FALSE);
-
             break;
         }
 
@@ -749,6 +747,7 @@ CHSourceDlgProc(
             switch (lpnm->code)
             {
                 case PSN_SETACTIVE:
+                    ResetDriverSelection(DevInstData);
                     /* Enable the Next and Back buttons */
                     PropSheet_SetWizButtons(GetParent(hwndDlg), PSWIZB_NEXT | PSWIZB_BACK);
                     break;
@@ -775,7 +774,7 @@ CHSourceDlgProc(
                     }
                     else
                     {
-                        /* FIXME */;
+                        SetWindowLongPtr(hwndDlg, DWLP_MSGRESULT, IDD_SELECTDRV);
                     }
                     return TRUE;
 
@@ -816,7 +815,6 @@ SearchDrvDlgProc(
             DevInstData = (PDEVINSTDATA)((LPPROPSHEETPAGE)lParam)->lParam;
             SetWindowLongPtr(hwndDlg, GWLP_USERDATA, (DWORD_PTR)DevInstData);
 
-            DevInstData->hDialog = hwndDlg;
             hwndControl = GetParent(hwndDlg);
 
             /* Center the wizard window */
@@ -859,6 +857,7 @@ SearchDrvDlgProc(
                         DevInstData->hDevInfo,
                         &DevInstData->devInfoData,
                         SPDIT_COMPATDRIVER);
+                    DevInstData->hDialog = hwndDlg;
                     hThread = CreateThread(NULL, 0, FindDriverProc, DevInstData, 0, &dwThreadId);
                     break;
 
@@ -911,18 +910,10 @@ InstallDrvDlgProc(
             DevInstData = (PDEVINSTDATA)((LPPROPSHEETPAGE)lParam)->lParam;
             SetWindowLongPtr(hwndDlg, GWLP_USERDATA, (DWORD_PTR)DevInstData);
 
-            DevInstData->hDialog = hwndDlg;
             hwndControl = GetParent(hwndDlg);
 
             /* Center the wizard window */
             CenterWindow(hwndControl);
-
-            SendDlgItemMessage(
-                hwndDlg,
-                IDC_DEVICE,
-                WM_SETTEXT,
-                0,
-                (LPARAM)DevInstData->drvInfoData.Description);
 
             /* Hide the system menu */
             dwStyle = GetWindowLongPtr(hwndControl, GWL_STYLE);
@@ -971,6 +962,8 @@ InstallDrvDlgProc(
             {
                 case PSN_SETACTIVE:
                     PropSheet_SetWizButtons(GetParent(hwndDlg), !PSWIZB_NEXT | !PSWIZB_BACK);
+                    DevInstData->hDialog = hwndDlg;
+                    SetDlgItemTextW(hwndDlg, IDC_DEVICE, DevInstData->drvInfoData.Description);
                     hThread = CreateThread(NULL, 0, InstallDriverProc, DevInstData, 0, &dwThreadId);
                     break;
 
@@ -1451,6 +1444,13 @@ DisplayWizard(
     psp.pfnDlgProc = FinishDlgProc;
     psp.pszTemplate = MAKEINTRESOURCE(IDD_FINISHPAGE);
     ahpsp[IDD_FINISHPAGE-IDD_FIRSTPAGE] = CreatePropertySheetPage(&psp);
+
+    /* Create the Select driver page */
+    psp.dwFlags = PSP_DEFAULT | PSP_USEHEADERTITLE | PSP_USETITLE;
+    psp.pszHeaderTitle = MAKEINTRESOURCE(IDS_SELECTDRV_TITLE);
+    psp.pfnDlgProc = SelectDrvDlgProc;
+    psp.pszTemplate = MAKEINTRESOURCE(IDD_SELECTDRV);
+    ahpsp[IDD_SELECTDRV-IDD_FIRSTPAGE] = CreatePropertySheetPage(&psp);
 
     /* Create the property sheet */
     psh.dwSize = sizeof(PROPSHEETHEADER);
