@@ -23,18 +23,25 @@ HKR, , ,               0, %ComputerClassName%
 HKR, , Icon,           0, "-13"
 
 [Manufacturer]
-%GenericMfg% = GenericMfg, NTamd64
+%GenericMfg% = GenericMfg, NTx86, NTamd64, NTarm64
 
-[GenericMfg]
+[GenericMfg.NTx86]
 %acpipic_up.DeviceDesc% = NO_DRV,acpipic_up
 %acpiapic.DeviceDesc% = NO_DRV,acpiapic
-%acpi_arm64.DeviceDesc% = NO_DRV,ACPIARM64
+%acpiapic_up.DeviceDesc% = NO_DRV,acpiapic_up
+%acpiapic_mp.DeviceDesc% = NO_DRV,acpiapic_mp
 %e_isa_up.DeviceDesc% = NO_DRV,e_isa_up
+%mps_up.DeviceDesc% = NO_DRV,mps_up
+%mps_mp.DeviceDesc% = NO_DRV,mps_mp
+%syspro_mp.DeviceDesc% = NO_DRV,syspro_mp
 
 [GenericMfg.NTamd64]
 %acpipic_up.DeviceDesc% = NO_DRV,acpipic_up
 %acpiapic_amd64.DeviceDesc% = ACPI_AMD64_HAL,acpiapic
 %e_isa_up.DeviceDesc% = NO_DRV,e_isa_up
+
+[GenericMfg.NTarm64]
+%acpi_arm64.DeviceDesc% = NO_DRV,ACPIARM64
 
 ;------------------------------- NO DRIVER ------------------------------
 
@@ -68,6 +75,11 @@ acpiapic.DeviceDesc = "ACPI APIC-based PC"
 acpiapic_amd64.DeviceDesc = "ACPI x64-based PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standard Uniprocessor PC"
+acpiapic_up.DeviceDesc = "ACPI APIC Uniprocessor PC"
+acpiapic_mp.DeviceDesc = "ACPI Multiprocessor PC"
+mps_up.DeviceDesc = "MPS Uniprocessor PC"
+mps_mp.DeviceDesc = "MPS Multiprocessor PC"
+syspro_mp.DeviceDesc = "Compaq SystemPro Multiprocessor PC"
 
 [Strings.0404]
 ComputerClassName = "電腦"
