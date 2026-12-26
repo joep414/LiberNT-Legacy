@@ -6,6 +6,8 @@
  */
 
 #include <ntoskrnl.h>
+#include <ntos/inbv/inbvgop.h>
+#include <ntos/inbv/logo.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -374,8 +376,18 @@ PopGracefulShutdown(
     }
     else
     {
+        /* This waits for the thread that draws the logo, so it has to come before the freeze */
+        InbvGopLogoStop();
+
         /* The devices are off: no other processor may go on driving them, nor wait for this one */
         KeFreezeExecution(NULL, NULL);
+
+        /*
+         * ACPI switches the power off with the devices, so whoever comes here
+         * needs somebody to press the button. The display driver gives the
+         * screen back only to a stopped machine.
+         */
+        DisplayShutdownText();
         HalReturnToFirmware(HalPowerDownRoutine);
     }
 }

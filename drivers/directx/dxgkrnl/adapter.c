@@ -1694,12 +1694,29 @@ DxgkpInbvResetDisplay(
     _In_ ULONG Cols,
     _In_ ULONG Rows)
 {
+    PDXGKRNL_ADAPTER Owner;
+
     UNREFERENCED_PARAMETER(Cols);
     UNREFERENCED_PARAMETER(Rows);
 
-    /* Only a stop (debugger, NMI) takes the display; a reboot comes after the adapter was powered down */
-    if (DxgkPostDisplayCoreResetTakesDisplay(KeGetCurrentIrql()))
-        DxgkpEnableSystemDisplay();
+    /* Only a stop (debugger, NMI, power-off) takes the display; a reboot comes after the adapter was powered down */
+    if (!DxgkPostDisplayCoreResetTakesDisplay(KeGetCurrentIrql()))
+        return TRUE;
+
+    /*
+     * The basic display shows the boot screen's frame buffer, and the desktop
+     * goes on in it after the debugger. It gives the display up only when the
+     * system is shut down, which leaves no desktop to go back to.
+     */
+    Owner = g_PostDisplayOwnerAdapter;
+    if (Owner != NULL && Owner->MiniportContext != NULL &&
+        Owner->MiniportContext->IsBasicDisplayFallback &&
+        Owner->SystemPowerState != PowerSystemShutdown)
+    {
+        return TRUE;
+    }
+
+    DxgkpEnableSystemDisplay();
     return TRUE;
 }
 
@@ -15778,7 +15795,7 @@ DxgkpAdapterStartWorker(
     {
         /* TODO: keep boot output in a virtual frame buffer for the boot image relay instead of dropping it */
         DXGKRNL_TRACE("DxgkAdapterStart: POST display adapter %p takes the display from the boot screen\n", Adapter);
-        InbvNotifyDisplayOwnershipLost(Adapter->MiniportContext->IsBasicDisplayFallback ? NULL : DxgkpInbvResetDisplay);
+        InbvNotifyDisplayOwnershipLost(DxgkpInbvResetDisplay);
     }
 
     /* Call miniport start. */
@@ -18817,6 +18834,12 @@ DxgkpMiniportPowerDispatch(
     }
     LowerDeviceObject = Adapter->LowerDeviceObject;
     ObReferenceObject(LowerDeviceObject);
+
+    if (Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState)
+    {
+        Adapter->SystemPowerState = Stack->Parameters.Power.State.SystemState;
+    }
 
     if (Stack->MinorFunction == IRP_MN_SET_POWER &&
         Stack->Parameters.Power.Type == DevicePowerState &&
