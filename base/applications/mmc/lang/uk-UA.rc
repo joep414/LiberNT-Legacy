@@ -195,6 +195,7 @@ BEGIN
 
     IDS_CONSOLEROOT "Корінь консолі"
     IDS_OPEN_FAILED "Не вдалося відкрити файл консолі %s. Можливо, він не існує, не є файлом консолі або потребує новішої версії консолі."
+    IDS_NAME        "Ім'я"
 
     IDS_AUTHORMODE "Режим автора"
     IDS_USERMODE_FULL "Режим користувача - повний доступ"
@@ -212,8 +213,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDM_TB_UNDO         "Скасувати"
-    IDM_TB_REDO         "Повторити"
+    IDM_TB_BACK         "Назад"
+    IDM_TB_FORWARD      "Вперед"
     IDM_TB_UP           "На один рівень угору"
     IDM_TB_SCOPE_PANE   "Показати/приховати дерево консолі"
     IDM_TB_EXPORT_LIST  "Експортувати список"
