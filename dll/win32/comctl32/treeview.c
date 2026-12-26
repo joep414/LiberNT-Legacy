@@ -74,6 +74,7 @@ typedef struct tagTREEVIEW_INFO
   BOOL          bRedraw;        /* if FALSE we validate but don't redraw in TREEVIEW_Paint() */
 #ifdef __LIBERNT__
   BOOL          bEraseDeferred; /* the next paint clears what it covers itself */
+  DWORD         dwExStyle;      /* TVS_EX_* */
 #endif
 
   UINT          uItemHeight;    /* item height */
@@ -2728,7 +2729,11 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 	}
 	else
 	{
+#ifdef __LIBERNT__
+	    nmcdhdr.clrTextBk = COMCTL32_InactiveSelectionColor(GETBKCOLOR(infoPtr->clrBk), GETTXTCOLOR(infoPtr->clrText));
+#else
 	    nmcdhdr.clrTextBk = comctl32_color.clrBtnFace;
+#endif
 	    nmcdhdr.clrText   = GETTXTCOLOR(infoPtr->clrText);
 	}
     }
@@ -3318,6 +3323,34 @@ TREEVIEW_ResetImageStateIndex(TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item)
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL
+TREEVIEW_PaintBuffered(TREEVIEW_INFO *infoPtr, HDC hdc, const RECT *rc)
+{
+    HDC hdcMem;
+    HBITMAP hbm, hbmOld;
+
+    if (IsRectEmpty(rc)) return TRUE;
+    if (!(hdcMem = CreateCompatibleDC(hdc))) return FALSE;
+    if (!(hbm = CreateCompatibleBitmap(hdc, rc->right - rc->left, rc->bottom - rc->top)))
+    {
+        DeleteDC(hdcMem);
+        return FALSE;
+    }
+
+    hbmOld = SelectObject(hdcMem, hbm);
+    SetViewportOrgEx(hdcMem, -rc->left, -rc->top, NULL);
+    TREEVIEW_FillBkgnd(infoPtr, hdcMem, rc);
+    TREEVIEW_Refresh(infoPtr, hdcMem, rc);
+    BitBlt(hdc, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top,
+           hdcMem, rc->left, rc->top, SRCCOPY);
+    SelectObject(hdcMem, hbmOld);
+    DeleteObject(hbm);
+    DeleteDC(hdcMem);
+    return TRUE;
+}
+#endif
+
 static LRESULT
 TREEVIEW_Paint(TREEVIEW_INFO *infoPtr, HDC hdc_ref)
 {
@@ -3349,6 +3382,13 @@ TREEVIEW_Paint(TREEVIEW_INFO *infoPtr, HDC hdc_ref)
         hdc = BeginPaint(infoPtr->hwnd, &ps);
         rc  = ps.rcPaint;
 #ifdef __LIBERNT__
+        if ((infoPtr->dwExStyle & TVS_EX_DOUBLEBUFFER) && infoPtr->bRedraw &&
+            TREEVIEW_PaintBuffered(infoPtr, hdc, &rc))
+        {
+            infoPtr->bEraseDeferred = FALSE;
+            EndPaint(infoPtr->hwnd, &ps);
+            return 0;
+        }
         if (ps.fErase || infoPtr->bEraseDeferred)
 #else
         if(ps.fErase)
@@ -6112,6 +6152,20 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case TVM_EXPAND:
 	return TREEVIEW_ExpandMsg(infoPtr, (UINT)wParam, (HTREEITEM)lParam);
 
+#ifdef __LIBERNT__
+    case TVM_GETEXTENDEDSTYLE:
+	return infoPtr->dwExStyle;
+
+    case TVM_SETEXTENDEDSTYLE:
+    {
+	DWORD dwOld = infoPtr->dwExStyle;
+	DWORD dwMask = wParam ? (DWORD)wParam : ~0u;
+
+	infoPtr->dwExStyle = (dwOld & ~dwMask) | ((DWORD)lParam & dwMask);
+	return dwOld;
+    }
+#endif
+
     case TVM_GETBKCOLOR:
 	return TREEVIEW_GetBkColor(infoPtr);
 
@@ -6237,6 +6291,10 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	/* WM_ENABLE */
 
     case WM_ERASEBKGND:
+#ifdef __LIBERNT__
+	if ((infoPtr->dwExStyle & TVS_EX_DOUBLEBUFFER) && infoPtr->bRedraw)
+	    return 1;
+#endif
 	return TREEVIEW_EraseBackground(infoPtr, (HDC)wParam);
 
     case WM_GETDLGCODE:
@@ -6253,8 +6311,16 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_HSCROLL:
 	return TREEVIEW_HScroll(infoPtr, wParam);
 
+#ifdef __LIBERNT__
+    case WM_SYSKEYDOWN:
+	TREEVIEW_KeyDown(infoPtr, wParam);
+	goto def;
+
+    case WM_KEYDOWN:
+#else
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+#endif
 	return TREEVIEW_KeyDown(infoPtr, wParam);
 
     case WM_KILLFOCUS:

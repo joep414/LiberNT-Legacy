@@ -1437,6 +1437,23 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
     oldImageBk = SetBkColor( hImageDC, RGB( 0xff, 0xff, 0xff ) );
 
     has_alpha = himl->item_flags[pimldp->i] & ILIF_ALPHA;
+#ifdef __LIBERNT__
+    nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
+    if (!bMask && nOvlIdx >= 1 && nOvlIdx <= MAX_OVERLAYIMAGE && himl->nOvlIdx[nOvlIdx - 1] >= 0 &&
+        himl->nOvlIdx[nOvlIdx - 1] < himl->cCurImage &&
+        (has_alpha || (himl->item_flags[himl->nOvlIdx[nOvlIdx - 1]] & ILIF_ALPHA)))
+    {
+        IMAGELISTDRAWPARAMS params = *pimldp;
+
+        params.fStyle &= ~ILD_OVERLAYMASK;
+        bResult = ImageList_DrawIndirect( &params );
+        params.i = himl->nOvlIdx[nOvlIdx - 1];
+        params.rgbBk = CLR_NONE;
+        params.fStyle = ILD_TRANSPARENT;
+        bResult = ImageList_DrawIndirect( &params ) && bResult;
+        goto end;
+    }
+#endif
     if (!bMask && (has_alpha || (fState & ILS_ALPHA) || (fState & ILS_SATURATE)))
     {
         COLORREF colour, blend_col = CLR_NONE;

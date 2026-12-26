@@ -831,7 +831,13 @@ static void TOOLBAR_DrawMasked(HIMAGELIST himl, int index, HDC hdc, INT x, INT y
     SelectObject(hdc, GetSysColorBrush(COLOR_3DHILIGHT));
     /* E20746 op code is (Dst ^ (Src & (Pat ^ Dst))) */
     BitBlt(hdc, x + 1, y + 1, cx, cy, hdcMask, 0, 0, 0xE20746);
+#ifdef __LIBERNT__
+    /* Dark themes give the edge colors the color of the toolbar */
+    SelectObject(hdc, GetSysColorBrush(GetSysColor(COLOR_3DSHADOW) == GetSysColor(COLOR_BTNFACE) ?
+                                       COLOR_GRAYTEXT : COLOR_3DSHADOW));
+#else
     SelectObject(hdc, GetSysColorBrush(COLOR_3DSHADOW));
+#endif
     BitBlt(hdc, x, y, cx, cy, hdcMask, 0, 0, 0xE20746);
 
     /* Cleanup */
@@ -5970,6 +5976,9 @@ TOOLBAR_Destroy (TOOLBAR_INFO *infoPtr)
 static LRESULT
 TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
 {
+#ifdef __LIBERNT__
+    DWORD parentProcess = 0;
+#endif
     NMTBCUSTOMDRAW tbcd;
     INT ret = FALSE;
     DWORD ntfret;
@@ -6003,7 +6012,10 @@ TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
      * to my parent for processing.
      */
 #ifdef __LIBERNT__
-    if ((TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT)) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
+    /* A parent in another process cannot draw to this DC */
+    GetWindowThreadProcessId(GetParent(infoPtr->hwndSelf), &parentProcess);
+    if (parentProcess == GetCurrentProcessId() &&
+        ((TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT)) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT))) {
 #else
     if (TOOLBAR_IsThemed(infoPtr) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
 #endif

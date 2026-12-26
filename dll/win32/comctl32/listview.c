@@ -1292,7 +1292,12 @@ static void prepaint_setup (const LISTVIEW_INFO *infoPtr, HDC hdc, const NMLVCUS
             }
             else if (infoPtr->dwStyle & LVS_SHOWSELALWAYS)
             {
+#ifdef __LIBERNT__
+                backcolor = COMCTL32_InactiveSelectionColor(infoPtr->clrBk == CLR_NONE ? comctl32_color.clrWindow : infoPtr->clrBk,
+                                                            comctl32_color.clrBtnText);
+#else
                 backcolor = comctl32_color.clr3dFace;
+#endif
                 textcolor = comctl32_color.clrBtnText;
             }
         }

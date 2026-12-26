@@ -219,6 +219,9 @@ HWND COMCTL32_CreateToolTip(HWND);
 void COMCTL32_DrawStatusText(HDC hdc, LPCRECT lprc, LPCWSTR text, UINT style, BOOL draw_background);
 void COMCTL32_OpenThemeForWindow(HWND hwnd, const WCHAR *theme_class);
 VOID COMCTL32_RefreshSysColors(void);
+#ifdef __LIBERNT__
+COLORREF COMCTL32_InactiveSelectionColor(COLORREF clrBk, COLORREF clrText);
+#endif
 void COMCTL32_DrawInsertMark(HDC hDC, const RECT *lpRect, COLORREF clrInsertMark, BOOL bHorizontal);
 void COMCTL32_EnsureBitmapSize(HBITMAP *pBitmap, int cxMinWidth, int cyMinHeight, COLORREF crBackground);
 void COMCTL32_GetFontMetrics(HFONT hFont, TEXTMETRICW *ptm);

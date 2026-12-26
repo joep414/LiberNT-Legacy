@@ -1428,6 +1428,20 @@ COMCTL32_RefreshSysColors(void)
     comctl32_color.clrInfoText = GetSysColor (COLOR_INFOTEXT);
 }
 
+#ifdef __LIBERNT__
+/* Dark themes give COLOR_BTNFACE the color of the window, which would hide the selection */
+COLORREF
+COMCTL32_InactiveSelectionColor(COLORREF clrBk, COLORREF clrText)
+{
+    if (clrBk != comctl32_color.clrBtnFace)
+        return comctl32_color.clrBtnFace;
+
+    return RGB((GetRValue(clrBk) * 5 + GetRValue(clrText)) / 6,
+               (GetGValue(clrBk) * 5 + GetGValue(clrText)) / 6,
+               (GetBValue(clrBk) * 5 + GetBValue(clrText)) / 6);
+}
+#endif
+
 /***********************************************************************
  * COMCTL32_DrawInsertMark [NOT AN API]
  *
