@@ -29,7 +29,7 @@ int main(void)
     static BYTE Sound[FRAMES * 8], Read[FRAMES * 8], Silence[CAPTURE_RING_FRAMES * 8];
     UINT32 Round;
 
-    Region.format.Format.nBlockAlign = 8;
+    Endpoint.format.Format.nBlockAlign = 8;
     FillMemory(Sound, sizeof(Sound), 0x5a);
     Endpoint.client_events[3] = &Client;
     Endpoint.client_event_process_ids[3] = 42;
