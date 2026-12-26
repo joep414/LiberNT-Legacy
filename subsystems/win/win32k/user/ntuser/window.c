@@ -2474,13 +2474,14 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
        {
           pWnd->ExStyle |= WS_EX_TOPMOST;
        }
-       if ( pWnd->spwndOwner &&
-            Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
-            pti != pWnd->spwndOwner->head.pti)
-       {
-          //ERR("CreateWindow Owner in.\n");
-          UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
-       }
+   }
+
+   if (pWnd->spwndOwner &&
+       Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
+       pti != pWnd->spwndOwner->head.pti)
+   {
+      //ERR("CreateWindow Owner in.\n");
+      UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
    }
 
    /* Insert the window into the thread's window list. */
@@ -2870,6 +2871,12 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
       goto cleanup;
    }
 
+   if (ValidateHwndNoErr(hWnd) != Window ||
+       (ParentWindow != NULL && (ParentWindow->state2 & WNDS2_INDESTROY)))
+   {
+      goto cleanup;
+   }
+
    /* Link the window */
    if (ParentWindow != NULL)
    {
@@ -2930,6 +2937,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
       goto cleanup;
    }
 
+   if (ValidateHwndNoErr(hWnd) != Window)
+      goto cleanup;
+
    /* Send the EVENT_OBJECT_CREATE event */
    IntNotifyWinEvent(EVENT_OBJECT_CREATE, Window, OBJID_WINDOW, CHILDID_SELF, 0);
 
@@ -2943,6 +2953,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    {
         co_WinPosSendSizeMove(Window, TRUE);
    }
+
+   if (ValidateHwndNoErr(hWnd) != Window)
+      goto cleanup;
 
    /* Show or maybe minimize or maximize the window. */
 
@@ -2963,8 +2976,14 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
                             NewPos.right, NewPos.bottom, SwFlag);
    }
 
+   if (ValidateHwndNoErr(hWnd) != Window)
+      goto cleanup;
+
    /* Send the WM_PARENTNOTIFY message */
    IntSendParentNotify(Window, WM_CREATE);
+
+   if (ValidateHwndNoErr(hWnd) != Window)
+      goto cleanup;
 
    /* Notify the shell that a new window was created */
    if ((Window->style & WS_VISIBLE) && IntIsTrayWindow(Window))
@@ -3018,6 +3037,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
           pti->ppi->dwHotkey = 0; /* Only the first suitable window gets the hotkey */
        }
    }
+
+   if (ValidateHwndNoErr(hWnd) != Window)
+      goto cleanup;
 
    TRACE("co_UserCreateWindowEx(%wZ): Created window %p\n", ClassName, hWnd);
    ret = Window;
@@ -3357,6 +3379,8 @@ VOID FASTCALL IntDestroyOwnedWindows(PWND Window)
         else
         {
             ERR("IntWndBelongsToThread(0x%p) is FALSE, ignoring.\n", pWnd);
+            if (pWnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_IME])
+                UserAttachThreadInput(pWnd->head.pti, Window->head.pti, FALSE);
         }
     }
 

@@ -2007,6 +2007,11 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
         (msg->message == WM_XBUTTONDOWN))
     {
         BOOL update = *RemoveMessages;
+        PWND pwndRoot = UserGetAncestor(pwndMsg, GA_ROOT);
+
+        /* The click was credited to the process of the top-level window */
+        if (pwndRoot && pwndRoot->head.pti->ppi == gppiLastInput)
+            gppiLastInput = pti->ppi;
 
         /* translate double-clicks -
          * note that ...MOUSEMOVEs can slip in between

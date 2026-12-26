@@ -23,6 +23,8 @@ typedef struct {
 static THREAD_DATA data[6];
 static HHOOK hMouseHookLL = NULL;
 static HHOOK hKbdHookLL = NULL;
+static HWND hMenuChild = NULL;
+static volatile LONG MenuLoopSender = 0;
 
 
 #define EXPECT_FOREGROUND(expected) ok(GetForegroundWindow() == expected, \
@@ -53,6 +55,12 @@ LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     if (message == WM_APP + 1)
         return (LRESULT)SetActiveWindow(hWnd);
+    if (message == WM_ENTERMENULOOP && hMenuChild)
+    {
+        MenuLoopSender = InSendMessage() ? 2 : 1;
+        PostMessageW(hWnd, WM_CANCELMODE, 0, 0);
+        PostMessageW(hMenuChild, WM_CANCELMODE, 0, 0);
+    }
     if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
 
@@ -1045,6 +1053,52 @@ void Test_ChainThreadExit()
     ok(!Attach(1, 2, FALSE), "1 and 2 were still attached after the linking thread ended\n");
 }
 
+static void Test_OwnedPopupKeepsAttachment(void)
+{
+    HWND hChild, hPopup;
+
+    hChild = CreateWindowExW(0, L"static", NULL, WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, data[1].hWnd, NULL, NULL, NULL);
+    ok(hChild != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!hChild)
+        return;
+
+    SetFocus(data[1].hWnd);
+    ok(GetFocus() == data[1].hWnd, "Expected focus %p, got %p\n", data[1].hWnd, GetFocus());
+
+    hPopup = CreateWindowExW(0, L"static", NULL, WS_POPUP, 0, 0, 10, 10, hChild, NULL, NULL, NULL);
+    ok(hPopup != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    DestroyWindow(hPopup);
+
+    SetFocus(hChild);
+    ok(GetFocus() == hChild, "Expected focus %p, got %p\n", hChild, GetFocus());
+    SetFocus(data[1].hWnd);
+    ok(GetFocus() == data[1].hWnd, "Expected focus %p, got %p\n", data[1].hWnd, GetFocus());
+
+    DestroyWindow(hChild);
+}
+
+static void Test_KeyMenuFromChildThread(void)
+{
+    HMENU hMenu = CreateMenu();
+    INT i;
+
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)CreatePopupMenu(), L"&Test");
+    ok(SetMenu(data[1].hWnd, hMenu), "SetMenu failed with %lu\n", GetLastError());
+
+    hMenuChild = CreateWindowExW(0, L"static", NULL, WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, data[1].hWnd, NULL, NULL, NULL);
+    ok(hMenuChild != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+
+    SendMessageW(hMenuChild, WM_SYSCOMMAND, SC_KEYMENU, 0);
+    for (i = 0; i < 100 && !MenuLoopSender; i++)
+        Sleep(20);
+    ok(MenuLoopSender == 1, "The menu loop does not run in the thread of the window: %ld\n", MenuLoopSender);
+
+    DestroyWindow(hMenuChild);
+    hMenuChild = NULL;
+    SetMenu(data[1].hWnd, NULL);
+    DestroyMenu(hMenu);
+}
+
 START_TEST(AttachThreadInput)
 {
     if(!InitThreads())
@@ -1053,6 +1107,8 @@ START_TEST(AttachThreadInput)
     Test_SimpleParameters();
     cleanup_attachments();
     Test_Focus();
+    Test_OwnedPopupKeepsAttachment();
+    Test_KeyMenuFromChildThread();
     cleanup_attachments();
     Test_UnaffectedMessages();
     cleanup_attachments();

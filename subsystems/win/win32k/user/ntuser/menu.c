@@ -5399,6 +5399,13 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
     while (!( (pwnd->style & (WS_CHILD | WS_POPUP)) != WS_CHILD ) )
         if (!(pwnd = UserGetAncestor( pwnd, GA_PARENT ))) return;
 
+    /* only the thread of the window can track its menu */
+    if (pwnd->head.pti != PsGetCurrentThreadWin32Thread())
+    {
+        UserPostMessage( UserHMGetHandle(pwnd), WM_SYSCOMMAND, wParam, wChar );
+        return;
+    }
+
     /* check if we have to track a system menu */
 
     TrackMenu = IntGetMenu( UserHMGetHandle(pwnd) );

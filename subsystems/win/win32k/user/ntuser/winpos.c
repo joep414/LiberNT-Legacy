@@ -3604,6 +3604,9 @@ co_WinPosSendSizeMove(PWND Wnd, BOOL ForceRestored)
 
     co_IntSendSystemMessageNoWait(UserHMGetHandle(Wnd), WM_SIZE, wParam, lParam);
 
+    if (!IntIsWindow(UserHMGetHandle(Wnd)))
+        return;
+
     if (UserIsDesktopWindow(Wnd->spwndParent))
        lParam = MAKELONG(Wnd->rcClient.left, Wnd->rcClient.top);
     else
@@ -3611,7 +3614,8 @@ co_WinPosSendSizeMove(PWND Wnd, BOOL ForceRestored)
 
     co_IntSendSystemMessageNoWait(UserHMGetHandle(Wnd), WM_MOVE, 0, lParam);
 
-    IntEngWindowChanged(Wnd, WOC_RGN_CLIENT);
+    if (IntIsWindow(UserHMGetHandle(Wnd)))
+        IntEngWindowChanged(Wnd, WOC_RGN_CLIENT);
 }
 
 UINT FASTCALL

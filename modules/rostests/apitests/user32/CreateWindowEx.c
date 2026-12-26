@@ -1194,8 +1194,93 @@ static void Test_Extents(void)
     DestroyWindow(hwndParent);
 }
 
+static UINT g_DestroyMessage;
+
+static LRESULT CALLBACK DestroyInCreateProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == g_DestroyMessage)
+    {
+        g_DestroyMessage = 0;
+        DestroyWindow(hWnd);
+    }
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+static LRESULT CALLBACK DestroyParentProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == g_DestroyMessage)
+    {
+        g_DestroyMessage = 0;
+        SendMessageW(GetParent(hWnd), WM_CLOSE, 0, 0);
+    }
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+static DWORD WINAPI CreateChildThread(LPVOID Parameter)
+{
+    HWND hWnd = CreateWindowExW(0, L"DestroyParentInCreate", NULL, WS_CHILD | WS_VISIBLE,
+                                0, 0, 50, 50, Parameter, NULL, NULL, NULL);
+    ok(hWnd == NULL, "hWnd = %p\n", hWnd);
+    if (hWnd)
+        DestroyWindow(hWnd);
+    return 0;
+}
+
+static void Test_DestroyInCreate(void)
+{
+    static const UINT Messages[] = { WM_NCCREATE, WM_NCCALCSIZE, WM_CREATE, WM_SIZE, WM_MOVE, WM_SHOWWINDOW };
+    WNDCLASSW wc = { 0 };
+    HWND hwndParent, hWnd;
+    HANDLE hThread;
+    MSG msg;
+    UINT i;
+
+    wc.lpfnWndProc = DestroyInCreateProc;
+    wc.lpszClassName = L"DestroyInCreate";
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = DestroyParentProc;
+    wc.lpszClassName = L"DestroyParentInCreate";
+    RegisterClassW(&wc);
+
+    for (i = 0; i < _countof(Messages); i++)
+    {
+        hwndParent = CreateWindowExW(0, L"static", NULL, WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, NULL, NULL, NULL, NULL);
+        ok(hwndParent != NULL, "0x%x: no parent\n", Messages[i]);
+
+        g_DestroyMessage = Messages[i];
+        hWnd = CreateWindowExW(0, L"DestroyInCreate", NULL, WS_CHILD | WS_VISIBLE,
+                               0, 0, 50, 50, hwndParent, NULL, NULL, NULL);
+        ok(hWnd == NULL, "0x%x: child = %p\n", Messages[i], hWnd);
+        ok(g_DestroyMessage == 0, "0x%x was not sent to the child\n", Messages[i]);
+
+        g_DestroyMessage = Messages[i];
+        hWnd = CreateWindowExW(0, L"DestroyInCreate", NULL, WS_POPUP | WS_VISIBLE,
+                               0, 0, 50, 50, NULL, NULL, NULL, NULL);
+        ok(hWnd == NULL, "0x%x: popup = %p\n", Messages[i], hWnd);
+        ok(g_DestroyMessage == 0, "0x%x was not sent to the popup\n", Messages[i]);
+
+        g_DestroyMessage = Messages[i];
+        hThread = CreateThread(NULL, 0, CreateChildThread, hwndParent, 0, NULL);
+        ok(hThread != NULL, "0x%x: no thread\n", Messages[i]);
+        while (hThread && MsgWaitForMultipleObjects(1, &hThread, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        {
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&msg);
+        }
+        ok(WaitForSingleObject(hThread, 0) == WAIT_OBJECT_0, "0x%x: the thread hangs\n", Messages[i]);
+        CloseHandle(hThread);
+        ok(!IsWindow(hwndParent), "0x%x: the parent still exists\n", Messages[i]);
+        if (IsWindow(hwndParent))
+            DestroyWindow(hwndParent);
+    }
+
+    UnregisterClassW(L"DestroyInCreate", NULL);
+    UnregisterClassW(L"DestroyParentInCreate", NULL);
+}
+
 START_TEST(CreateWindowEx)
 {
+    Test_DestroyInCreate();
     Test_Extents();
     Test_Params();
     Test_Messages();
