@@ -10,6 +10,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Group",0x00000000,"Boot Bus E
 HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","ImagePath",0x00020000,"System32\drivers\vdrvroot.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Start",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","DeviceDesc",0x00000000,"Microsoft Virtual Drive Enumerator"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","Mfg",0x00000000,"Microsoft"
 HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","HardwareID",0x00010000,"ROOT\vdrvroot"
 HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","Service",0x00000000,"vdrvroot"
 HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","ClassGUID",0x00000000,"{4d36e97d-e325-11ce-bfc1-08002be10318}"
