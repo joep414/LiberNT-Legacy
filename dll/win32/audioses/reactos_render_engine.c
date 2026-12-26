@@ -5,7 +5,6 @@
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
  */
 
-#include <assert.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,7 +44,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define RENDER_LIMITER_ATTACK_DB 20000.0f
 #define RENDER_PENDING_CHUNK_CAPACITY 64
 #define RENDER_WORKER_INTERVAL_MS 5
-#define RENDER_WORKER_CHUNKS 8
 #define RENDER_OWNER_RETRY_MS 100
 #define RENDER_PREEMPT_TIMEOUT_MS 2000
 #define RENDER_PREEMPT_POLL_MS 5
@@ -113,6 +111,14 @@ struct local_render_endpoint
     float *loopback_buffer;
     UINT32 mix_buffer_frames;
     float limiter_gain;
+    /* The period of a cyclic device that still takes data: the sum of the streams, and what loopback will hear of it */
+    BOOL period_open;
+    UINT64 period_number;
+    UINT32 period_frames;
+    UINT32 period_client_frames[RENDER_CLIENT_CAPACITY];
+    float *period_sum;
+    float *period_loopback;
+    float period_end_gain;
     UINT64 completed_frames;
     UINT32 pending_chunk_head;
     UINT32 pending_chunk_count;
@@ -350,6 +356,7 @@ discard_pending_chunks_locked(struct local_render_endpoint *endpoint)
 
     endpoint->pending_chunk_head = 0;
     endpoint->pending_chunk_count = 0;
+    endpoint->period_open = FALSE;
     ZeroMemory(endpoint->pending_chunks,
                RENDER_PENDING_CHUNK_CAPACITY * sizeof(*endpoint->pending_chunks));
 
@@ -623,85 +630,51 @@ any_started_clients_locked(const struct local_render_endpoint *endpoint)
     return FALSE;
 }
 
-static UINT32
-float_bits(float value)
-{
-    UINT32 bits;
-
-    memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
-/* The bits of the largest magnitude; for finite samples they are in the order of the magnitudes */
-static UINT32
-peak_bits(const float *samples, SIZE_T count)
-{
-    UINT32 peak = 0;
-    SIZE_T i;
-
-    for (i = 0; i < count; ++i)
-        peak = max(peak, float_bits(samples[i]) & 0x7fffffff);
-    return peak;
-}
-
-/* The same as (INT32)(sample * 2147483648.0) with saturation, without a change of the rounding mode for each sample on x87 */
-static INT32
-float_to_sample(float value)
-{
-    UINT32 bits = float_bits(value), magnitude = (bits & 0x7fffff) | 0x800000;
-    UINT32 exponent = (bits >> 23) & 0xff;
-
-    if (exponent >= 127)
-        return bits & 0x80000000 ? -0x7fffffff - 1 : 0x7fffffff;
-    if (exponent >= 119)
-        magnitude <<= exponent - 119;
-    else
-        magnitude = 119 - exponent < 24 ? magnitude >> (119 - exponent) : 0;
-    return bits & 0x80000000 ? -(INT32)magnitude : (INT32)magnitude;
-}
-
 static void
-write_pcm_samples(BYTE *data, WORD bits, WORD valid_bits, const float *samples, SIZE_T count)
+write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits, INT32 value)
 {
-    UINT32 raw, mask;
-    SIZE_T i;
+    UINT32 raw = (UINT32)value;
+    WORD byte_index = 0;
+    WORD unused_bits;
 
     if (!valid_bits || valid_bits > bits)
         valid_bits = bits;
-    assert(valid_bits && valid_bits <= 32);
-    mask = 0xffffffffu << (32 - valid_bits);
+    unused_bits = bits - valid_bits;
 
     switch (bits)
     {
         case 8:
-            for (i = 0; i < count; ++i)
-                data[i] = (BYTE)(((UINT32)float_to_sample(samples[i]) & mask) >> 24) ^ 0x80;
+            data[0] = (BYTE)(raw >> 24) ^ 0x80;
             break;
         case 16:
-            for (i = 0; i < count; ++i, data += 2)
-            {
-                raw = (UINT32)float_to_sample(samples[i]) & mask;
-                data[0] = (BYTE)(raw >> 16);
-                data[1] = (BYTE)(raw >> 24);
-            }
+            data[0] = (BYTE)(raw >> 16);
+            data[1] = (BYTE)(raw >> 24);
             break;
         case 24:
-            for (i = 0; i < count; ++i, data += 3)
-            {
-                raw = (UINT32)float_to_sample(samples[i]) & mask;
-                data[0] = (BYTE)(raw >> 8);
-                data[1] = (BYTE)(raw >> 16);
-                data[2] = (BYTE)(raw >> 24);
-            }
+            data[0] = (BYTE)(raw >> 8);
+            data[1] = (BYTE)(raw >> 16);
+            data[2] = (BYTE)(raw >> 24);
             break;
         case 32:
-            for (i = 0; i < count; ++i, data += 4)
-            {
-                raw = (UINT32)float_to_sample(samples[i]) & mask;
-                memcpy(data, &raw, sizeof(raw));
-            }
+            memcpy(data, &raw, sizeof(raw));
             break;
+        default:
+            return;
     }
+
+    while (unused_bits >= 8)
+    {
+        data[byte_index++] = 0;
+        unused_bits -= 8;
+    }
+    if (unused_bits)
+        data[byte_index] &= (BYTE)(0xffu << unused_bits);
+}
+
+static float
+finite_sample(float sample)
+{
+    return sample >= -RENDER_MAX_SAMPLE && sample <= RENDER_MAX_SAMPLE ? sample : 0.0f;
 }
 
 /* Turns the mix down where it exceeds the ceiling and lets it recover at a constant rate in dB.
@@ -709,41 +682,35 @@ write_pcm_samples(BYTE *data, WORD bits, WORD valid_bits, const float *samples, 
 static void
 limit_mix(float *samples, float *gains, UINT32 frames, WORD channels, UINT32 rate, float *gain)
 {
-    const UINT32 ceiling_bits = float_bits(RENDER_LIMITER_CEILING);
-    float release, attack, current = *gain;
+    float release = powf(10.0f, RENDER_LIMITER_RELEASE_DB / (20.0f * rate));
+    float attack = powf(10.0f, RENDER_LIMITER_ATTACK_DB / (20.0f * rate));
+    float current = *gain;
+    BOOL limited = current < 1.0f;
     UINT32 frame;
     WORD channel;
 
-    assert(frames && current > 0.0f && current <= 1.0f);
-    if (current == 1.0f && peak_bits(samples, (SIZE_T)frames * channels) <= ceiling_bits)
-        return;
-
-    release = powf(10.0f, RENDER_LIMITER_RELEASE_DB / (20.0f * rate));
-    attack = powf(10.0f, RENDER_LIMITER_ATTACK_DB / (20.0f * rate));
     for (frame = 0; frame < frames; ++frame)
     {
-        UINT32 bits = peak_bits(samples + (SIZE_T)frame * channels, channels);
+        float peak = 0.0f;
 
-        if (current < 1.0f)
-            current = min(current * release, 1.0f);
-        if (bits > ceiling_bits)
+        for (channel = 0; channel < channels; ++channel)
+            peak = max(peak, fabsf(samples[(SIZE_T)frame * channels + channel]));
+        current = min(current * release, 1.0f);
+        if (peak * current > RENDER_LIMITER_CEILING)
         {
-            float peak;
-
-            memcpy(&peak, &bits, sizeof(peak));
-            if (peak * current > RENDER_LIMITER_CEILING)
-                current = RENDER_LIMITER_CEILING / peak;
+            current = RENDER_LIMITER_CEILING / peak;
+            limited = TRUE;
         }
         gains[frame] = current;
     }
     *gain = current;
+    if (!limited)
+        return;
 
     for (frame = frames - 1; frame-- > 0;)
         gains[frame] = min(gains[frame], gains[frame + 1] * attack);
     for (frame = 0; frame < frames; ++frame)
     {
-        if (gains[frame] == 1.0f)
-            continue;
         for (channel = 0; channel < channels; ++channel)
             samples[(SIZE_T)frame * channels + channel] *= gains[frame];
     }
@@ -754,11 +721,6 @@ apply_gains(float *samples, UINT32 frames, WORD channels, const float *volumes)
 {
     UINT32 frame;
     WORD channel;
-
-    for (channel = 0; channel < channels && volumes[channel] == 1.0f; ++channel)
-        ;
-    if (channel == channels)
-        return;
 
     for (frame = 0; frame < frames; ++frame)
     {
@@ -787,6 +749,18 @@ finish_mix(struct local_render_endpoint *endpoint, UINT32 frames, const float *v
         CopyMemory(endpoint->loopback_buffer, samples, (SIZE_T)frames * channels * sizeof(*samples));
         apply_gains(samples, frames, channels, volumes);
     }
+}
+
+static INT32
+float_to_sample(float value)
+{
+    double sample = (double)value * 2147483648.0;
+
+    if (sample >= 2147483647.0)
+        return 0x7fffffff;
+    if (sample <= -2147483648.0)
+        return -0x7fffffff - 1;
+    return (INT32)sample;
 }
 
 void
@@ -830,6 +804,16 @@ ensure_mix_buffer(struct local_render_endpoint *endpoint, UINT32 frames)
     if (!samples)
         return FALSE;
     endpoint->loopback_buffer = samples;
+
+    samples = realloc(endpoint->period_sum, (SIZE_T)frames * endpoint->format.Format.nChannels * sizeof(*samples));
+    if (!samples)
+        return FALSE;
+    endpoint->period_sum = samples;
+
+    samples = realloc(endpoint->period_loopback, (SIZE_T)frames * endpoint->format.Format.nChannels * sizeof(*samples));
+    if (!samples)
+        return FALSE;
+    endpoint->period_loopback = samples;
     endpoint->mix_buffer_frames = frames;
     return TRUE;
 }
@@ -862,6 +846,26 @@ notify_render_client(struct local_render_endpoint *endpoint, UINT32 index)
         endpoint->client_events[index] = open_client_event(endpoint->endpoint_index, slot->process_id, index, FALSE);
     if (endpoint->client_events[index])
         SetEvent(endpoint->client_events[index]);
+}
+
+static void
+notify_started_clients(struct local_render_endpoint *endpoint)
+{
+    UINT32 client_index;
+
+    if (!lock_endpoint(endpoint))
+        return;
+    if (owner_is_current_process_locked(endpoint))
+    {
+        for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
+        {
+            const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
+
+            if (slot->occupied && slot->started)
+                notify_render_client(endpoint, client_index);
+        }
+    }
+    unlock_endpoint(endpoint);
 }
 
 static void
@@ -940,47 +944,80 @@ retire_completed_chunks(struct local_render_endpoint *endpoint)
     unlock_endpoint(endpoint);
 }
 
-/* Another process can write to the slots */
-static BOOL
-slot_queue_is_valid(const struct shared_render_slot *slot)
+/* Data can be added to a period until the device gets to it, so loopback hears it only then */
+static void
+close_period(struct local_render_endpoint *endpoint, UINT32 period)
 {
-    return slot->capacity_frames && slot->capacity_frames <= RENDER_RING_FRAMES &&
-           slot->read_frame < slot->capacity_frames && slot->queued_frames <= slot->capacity_frames;
+    if (!endpoint->period_open)
+        return;
+    endpoint->period_open = FALSE;
+    if (!endpoint->period_frames)
+        return;
+    endpoint->limiter_gain = endpoint->period_end_gain;
+    if (endpoint->loopback_sink)
+        reactos_shared_capture_write(endpoint->loopback_sink, (const BYTE *)endpoint->period_loopback, period);
 }
 
-/* Adds what a client has for the chunk, or stores it for the first client, one run of the ring after the other */
-static void
-mix_client(float *mix, const struct shared_render_slot *slot, UINT32 frames, WORD channels, BOOL first)
+static BOOL
+follow_period(struct local_render_endpoint *endpoint, UINT64 number, UINT32 period)
 {
-    const UINT32 limit = float_bits(RENDER_MAX_SAMPLE);
-    UINT32 capacity = slot->capacity_frames, read = slot->read_frame;
+    SIZE_T size = (SIZE_T)period * endpoint->format.Format.nChannels * sizeof(float);
+    UINT64 silent = 0;
+    BOOL record;
 
-    assert(frames <= capacity && read < capacity && capacity <= RENDER_RING_FRAMES);
-    while (frames)
+    if (endpoint->period_open && endpoint->period_number == number)
+        return TRUE;
+    if (!ensure_mix_buffer(endpoint, period))
+        return FALSE;
+    if (endpoint->period_open)
+        silent = number - endpoint->period_number - (endpoint->period_frames != 0);
+    close_period(endpoint, period);
+
+    ZeroMemory(endpoint->period_sum, size);
+    ZeroMemory(endpoint->period_loopback, size);
+    ZeroMemory(endpoint->period_client_frames, sizeof(endpoint->period_client_frames));
+    endpoint->period_frames = 0;
+    endpoint->period_number = number;
+    endpoint->period_open = TRUE;
+    if (!silent)
+        return TRUE;
+
+    endpoint->limiter_gain *= powf(10.0f, RENDER_LIMITER_RELEASE_DB * silent * period /
+                                              (20.0f * endpoint->format.Format.nSamplesPerSec));
+    endpoint->limiter_gain = min(endpoint->limiter_gain, 1.0f);
+    if (!endpoint->loopback_sink || !lock_endpoint(endpoint))
+        return TRUE;
+    record = any_started_clients_locked(endpoint);
+    unlock_endpoint(endpoint);
+    for (; record && silent; --silent)
+        reactos_shared_capture_write(endpoint->loopback_sink, (const BYTE *)endpoint->period_loopback, period);
+    return TRUE;
+}
+
+static void
+add_clients_locked(struct local_render_endpoint *endpoint, const struct pending_consumption *consumed, BOOL cyclic, float *samples)
+{
+    WORD channels = endpoint->format.Format.nChannels, channel;
+    UINT32 client_index, frame;
+
+    for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
     {
-        UINT32 run = min(frames, capacity - read);
-        const BYTE *source = slot->data + (SIZE_T)read * channels * sizeof(float);
-        SIZE_T i, count = (SIZE_T)run * channels;
+        const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
+        UINT32 offset = cyclic ? endpoint->period_client_frames[client_index] : 0;
 
-        for (i = 0; i < count; ++i)
+        for (frame = 0; frame < consumed[client_index].frames; ++frame)
         {
-            UINT32 bits;
-            float sample;
+            float *destination = samples + (SIZE_T)(offset + frame) * channels;
+            UINT32 source_frame = (consumed[client_index].read_frame + frame) % slot->capacity_frames;
 
-            memcpy(&bits, source + i * sizeof(bits), sizeof(bits));
-            if ((bits & 0x7fffffff) > limit)
-                bits = 0;
-            if (first)
+            for (channel = 0; channel < channels; ++channel)
             {
-                memcpy(&mix[i], &bits, sizeof(bits));
-                continue;
+                float sample;
+
+                memcpy(&sample, slot->data + ((SIZE_T)source_frame * channels + channel) * sizeof(sample), sizeof(sample));
+                destination[channel] += finite_sample(sample);
             }
-            memcpy(&sample, &bits, sizeof(sample));
-            mix[i] += sample;
         }
-        mix += count;
-        frames -= run;
-        read = 0;
     }
 }
 
@@ -988,98 +1025,104 @@ static BOOL
 mix_one_chunk(struct local_render_endpoint *endpoint)
 {
     struct pending_consumption consumed[RENDER_CLIENT_CAPACITY];
-    UINT32 writable, period, frames;
-    BOOL started = FALSE, has_data = FALSE;
-    UINT32 client_index;
-    WORD channels;
+    UINT32 period, frames, sample, client_index;
+    BOOL started = FALSE, available = FALSE, cyclic, added, queued, hardware_volume;
     float gain, volumes[RENDER_MAX_CHANNELS];
-    BOOL queued, hardware_volume;
+    struct pending_render_chunk *chunk;
+    WORD sample_size, channels;
+    UINT64 number = 0;
 
-    period = endpoint->transport_ops.period_frames(endpoint->transport);
-    if (!period)
-        period = 1;
-    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
-    if (writable < period)
+    period = max(endpoint->transport_ops.period_frames(endpoint->transport), 1);
+    cyclic = endpoint->transport_ops.open_period && endpoint->transport_ops.open_period(endpoint->transport, &number);
+    if (cyclic ? !follow_period(endpoint, number, period) :
+                 endpoint->transport_ops.writable_frames(endpoint->transport) < period)
         return FALSE;
 
     if (!lock_endpoint(endpoint))
         return FALSE;
+    added = cyclic && endpoint->period_frames;
     if (!owner_is_current_process_locked(endpoint) || !endpoint->region->owner_ready ||
-        endpoint->pending_chunk_count == RENDER_PENDING_CHUNK_CAPACITY)
-    {
-        unlock_endpoint(endpoint);
-        return FALSE;
-    }
-
-    for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
-    {
-        const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
-
-        if (!slot->occupied || !slot->started)
-            continue;
-        started = TRUE;
-        if (slot->queued_frames)
-        {
-            has_data = TRUE;
-            break;
-        }
-    }
-
-    frames = period;
-    if (!started ||
-        (!has_data && endpoint->pending_chunk_count > endpoint->transport_ops.lead_periods(endpoint->transport)) ||
-        !ensure_mix_buffer(endpoint, frames))
+        (!added && endpoint->pending_chunk_count == RENDER_PENDING_CHUNK_CAPACITY))
     {
         unlock_endpoint(endpoint);
         return FALSE;
     }
 
     ZeroMemory(consumed, sizeof(consumed));
-    channels = endpoint->format.Format.nChannels;
-    has_data = FALSE;
+    frames = cyclic ? endpoint->period_frames : period;
     for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
     {
         const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
-        struct pending_consumption *entry = &consumed[client_index];
+        UINT32 offset = cyclic ? endpoint->period_client_frames[client_index] : 0;
 
-        if (!slot->occupied || !slot->started || !slot->queued_frames || !slot_queue_is_valid(slot))
+        if (!slot->occupied || !slot->started)
             continue;
-        entry->token = slot->token;
-        entry->read_frame = slot->read_frame;
-        entry->frames = min(frames, slot->queued_frames);
-        mix_client(endpoint->float_buffer, slot, entry->frames, channels, !has_data);
-        if (!has_data)
-        {
-            ZeroMemory(endpoint->float_buffer + (SIZE_T)entry->frames * channels,
-                       (SIZE_T)(frames - entry->frames) * channels * sizeof(*endpoint->float_buffer));
-            has_data = TRUE;
-        }
+        started = TRUE;
+        if (!slot->queued_frames || offset >= period)
+            continue;
+        available = TRUE;
+        consumed[client_index].token = slot->token;
+        consumed[client_index].read_frame = slot->read_frame;
+        consumed[client_index].frames = min(period - offset, slot->queued_frames);
+        frames = max(frames, offset + consumed[client_index].frames);
     }
-    if (!has_data)
-        ZeroMemory(endpoint->float_buffer, (SIZE_T)frames * channels * sizeof(*endpoint->float_buffer));
+
+    if (!started ||
+        (!available && (cyclic || endpoint->pending_chunk_count > endpoint->transport_ops.lead_periods(endpoint->transport))) ||
+        !ensure_mix_buffer(endpoint, period))
+    {
+        unlock_endpoint(endpoint);
+        return FALSE;
+    }
+
+    sample_size = endpoint->format.Format.wBitsPerSample / 8;
+    channels = endpoint->format.Format.nChannels;
+    if (cyclic)
+        CopyMemory(endpoint->float_buffer, endpoint->period_sum, (SIZE_T)period * channels * sizeof(float));
+    else
+        ZeroMemory(endpoint->float_buffer, (SIZE_T)period * channels * sizeof(float));
+    add_clients_locked(endpoint, consumed, cyclic, endpoint->float_buffer);
+
     hardware_volume = endpoint->transport_ops.software_gains(endpoint->transport, volumes, channels);
     gain = endpoint->limiter_gain;
-    finish_mix(endpoint, frames, volumes, hardware_volume, &gain);
-    write_pcm_samples(endpoint->mix_buffer, endpoint->format.Format.wBitsPerSample,
-                      endpoint->format.Samples.wValidBitsPerSample, endpoint->float_buffer, (SIZE_T)frames * channels);
-    queued = endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, frames);
+    finish_mix(endpoint, period, volumes, hardware_volume, &gain);
+    for (sample = 0; sample < frames * channels; ++sample)
+    {
+        write_pcm_sample(endpoint->mix_buffer + (SIZE_T)sample * sample_size, endpoint->format.Format.wBitsPerSample,
+                         endpoint->format.Samples.wValidBitsPerSample, float_to_sample(endpoint->float_buffer[sample]));
+    }
+    queued = cyclic ? endpoint->transport_ops.write_period(endpoint->transport, number, endpoint->mix_buffer, frames) :
+                      endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, frames);
     if (!queued)
     {
         unlock_endpoint(endpoint);
         return FALSE;
     }
-    endpoint->limiter_gain = gain;
 
+    if (cyclic)
     {
-        UINT32 pending_index =
-            (endpoint->pending_chunk_head + endpoint->pending_chunk_count) % RENDER_PENDING_CHUNK_CAPACITY;
-        struct pending_render_chunk *chunk = &endpoint->pending_chunks[pending_index];
+        float *loopback = endpoint->loopback_buffer;
 
-        ZeroMemory(chunk, sizeof(*chunk));
-        chunk->frames = frames;
-        CopyMemory(chunk->clients, consumed, sizeof(consumed));
-        ++endpoint->pending_chunk_count;
+        endpoint->loopback_buffer = endpoint->period_loopback;
+        endpoint->period_loopback = loopback;
+        add_clients_locked(endpoint, consumed, TRUE, endpoint->period_sum);
+        for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
+            endpoint->period_client_frames[client_index] += consumed[client_index].frames;
+        endpoint->period_frames = frames;
+        endpoint->period_end_gain = gain;
     }
+    else
+    {
+        endpoint->limiter_gain = gain;
+    }
+
+    if (!added)
+        ++endpoint->pending_chunk_count;
+    chunk = &endpoint->pending_chunks[(endpoint->pending_chunk_head + endpoint->pending_chunk_count - 1) %
+                                      RENDER_PENDING_CHUNK_CAPACITY];
+    if (!added)
+        ZeroMemory(chunk, sizeof(*chunk));
+    chunk->frames = frames;
 
     for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
     {
@@ -1088,17 +1131,23 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 
         if (!slot->occupied || !slot->started)
             continue;
-        if (entry->frames && slot->token == entry->token && slot->read_frame == entry->read_frame)
+        if (entry->frames)
         {
+            if (chunk->clients[client_index].token != entry->token)
+                ZeroMemory(&chunk->clients[client_index], sizeof(chunk->clients[client_index]));
+            chunk->clients[client_index].token = entry->token;
+            chunk->clients[client_index].frames += entry->frames;
             slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
             slot->queued_frames -= entry->frames;
             slot->pending_frames += entry->frames;
         }
-        notify_render_client(endpoint, client_index);
+        if (entry->frames || !added)
+            notify_render_client(endpoint, client_index);
     }
     unlock_endpoint(endpoint);
-    if (endpoint->loopback_sink)
+    if (!cyclic && endpoint->loopback_sink)
         reactos_shared_capture_write(endpoint->loopback_sink, (const BYTE *)endpoint->loopback_buffer, frames);
+    SetEvent(endpoint->wake_event);
     return TRUE;
 }
 
@@ -1106,16 +1155,21 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 static void
 queue_lead(struct local_render_endpoint *endpoint)
 {
-    UINT32 periods = endpoint->transport_ops.lead_periods(endpoint->transport), period, i;
+    UINT32 periods = endpoint->transport_ops.lead_periods(endpoint->transport), period, sample, i;
     struct pending_render_chunk *chunk;
+    WORD sample_size;
 
     period = max(endpoint->transport_ops.period_frames(endpoint->transport), 1);
     if (!periods || !lock_endpoint(endpoint))
         return;
     if (ensure_mix_buffer(endpoint, period))
     {
-        FillMemory(endpoint->mix_buffer, (SIZE_T)period * endpoint->format.Format.nBlockAlign,
-                   endpoint->format.Format.wBitsPerSample == 8 ? 0x80 : 0);
+        sample_size = endpoint->format.Format.wBitsPerSample / 8;
+        for (sample = 0; sample < period * endpoint->format.Format.nChannels; ++sample)
+        {
+            write_pcm_sample(endpoint->mix_buffer + (SIZE_T)sample * sample_size, endpoint->format.Format.wBitsPerSample,
+                             endpoint->format.Samples.wValidBitsPerSample, 0);
+        }
         for (i = 0; i < periods && endpoint->pending_chunk_count < RENDER_PENDING_CHUNK_CAPACITY; ++i)
         {
             if (!endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, period))
@@ -1143,6 +1197,7 @@ stop_and_destroy_transport(struct local_render_endpoint *endpoint)
         endpoint->transport_ops.stop(transport);
         endpoint->transport_started = FALSE;
         retire_completed_chunks(endpoint);
+        close_period(endpoint, endpoint->transport_ops.period_frames(transport));
     }
 
     endpoint->transport = NULL;
@@ -1230,18 +1285,19 @@ render_worker(void *parameter)
             endpoint->transport_ops.stop(endpoint->transport);
             endpoint->transport_started = FALSE;
             retire_completed_chunks(endpoint);
+            close_period(endpoint, endpoint->transport_ops.period_frames(endpoint->transport));
         }
 
         if (!endpoint->transport_started)
             continue;
 
-        for (submits = 0; submits < RENDER_WORKER_CHUNKS; ++submits)
+        for (submits = 0; submits < 8; ++submits)
         {
             if (!mix_one_chunk(endpoint))
                 break;
         }
-        if (submits == RENDER_WORKER_CHUNKS)
-            SetEvent(endpoint->wake_event);
+        if (!submits && wait == WAIT_OBJECT_0 + 2)
+            notify_started_clients(endpoint);
     }
 
     stop_and_destroy_transport(endpoint);
@@ -1294,6 +1350,8 @@ destroy_local_endpoint(struct local_render_endpoint *endpoint)
     free(endpoint->float_buffer);
     free(endpoint->gain_buffer);
     free(endpoint->loopback_buffer);
+    free(endpoint->period_sum);
+    free(endpoint->period_loopback);
     for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
         if (endpoint->client_events[i])
             CloseHandle(endpoint->client_events[i]);

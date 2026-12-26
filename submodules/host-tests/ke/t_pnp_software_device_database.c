@@ -12,6 +12,90 @@ PDEVICE_NODE IopRootDeviceNode;
 static DRIVER_OBJECT SoftwareDeviceDriver, RootDriver, BusDriver;
 static BOOLEAN Firmware;
 static int LookedUp;
+static PCWSTR InstalledService, ClassGuid;
+static ULONG Flags, Writes, Opens, Closes;
+static NTSTATUS ParametersStatus, NameStatus, FlagsStatus, SetStatus;
+static int Instance, Parameters;
+
+NTSTATUS NTAPI IopOpenRegistryKeyEx(PHANDLE Handle, HANDLE Parent, PUNICODE_STRING Name, ACCESS_MASK Access)
+{
+    /* The driver database is the only key opened by its full path */
+    if (!Parent)
+    {
+        ++LookedUp;
+        *Handle = NULL;
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    HOST_CHECK(Parent == &Instance);
+    HOST_CHECK(!_wcsicmp(Name->Buffer, L"Device Parameters"));
+    HOST_CHECK(Access & KEY_QUERY_VALUE);
+    if (NT_SUCCESS(ParametersStatus))
+    {
+        *Handle = &Parameters;
+        ++Opens;
+    }
+    return ParametersStatus;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Handle)
+{
+    HOST_CHECK(Handle == &Instance || Handle == &Parameters);
+    ++Closes;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IopGetRegistryValue(HANDLE Key, PWSTR Name, PKEY_VALUE_FULL_INFORMATION *Result)
+{
+    PKEY_VALUE_FULL_INFORMATION Value;
+    PCWSTR Text = NULL;
+    ULONG Length;
+
+    if (!_wcsicmp(Name, L"PortName"))
+    {
+        HOST_CHECK(Key == &Parameters);
+        if (!NT_SUCCESS(NameStatus))
+            return NameStatus;
+        Text = L"COM9";
+    }
+    else
+    {
+        HOST_CHECK(Key == &Instance);
+        if (!_wcsicmp(Name, L"Service"))
+        {
+            if (!InstalledService)
+                return STATUS_OBJECT_NAME_NOT_FOUND;
+            Text = InstalledService;
+        }
+        else if (!_wcsicmp(Name, L"ClassGUID"))
+            Text = ClassGuid;
+        else if (!_wcsicmp(Name, L"ConfigFlags"))
+        {
+            if (!NT_SUCCESS(FlagsStatus))
+                return FlagsStatus;
+        }
+        else
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    Length = Text ? (wcslen(Text) + 1) * sizeof(WCHAR) : sizeof(Flags);
+    Value = ExAllocatePoolWithTag(PagedPool, sizeof(*Value) + Length, TAG_IO);
+    Value->Type = Text ? REG_SZ : REG_DWORD;
+    Value->DataOffset = sizeof(*Value);
+    Value->DataLength = Length;
+    RtlCopyMemory(Value + 1, Text ? (const VOID *)Text : (const VOID *)&Flags, Length);
+    *Result = Value;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG Index, ULONG Type, PVOID Data, ULONG Size)
+{
+    HOST_CHECK(Key == &Instance);
+    HOST_CHECK(!_wcsicmp(Name->Buffer, L"ConfigFlags"));
+    HOST_CHECK(Index == 0 && Type == REG_DWORD && Size == sizeof(ULONG));
+    ++Writes;
+    if (NT_SUCCESS(SetStatus))
+        Flags = *(PULONG)Data;
+    return SetStatus;
+}
 
 BOOLEAN PnpSwIsDevice(_In_ PDEVICE_OBJECT DeviceObject)
 {
@@ -22,35 +106,15 @@ NTSTATUS NTAPI IopCreateDeviceKeyPath(_In_ PCUNICODE_STRING RegistryPath, _In_ U
                                       _Out_ PHANDLE Handle)
 {
     (void)RegistryPath; (void)CreateOptions;
-    *Handle = (HANDLE)1;
+    *Handle = &Instance;
+    ++Opens;
     return STATUS_SUCCESS;
 }
 
 BOOLEAN PnpRootIsFirmwareDevice(_In_ HANDLE InstanceKey)
 {
-    HOST_CHECK(InstanceKey == (HANDLE)1);
+    HOST_CHECK(InstanceKey == &Instance);
     return Firmware;
-}
-
-NTSTATUS NTAPI IopGetRegistryValue(IN HANDLE Handle, IN PWSTR ValueName, OUT PKEY_VALUE_FULL_INFORMATION *Information)
-{
-    (void)Handle; (void)ValueName; (void)Information;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
-}
-
-/* The device has no service, so the next key opened is the driver database */
-NTSTATUS NTAPI IopOpenRegistryKeyEx(PHANDLE KeyHandle, HANDLE ParentKey, PUNICODE_STRING Name, ACCESS_MASK DesiredAccess)
-{
-    (void)ParentKey; (void)Name; (void)DesiredAccess;
-    ++LookedUp;
-    *KeyHandle = NULL;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
-}
-
-NTSTATUS NTAPI ZwClose(_In_ HANDLE Handle)
-{
-    HOST_CHECK(Handle == (HANDLE)1);
-    return STATUS_SUCCESS;
 }
 
 static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver)
@@ -63,9 +127,56 @@ static int Configure(PDEVICE_NODE Parent, PDRIVER_OBJECT PdoDriver)
     Node.Parent = Parent;
     Node.PhysicalDeviceObject = &Pdo;
     RtlInitUnicodeString(&Node.InstancePath, L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&SessionId_0001");
-    LookedUp = 0;
+    LookedUp = Opens = Closes = 0;
     HOST_CHECK(!IopConfigureDeviceFromDriverDatabase(&Node));
+    HOST_CHECK(Opens && Opens == Closes);
     return LookedUp;
+}
+
+static void CheckInstalled(PDEVICE_NODE Bus, ULONG Before, ULONG Expected, ULONG Changes)
+{
+    Flags = Before;
+    Writes = 0;
+    HOST_CHECK(Configure(Bus, &BusDriver) == 0);
+    HOST_CHECK_MSG(Flags == Expected, "instance flags %lx, expected %lx", (unsigned long)Flags, (unsigned long)Expected);
+    HOST_CHECK_MSG(Writes == Changes, "wrote the flags %lu times, expected %lu", (unsigned long)Writes, (unsigned long)Changes);
+}
+
+static void CheckSerialUpdate(PDEVICE_NODE Bus)
+{
+    static const WCHAR Ports[] = L"{4d36e978-e325-11ce-bfc1-08002be10318}";
+
+    InstalledService = L"Serial";
+    ClassGuid = Ports;
+    NameStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    CheckInstalled(Bus, 0, CONFIGFLAG_REINSTALL, 1);
+    CheckInstalled(Bus, CONFIGFLAG_MANUAL_INSTALL, CONFIGFLAG_MANUAL_INSTALL | CONFIGFLAG_REINSTALL, 1);
+    CheckInstalled(Bus, CONFIGFLAG_REINSTALL, CONFIGFLAG_REINSTALL, 0);
+    CheckInstalled(Bus, CONFIGFLAG_DISABLED, CONFIGFLAG_DISABLED, 0);
+    CheckInstalled(Bus, CONFIGFLAG_FAILEDINSTALL, CONFIGFLAG_FAILEDINSTALL, 0);
+    ParametersStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    CheckInstalled(Bus, 0, CONFIGFLAG_REINSTALL, 1);
+    ParametersStatus = STATUS_ACCESS_DENIED;
+    CheckInstalled(Bus, 0, 0, 0);
+    ParametersStatus = STATUS_SUCCESS;
+    NameStatus = STATUS_ACCESS_DENIED;
+    CheckInstalled(Bus, 0, 0, 0);
+    NameStatus = STATUS_SUCCESS;
+    CheckInstalled(Bus, 0, 0, 0);
+    NameStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    FlagsStatus = STATUS_INSUFFICIENT_RESOURCES;
+    CheckInstalled(Bus, CONFIGFLAG_MANUAL_INSTALL, CONFIGFLAG_MANUAL_INSTALL, 0);
+    FlagsStatus = STATUS_OBJECT_NAME_NOT_FOUND;
+    CheckInstalled(Bus, 0, CONFIGFLAG_REINSTALL, 1);
+    FlagsStatus = STATUS_SUCCESS;
+    SetStatus = STATUS_ACCESS_DENIED;
+    CheckInstalled(Bus, 0, 0, 1);
+    SetStatus = STATUS_SUCCESS;
+    ClassGuid = L"{4d36e97d-e325-11ce-bfc1-08002be10318}";
+    CheckInstalled(Bus, 0, 0, 0);
+    ClassGuid = Ports;
+    InstalledService = L"parport";
+    CheckInstalled(Bus, 0, 0, 0);
 }
 
 int main(void)
@@ -83,5 +194,6 @@ int main(void)
                    "a device the firmware reported under the root is not looked up in the driver database");
     Firmware = FALSE;
     HOST_CHECK_MSG(Configure(&Bus, &BusDriver) == 1, "a device a bus reported is not looked up in the driver database");
+    CheckSerialUpdate(&Bus);
     return HOST_CHECK_DONE();
 }
