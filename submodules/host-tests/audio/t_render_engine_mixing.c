@@ -169,6 +169,8 @@ static void Finish(void)
     free(Endpoint.float_buffer);
     free(Endpoint.gain_buffer);
     free(Endpoint.loopback_buffer);
+    free(Endpoint.period_sum);
+    free(Endpoint.period_loopback);
 }
 
 static void Fill(UINT32 Client, UINT32 ReadFrame, UINT32 Frames, float Level)
