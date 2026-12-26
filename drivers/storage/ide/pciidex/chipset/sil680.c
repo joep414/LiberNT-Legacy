@@ -220,7 +220,7 @@ Sil680GetControllerProperties(
     PAGED_CODE();
     ASSERT(Controller->Pci.VendorID == PCI_VEN_CMD);
 
-    if (Controller->Pci.VendorID != PCI_DEV_SIL0680)
+    if (Controller->Pci.DeviceID != PCI_DEV_SIL0680)
         return STATUS_NO_MATCH;
 
     Status = PciIdeCreateChannelData(Controller, 0);
