@@ -546,3 +546,10 @@ Used Version: git commit b9d852d0c2
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/microsoft/fluentui-system-icons
 Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them
+
+Title: TimGM6mb General MIDI sound bank
+Path: media/sounds/gm.sf2
+Used Version: 1.3 (Debian source package timgm6mb-soundfont)
+License: GPL-2.0-only (https://spdx.org/licenses/GPL-2.0-only.html)
+URL: https://deb.debian.org/debian/pool/main/t/timgm6mb-soundfont/
+Modifications: none; renamed from TimGM6mb.sf2

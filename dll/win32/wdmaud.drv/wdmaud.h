@@ -40,3 +40,7 @@ UINT DeviceCount(_In_ BOOL Capture);
 BOOL DeviceGet(_In_ BOOL Capture, _In_ UINT Index, _Out_ PMIDI_DEVICE Device);
 MMRESULT DeviceOpen(_In_ const MIDI_DEVICE *Device, _In_ BOOL Capture, _Out_ PHANDLE Pin);
 BOOL DeviceSetState(_In_ HANDLE Pin, _In_ KSSTATE State);
+
+/* softsynth.c */
+BOOL SoftSynthPresent(VOID);
+DWORD SoftSynthMessage(_In_ UINT Message, _In_ DWORD_PTR User, _In_ DWORD_PTR Param1, _In_ DWORD_PTR Param2);

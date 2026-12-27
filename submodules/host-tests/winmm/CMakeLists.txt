@@ -12,3 +12,39 @@ target_link_options(winmm_devmap PRIVATE -fsanitize=address,undefined)
 
 add_test(NAME winmm.devmap COMMAND winmm_devmap)
 set_tests_properties(winmm.devmap PROPERTIES TIMEOUT 20)
+
+foreach(WINMM_TEST soundfont synth synthqueue)
+    add_executable(winmm_${WINMM_TEST} t_${WINMM_TEST}.c)
+    target_include_directories(winmm_${WINMM_TEST} PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/wdmaud.drv)
+    target_compile_options(winmm_${WINMM_TEST} PRIVATE -std=gnu11 -Wall -Wextra -g -O1 -fno-strict-aliasing
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(winmm_${WINMM_TEST} PRIVATE -fsanitize=address,undefined)
+    target_link_libraries(winmm_${WINMM_TEST} PRIVATE m)
+    add_test(NAME winmm.${WINMM_TEST} COMMAND winmm_${WINMM_TEST})
+    set_tests_properties(winmm.${WINMM_TEST} PROPERTIES TIMEOUT 60)
+endforeach()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/winmm_midistream_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/winmm/winmm.c
+    BLOCKS "typedef struct WINE_MIDIStream {" "} WINE_MIDIStream;"
+           "#define WINE_MSM_HEADER" "#define MSM_STATUS_PLAYING"
+           "static struct wine_rb_tree wine_midi_streams;" "static struct wine_rb_tree wine_midi_streams;"
+    FUNCTIONS wine_midi_stream_compare wine_midi_stream_allocate wine_midi_stream_free midiStreamOpen)
+add_executable(winmm_midistream_open t_midistream_open.c ${CMAKE_CURRENT_BINARY_DIR}/winmm_midistream_code.h)
+target_include_directories(winmm_midistream_open PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(winmm_midistream_open PRIVATE -std=gnu11 -Wall -Wno-unused-function -g -O1 -fsanitize=address -fno-omit-frame-pointer)
+target_link_options(winmm_midistream_open PRIVATE -fsanitize=address)
+add_test(NAME winmm.midistream_open COMMAND winmm_midistream_open)
+set_tests_properties(winmm.midistream_open PROPERTIES TIMEOUT 20)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/winmm_midimap_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/winmm/midimap/midimap.c
+    BLOCKS "typedef struct tagMIDIOUTPORT" "} MIDIOUTPORT;"
+           "typedef	struct tagMIDIMAPDATA" "} MIDIMAPDATA;"
+           "static	BOOL	MIDIMAP_IsBadData(" "}"
+           "static MIDIOUTPORT*	MIDIMAP_FirstUse(" "}"
+           "static	DWORD	modData(" "}")
+add_executable(winmm_midimap_running t_midimap_running.c ${CMAKE_CURRENT_BINARY_DIR}/winmm_midimap_code.h)
+target_include_directories(winmm_midimap_running PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(winmm_midimap_running PRIVATE -std=gnu11 -Wall -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(winmm_midimap_running PRIVATE -fsanitize=address,undefined)
+add_test(NAME winmm.midimap_running COMMAND winmm_midimap_running)
+set_tests_properties(winmm.midimap_running PROPERTIES TIMEOUT 20)

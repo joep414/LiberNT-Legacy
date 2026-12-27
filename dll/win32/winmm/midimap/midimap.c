@@ -22,6 +22,7 @@
  *	IDF file loading
  */
 
+#include <assert.h>
 #include <stdarg.h>
 //#include <string.h>
 //#include <stdlib.h>
@@ -96,6 +97,7 @@ typedef	struct tagMIDIMAPDATA
     MIDIOPENDESC	desc;
     DWORD		flags;
     LONG		pending;	/* buffers of the client that the ports still use */
+    BYTE		status;		/* for messages that leave out their status byte, 0 if there is none */
 } MIDIMAPDATA;
 
 /* One buffer of the client on its way to all ports; each of them has a header of its own for the same data */
@@ -115,6 +117,9 @@ typedef struct tagMIDIMAPSEND
 
 /* Sends that are done. A callback may not call the functions of the ports, so the next call from a client gives them back */
 static	MIDIMAPSEND* volatile	finishedSends;
+
+/* The volume as it was set, which the ports may round */
+static	DWORD	mapperVolume = 0xFFFFFFFF;
 
 static	MIDIOUTPORT*	midiOutPorts;
 static  unsigned	numMidiOutPorts;
@@ -348,19 +353,19 @@ static void	MIDIMAP_FreeSends(void)
 /**************************************************************************
  * 				MIDIMAP_OpenPort	[internal]
  */
-static BOOL	MIDIMAP_OpenPort(MIDIOUTPORT* port)
+static MMRESULT	MIDIMAP_OpenPort(MIDIOUTPORT* port)
 {
-    if (port->loaded == 0)
-    {
-	if (midiOutOpen(&port->hMidi, port->uDevID, (DWORD_PTR)MIDIMAP_PortDone, 0L, CALLBACK_FUNCTION) == MMSYSERR_NOERROR)
-	    port->loaded = 1;
-	else
-	    port->loaded = -1;
-	/* FIXME: should load here the IDF midi data... and allow channel and
-	 * patch mappings
-	 */
-    }
-    return port->loaded > 0;
+    MMRESULT	ret;
+
+    if (port->loaded > 0) return MMSYSERR_ALLOCATED;
+    if (port->loaded < 0) return MMSYSERR_BADDEVICEID;
+
+    /* FIXME: should load here the IDF midi data... and allow channel and
+     * patch mappings
+     */
+    ret = midiOutOpen(&port->hMidi, port->uDevID, (DWORD_PTR)MIDIMAP_PortDone, 0L, CALLBACK_FUNCTION);
+    if (ret == MMSYSERR_NOERROR) port->loaded = 1;
+    return ret;
 }
 
 /* The port of a channel, if no channel before this one has the same port */
@@ -376,6 +381,9 @@ static MIDIOUTPORT*	MIDIMAP_FirstUse(const MIDIMAPDATA* mom, unsigned chn)
 static	DWORD	modOpen(DWORD_PTR *lpdwUser, LPMIDIOPENDESC lpDesc, DWORD dwFlags)
 {
     MIDIMAPDATA*	mom;
+    MIDIOUTPORT*	port;
+    MMRESULT		ret = MIDIERR_INVALIDSETUP, err;
+    unsigned		chn, i;
 
     TRACE("(%p %p %08lx)\n", lpdwUser, lpDesc, dwFlags);
 
@@ -387,16 +395,35 @@ static	DWORD	modOpen(DWORD_PTR *lpdwUser, LPMIDIOPENDESC lpDesc, DWORD dwFlags)
 
     if (MIDIMAP_LoadSettings(mom))
     {
+	for (chn = 0; chn < 16; chn++)
+	{
+	    port = MIDIMAP_FirstUse(mom, chn);
+	    if (!port) continue;
+	    err = MIDIMAP_OpenPort(port);
+	    if (err == MMSYSERR_NOERROR)
+	    {
+		ret = MMSYSERR_NOERROR;
+		continue;
+	    }
+	    if (ret == MIDIERR_INVALIDSETUP) ret = err;
+	    /* The channels of a port that is not available, or belongs to another client, stay silent */
+	    for (i = chn; i < 16; i++)
+		if (mom->ChannelMap[i] == port) mom->ChannelMap[i] = NULL;
+	}
+    }
+    if (ret == MMSYSERR_NOERROR)
+    {
 	*lpdwUser = (DWORD_PTR)mom;
 	mom->self = mom;
 	mom->desc = *lpDesc;
 	mom->flags = dwFlags;
 	mom->pending = 0;
+	mom->status = 0;
 	MIDIMAP_Notify(mom, MOM_OPEN, 0, 0);
 	return MMSYSERR_NOERROR;
     }
     HeapFree(GetProcessHeap(), 0, mom);
-    return MIDIERR_INVALIDSETUP;
+    return ret;
 }
 
 static	DWORD	modClose(MIDIMAPDATA* mom)
@@ -454,7 +481,7 @@ static	DWORD	modLongData(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwPara
     for (chn = 0; chn < 16; chn++)
     {
 	port = MIDIMAP_FirstUse(mom, chn);
-	if (!port || !MIDIMAP_OpenPort(port)) continue;
+	if (!port) continue;
 	send->ports[send->count].hMidi = port->hMidi;
 	send->ports[send->count].hdr.lpData = lpMidiHdr->lpData;
 	send->ports[send->count].hdr.dwBufferLength = lpMidiHdr->dwBufferLength;
@@ -468,6 +495,7 @@ static	DWORD	modLongData(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwPara
     send->pending = send->count + 1;
     lpMidiHdr->dwFlags = (lpMidiHdr->dwFlags & ~MHDR_DONE) | MHDR_INQUEUE;
     InterlockedIncrement(&mom->pending);
+    mom->status = 0;
     for (i = 0; i < send->count; i++)
     {
 	err = midiOutLongMsg(send->ports[i].hMidi, &send->ports[i].hdr, sizeof(MIDIHDR));
@@ -482,13 +510,24 @@ static	DWORD	modLongData(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwPara
 static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
 {
     BYTE	lb = LOBYTE(LOWORD(dwParam));
-    WORD	chn = lb & 0x0F;
+    WORD	chn;
     DWORD	ret = MMSYSERR_NOERROR;
 
     if (MIDIMAP_IsBadData(mom))
 	return MMSYSERR_ERROR;
 
-    if (!mom->ChannelMap[chn]) return MMSYSERR_NOERROR;
+    if (!(lb & 0x80))
+    {
+	lb = mom->status;
+	if (!lb) return MMSYSERR_NOERROR;
+	dwParam = ((dwParam & 0xFFFF) << 8) | lb;
+    }
+    if (lb < 0xF8) mom->status = lb < 0xF0 ? lb : 0;
+    assert(lb & 0x80);
+    assert(mom->status == 0 || (mom->status >= 0x80 && mom->status < 0xF0));
+
+    chn = lb & 0x0F;
+    if (lb < 0xF0 && !mom->ChannelMap[chn]) return MMSYSERR_NOERROR;
 
     switch (lb & 0xF0)
     {
@@ -499,23 +538,20 @@ static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
     case 0xC0:
     case 0xD0:
     case 0xE0:
-	if (MIDIMAP_OpenPort(mom->ChannelMap[chn]))
+	/* change channel */
+	dwParam &= ~0x0F;
+	dwParam |= mom->ChannelMap[chn]->aChn[chn];
+
+	if ((LOBYTE(LOWORD(dwParam)) & 0xF0) == 0xC0 /* program change */ &&
+	    mom->ChannelMap[chn]->lpbPatch)
 	{
-	    /* change channel */
-	    dwParam &= ~0x0F;
-	    dwParam |= mom->ChannelMap[chn]->aChn[chn];
+	    BYTE patch = HIBYTE(LOWORD(dwParam));
 
-	    if ((LOBYTE(LOWORD(dwParam)) & 0xF0) == 0xC0 /* program change */ &&
-		mom->ChannelMap[chn]->lpbPatch)
-	    {
-		BYTE patch = HIBYTE(LOWORD(dwParam));
-
-		/* change patch */
-		dwParam &= ~0x0000FF00;
-		dwParam |= mom->ChannelMap[chn]->lpbPatch[patch];
-	    }
-	    ret = midiOutShortMsg(mom->ChannelMap[chn]->hMidi, dwParam);
+	    /* change patch */
+	    dwParam &= ~0x0000FF00;
+	    dwParam |= mom->ChannelMap[chn]->lpbPatch[patch];
 	}
+	ret = midiOutShortMsg(mom->ChannelMap[chn]->hMidi, dwParam);
 	break;
     case 0xF0:
 	/* Every port gets a message for the whole system once */
@@ -523,12 +559,10 @@ static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
 	{
 	    MIDIOUTPORT*	port = MIDIMAP_FirstUse(mom, chn);
 
-	    if (port && MIDIMAP_OpenPort(port))
+	    if (port)
 		ret = midiOutShortMsg(port->hMidi, dwParam);
 	}
 	break;
-    default:
-	FIXME("ooch %lx\n", dwParam);
     }
 
     return ret;
@@ -549,7 +583,7 @@ static	DWORD	modGetDevCaps(UINT wDevID, MIDIMAPDATA* mom, LPMIDIOUTCAPSW lpMidiC
     lpMidiCaps->wVoices = 0;
     lpMidiCaps->wNotes = 0;
     lpMidiCaps->wChannelMask = 0xFFFF;
-    lpMidiCaps->dwSupport = 0L;
+    lpMidiCaps->dwSupport = MIDICAPS_VOLUME | MIDICAPS_STREAM;
 
     return MMSYSERR_NOERROR;
 }
@@ -571,6 +605,24 @@ static	DWORD	modReset(MIDIMAPDATA* mom)
 	}
     }
     return ret;
+}
+
+static	DWORD	modGetVolume(DWORD* volume)
+{
+    if (!numMidiOutPorts) return MMSYSERR_BADDEVICEID;
+    *volume = mapperVolume;
+    return MMSYSERR_NOERROR;
+}
+
+static	DWORD	modSetVolume(DWORD volume)
+{
+    unsigned	dev;
+
+    if (!numMidiOutPorts) return MMSYSERR_BADDEVICEID;
+    mapperVolume = volume;
+    for (dev = 0; dev < numMidiOutPorts; dev++)
+	if (midiOutPorts[dev].loaded > 0) midiOutSetVolume(midiOutPorts[dev].hMidi, volume);
+    return MMSYSERR_NOERROR;
 }
 
 /**************************************************************************
@@ -603,8 +655,8 @@ DWORD WINAPI MIDIMAP_modMessage(UINT wDevID, UINT wMsg, DWORD_PTR dwUser,
 
     case MODM_GETDEVCAPS:	return modGetDevCaps	(wDevID, (MIDIMAPDATA*)dwUser, (LPMIDIOUTCAPSW)dwParam1,dwParam2);
     case MODM_GETNUMDEVS:	return 1;
-    case MODM_GETVOLUME:	return MMSYSERR_NOTSUPPORTED;
-    case MODM_SETVOLUME:	return MMSYSERR_NOTSUPPORTED;
+    case MODM_GETVOLUME:	return modGetVolume	((DWORD*)dwParam1);
+    case MODM_SETVOLUME:	return modSetVolume	(dwParam1);
     default:
 	FIXME("unknown message %d!\n", wMsg);
     }

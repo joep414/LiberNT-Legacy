@@ -10,6 +10,7 @@
 
 extern void func_defaultchange(void);
 extern void func_mapper(void);
+extern void func_midisynth(void);
 extern void func_openfirst(void);
 extern void func_startupdefault(void);
 
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
 {
     { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
+    { "midisynth", func_midisynth },
     { "openfirst", func_openfirst },
     { "startupdefault", func_startupdefault },
     { 0, 0 }

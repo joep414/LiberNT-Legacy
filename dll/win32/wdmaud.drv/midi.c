@@ -204,6 +204,14 @@ modMessage(
     MMRESULT Result;
     BYTE Status;
 
+    if (Message == MODM_GETNUMDEVS)
+        return DeviceCount(FALSE) + SoftSynthPresent();
+    if (Message >= MODM_GETDEVCAPS && Message <= MODM_STOP && SoftSynthPresent())
+    {
+        if (Id == 0)
+            return SoftSynthMessage(Message, User, Param1, Param2);
+        Id--;
+    }
     switch (Message)
     {
         case DRVM_INIT:
@@ -211,8 +219,6 @@ modMessage(
         case DRVM_ENABLE:
         case DRVM_DISABLE:
             return MMSYSERR_NOERROR;
-        case MODM_GETNUMDEVS:
-            return DeviceCount(FALSE);
         case MODM_GETDEVCAPS:
             return GetOutputCaps(Id, (LPMIDIOUTCAPSW)Param1, (DWORD)Param2);
         case MODM_OPEN:
