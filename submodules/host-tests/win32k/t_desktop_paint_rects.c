@@ -47,6 +47,19 @@ BOOL FASTCALL UserSystemParametersInfo(UINT Action, UINT Param, PVOID Data, UINT
 HGDIOBJ FASTCALL IntGetSysColorBrush(INT Index) { return (HGDIOBJ)6; }
 HBRUSH APIENTRY NtGdiSelectBrush(HDC hdc, HBRUSH Brush) { return Brush; }
 
+HFONT APIENTRY NtGdiSelectFont(HDC hDC, HFONT hFont) { return hFont; }
+HFONT FASTCALL GreCreateFontIndirectW(const LOGFONTW *LogFont) { return NULL; }
+INT FASTCALL IntGdiSetBkMode(HDC hDC, INT Mode) { return Mode; }
+COLORREF FASTCALL IntGdiSetTextColor(HDC hDC, COLORREF Color) { return Color; }
+UINT FASTCALL IntGdiSetTextAlign(HDC hDC, UINT Mode) { return Mode; }
+BOOL FASTCALL GreGetTextExtentW(HDC hDC, PCWCH String, INT Count, PSIZE Size, UINT Flags) { return TRUE; }
+
+BOOL APIENTRY GreExtTextOutW(HDC hDC, INT X, INT Y, UINT Options, PRECTL Rect, PCWCH String, INT Count,
+                             const INT *Dx, DWORD CodePage)
+{
+    return TRUE;
+}
+
 BOOL FASTCALL GreGetDCOrgEx(HDC hdc, PPOINTL Origin, PRECTL Rect)
 {
     Origin->x = Origin->y = 0;
@@ -181,6 +194,7 @@ int main(void)
     RECTL Many[64];
     ULONG i, Pixels;
 
+    g_AlwaysDisplayVersion = TRUE;
     Thread.rpdesk = &Station;
     Station.DesktopWindow = (HWND)5;
     Dc.BaseObject.hHmgr = (HGDIOBJ)GDILoObjType_LO_DC_TYPE;

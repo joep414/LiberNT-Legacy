@@ -42,6 +42,19 @@ BOOL NTAPI GreDeleteObject(HGDIOBJ Object) { return TRUE; }
 BOOL FASTCALL IntGdiDeleteDC(HDC hDC, BOOL Force) { return TRUE; }
 HDC APIENTRY NtGdiCreateCompatibleDC(HDC hDC) { return BUFFER; }
 
+HFONT APIENTRY NtGdiSelectFont(HDC hDC, HFONT hFont) { return hFont; }
+HFONT FASTCALL GreCreateFontIndirectW(const LOGFONTW *LogFont) { return NULL; }
+INT FASTCALL IntGdiSetBkMode(HDC hDC, INT Mode) { return Mode; }
+COLORREF FASTCALL IntGdiSetTextColor(HDC hDC, COLORREF Color) { return Color; }
+UINT FASTCALL IntGdiSetTextAlign(HDC hDC, UINT Mode) { return Mode; }
+BOOL FASTCALL GreGetTextExtentW(HDC hDC, PCWCH String, INT Count, PSIZE Size, UINT Flags) { return TRUE; }
+
+BOOL APIENTRY GreExtTextOutW(HDC hDC, INT X, INT Y, UINT Options, PRECTL Rect, PCWCH String, INT Count,
+                             const INT *Dx, DWORD CodePage)
+{
+    return TRUE;
+}
+
 BOOL NTAPI GreGetDCOrgEx(HDC hDC, PPOINTL Origin, PRECTL Window)
 {
     Origin->x = Origin->y = 0;
@@ -161,6 +174,7 @@ int main(void)
     RECTL Many[60];
     ULONG i;
 
+    g_AlwaysDisplayVersion = TRUE;
     DesktopWindow.pcls = &Class;
     gspv.hbmWallpaper = NULL;
     Font.BaseObject.hHmgr = (HGDIOBJ)(ULONG_PTR)(GDILoObjType_LO_FONT_TYPE | 3);

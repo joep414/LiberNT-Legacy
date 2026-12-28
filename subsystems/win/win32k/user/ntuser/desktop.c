@@ -2602,13 +2602,13 @@ IntIsDesktopTextVisible(_In_ const RECTL *Clip)
 }
 
 static BOOL
-IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
+IntPaintDesktopBackground(
+    _In_ HDC hDC,
+    _In_ const POINTL *pptlOrigin,
+    _Out_ RECTL *prclClip,
+    _Out_ HBRUSH *phbrDesktop,
+    _Out_ PBOOLEAN pInSafeMode)
 {
-    static WCHAR s_wszSafeMode[] = L"Safe Mode"; // FIXME: Localize!
-#ifdef REMOTE_ASSISTANCE
-    static WCHAR s_wszAssistance[64];
-#endif
-
     RECTL Rect;
     HBRUSH DesktopBrush, PreviousBrush;
     HWND hWndDesktop;
@@ -2686,6 +2686,27 @@ IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
         NtGdiPatBlt(hDC, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, PATCOPY);
         NtGdiSelectBrush(hDC, PreviousBrush);
     }
+
+    *prclClip = Rect;
+    *phbrDesktop = DesktopBrush;
+    *pInSafeMode = InSafeMode;
+    return TRUE;
+}
+
+static BOOL
+IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
+{
+    static WCHAR s_wszSafeMode[] = L"Safe Mode"; // FIXME: Localize!
+#ifdef REMOTE_ASSISTANCE
+    static WCHAR s_wszAssistance[64];
+#endif
+
+    RECTL Rect;
+    HBRUSH DesktopBrush, PreviousBrush;
+    BOOLEAN InSafeMode;
+
+    if (!IntPaintDesktopBackground(hDC, pptlOrigin, &Rect, &DesktopBrush, &InSafeMode))
+        return FALSE;
 
     if (!InSafeMode && !IntIsDesktopTextVisible(&Rect))
         return TRUE;
@@ -2952,6 +2973,47 @@ PaintBox:
     return 1;
 }
 
+static BOOLEAN
+IntIsDesktopTextEnabled(VOID)
+{
+#ifdef REMOTE_ASSISTANCE
+    if (KD_DEBUGGER_ENABLED)
+        return TRUE;
+#endif
+    return g_AlwaysDisplayVersion || g_PaintDesktopVersion;
+}
+
+static BOOLEAN
+IntIsDesktopOneLayer(
+    _In_reads_(Count) const RECTL *PaintRects,
+    _In_ ULONG Count)
+{
+    ULONG i;
+
+    if (UserGetSystemMetrics(SM_CLEANBOOT) != 0)
+        return FALSE;
+
+    if (gspv.hbmWallpaper != NULL &&
+        ((gspv.WallpaperMode != wmStretch &&
+          gspv.WallpaperMode != wmFill &&
+          gspv.WallpaperMode != wmSpan &&
+          gspv.WallpaperMode != wmTile) ||
+         IntWallpaperDimEnabled()))
+    {
+        return FALSE;
+    }
+
+    if (IntIsDesktopTextEnabled())
+    {
+        for (i = 0; i < Count; i++)
+        {
+            if (IntIsDesktopTextVisible(&PaintRects[i]))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static BOOL
 IntPaintDesktopRect(
     _In_ HDC hDC,
@@ -3000,6 +3062,8 @@ IntPaintDesktop(HDC hDC)
     FLONG TransformFlags;
     POINTL ptlOrigin;
     RECTL rclWindow;
+    HBRUSH DesktopBrush;
+    BOOLEAN InSafeMode;
     ULONG i, Count = 0;
 
     if (!GreGetDCOrgEx(hDC, &ptlOrigin, &rclWindow))
@@ -3024,6 +3088,9 @@ IntPaintDesktop(HDC hDC)
      * scaled or rotated DCs; ordinary desktop DCs only translate pixels. */
     if (!BufferDisplay)
         return IntPaintDesktopContent(hDC, &ptlOrigin);
+
+    if (IntIsDesktopOneLayer(PaintRects, Count))
+        return IntPaintDesktopBackground(hDC, &ptlOrigin, &Rect, &DesktopBrush, &InSafeMode);
 
     BufferDc = NtGdiCreateCompatibleDC(hDC);
     if (!BufferDc)
