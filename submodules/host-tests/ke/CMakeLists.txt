@@ -55,6 +55,12 @@ host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntos
 host_c_test(NAME ex.worker_handback SOURCE t_ex_worker_handback.c COMPONENT ntoskrnl)
 host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT ntoskrnl)
 host_c_test(NAME io.boot_device_usage SOURCE t_io_boot_device_usage.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cm_decode.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
+    FUNCTIONS RtlCmDecodeMemIoResource)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cm_next.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpdbg.c
+    FUNCTIONS PipGetNextCmPartialDescriptor)
+host_c_test(NAME io.resource_reclaim SOURCE t_io_resource_reclaim.c COMPONENT ntoskrnl
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/cm_decode.h ${CMAKE_CURRENT_BINARY_DIR}/cm_next.h)
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)

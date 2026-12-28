@@ -1099,6 +1099,7 @@ NTAPI
 IopDetectResourceConflict(
     _In_ PCM_RESOURCE_LIST ResourceList,
     _In_ BOOLEAN Silent,
+    _In_opt_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
     _Out_ OPTIONAL PCM_PARTIAL_RESOURCE_DESCRIPTOR ConflictingDescriptor);
 

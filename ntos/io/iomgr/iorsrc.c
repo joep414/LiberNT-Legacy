@@ -140,6 +140,7 @@ NTAPI
 IopDetectResourceConflict(
     IN PCM_RESOURCE_LIST ResourceList,
     IN BOOLEAN Silent,
+    _In_opt_ PDEVICE_NODE DeviceNode,
     _In_opt_ PVOID Claimant,
     OUT OPTIONAL PCM_PARTIAL_RESOURCE_DESCRIPTOR ConflictingDescriptor)
 {
@@ -169,7 +170,7 @@ IopDetectResourceConflict(
         {
             Conflict = ConflictingDescriptor;
 
-            Conflicted = IopResDbCheckDescriptor(Descriptor, NULL, Claimant, Conflict);
+            Conflicted = IopResDbCheckDescriptor(Descriptor, DeviceNode, Claimant, Conflict);
             if (Conflicted)
             {
                 if (!Silent)
@@ -549,7 +550,8 @@ IoReportResourceUsage(
     /* A usage found free is recorded before anyone else can look */
     KeWaitForSingleObject(&IopResourceAssignmentLock, Executive, KernelMode, FALSE, NULL);
 
-    Status = IopDetectResourceConflict(ResourceList, TRUE, Claimant, NULL);
+    /* A device may report what it was assigned */
+    Status = IopDetectResourceConflict(ResourceList, TRUE, DeviceNode, Claimant, NULL);
     if (Status == STATUS_CONFLICTING_ADDRESSES)
     {
         *ConflictDetected = TRUE;
