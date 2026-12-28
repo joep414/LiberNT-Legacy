@@ -157,6 +157,25 @@ IntEngInitClipObj(XCLIPOBJ *Clip);
 VOID FASTCALL
 IntEngFreeClipResources(XCLIPOBJ *Clip);
 
+CLIPOBJ *
+FASTCALL
+IntEngBoundClip(
+    _In_opt_ CLIPOBJ *pco,
+    _In_ const SURFOBJ *psoDest,
+    _In_ const RECTL *prclDest,
+    _Out_ XCLIPOBJ *pxcoBounds);
+
+static inline
+BOOLEAN
+IntEngIsRectInSurface(
+    _In_ const SURFOBJ *pso,
+    _In_ const RECTL *prcl)
+{
+    return prcl->left >= 0 && prcl->top >= 0 &&
+           prcl->left < prcl->right && prcl->top < prcl->bottom &&
+           prcl->right <= pso->sizlBitmap.cx && prcl->bottom <= pso->sizlBitmap.cy;
+}
+
 BOOL FASTCALL
 IntEngIntersectClipRect(
     _Out_ XCLIPOBJ *pxcoDst,

@@ -636,6 +636,42 @@ IntFlipRect(
     }
 }
 
+static
+BOOL
+IntEngDriverStretchBlt(
+    _In_ SURFACE *psurfHooked,
+    _In_ SURFOBJ *psoDest,
+    _In_opt_ SURFOBJ *psoSource,
+    _In_opt_ SURFOBJ *psoMask,
+    _In_ CLIPOBJ *pco,
+    _In_opt_ XLATEOBJ *pxlo,
+    _In_opt_ COLORADJUSTMENT *pca,
+    _In_ POINTL *pptlHTOrg,
+    _Inout_ RECTL *prclDest,
+    _Inout_ RECTL *prclSrc,
+    _In_ POINTL *pptlMask,
+    _In_ ULONG iMode,
+    _In_opt_ BRUSHOBJ *pbo,
+    _In_ ROP4 Rop4)
+{
+    PDRIVER_FUNCTIONS pfn = &GDIDEVFUNCS(&psurfHooked->SurfObj);
+    BOOL bCopy = psoMask ? Rop4 == ROP4_MASK : Rop4 == ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY);
+
+    if (bCopy && (psurfHooked->flags & HOOK_STRETCHBLT) && pfn->StretchBlt)
+    {
+        return pfn->StretchBlt(psoDest, psoSource, psoMask, pco, pxlo, pca, pptlHTOrg,
+                               prclDest, prclSrc, pptlMask, iMode);
+    }
+
+    if ((psurfHooked->flags & HOOK_STRETCHBLTROP) && pfn->StretchBltROP)
+    {
+        return pfn->StretchBltROP(psoDest, psoSource, psoMask, pco, pxlo, pca, pptlHTOrg,
+                                  prclDest, prclSrc, pptlMask, iMode, pbo, Rop4);
+    }
+
+    return FALSE;
+}
+
 BOOL APIENTRY
 IntEngStretchBlt(SURFOBJ *psoDest,
                  SURFOBJ *psoSource,
@@ -654,13 +690,13 @@ IntEngStretchBlt(SURFOBJ *psoDest,
 {
     BOOLEAN ret;
     POINTL MaskOrigin = {0, 0};
+    POINTL HalftoneOrigin = {0, 0};
     SURFACE *psurfDest;
-    //SURFACE *psurfSource = NULL;
-    RECTL InputClippedRect;
-    RECTL InputRect, InputRectFull;
+    XCLIPOBJ xcoBounds;
+    CLIPOBJ *pcoDriver;
+    RECTL InputRect;
     RECTL OutputRect;
     BOOL UsesSource = ROP4_USES_SOURCE(Rop4);
-    LONG InputClWidth, InputClHeight, InputWidth, InputHeight;
     LONG cxSrc, cySrc, cxDest, cyDest;
     BOOLEAN bTopToBottom, bLeftToRight;
     RECTL rclBounds;
@@ -731,38 +767,11 @@ IntEngStretchBlt(SURFOBJ *psoDest,
                 SourceRect->left, SourceRect->top, SourceRect->right, SourceRect->bottom,
                 DestRect->left, DestRect->top, DestRect->right, DestRect->bottom);
 
-    InputClippedRect = *DestRect;
-    if (InputClippedRect.right < InputClippedRect.left)
-    {
-        InputClippedRect.left = DestRect->right;
-        InputClippedRect.right = DestRect->left;
-    }
-    if (InputClippedRect.bottom < InputClippedRect.top)
-    {
-        InputClippedRect.top = DestRect->bottom;
-        InputClippedRect.bottom = DestRect->top;
-    }
-
     if (UsesSource && NULL == psoSource)
     {
         DPRINT("Returning FALSE.\n");
         return FALSE;
     }
-    InputRect = *SourceRect;
-    InputRectFull = InputRect;
-
-    if (InputRect.right < InputRect.left ||
-            InputRect.bottom < InputRect.top)
-    {
-        DPRINT("Returning TRUE.\n");
-        /* Everything clipped away, nothing to do */
-        return TRUE;
-    }
-
-    DPRINT("InputRect: (%d,%d)-(%d,%d) and InputClippedRect: (%d,%d)-(%d,%d)\n",
-        InputRect.left, InputRect.top, InputRect.right, InputRect.bottom,
-        InputClippedRect.left, InputClippedRect.top, InputClippedRect.right, InputClippedRect.bottom);
-
     rclBounds.left = 0;
     rclBounds.top = 0;
     rclBounds.right = psoDest->sizlBitmap.cx;
@@ -774,50 +783,11 @@ IntEngStretchBlt(SURFOBJ *psoDest,
         return TRUE;
     }
 
+    if (!RECTL_bIntersectRect(&OutputRect, DestRect, &rclBounds))
     {
-        if (!RECTL_bIntersectRect(&OutputRect, &InputClippedRect, &rclBounds))
-        {
-            DPRINT("Returning TRUE.\n");
-            return TRUE;
-        }
-
-        DPRINT("InputClippedRect: (%d,%d)-(%d,%d) and OutputRect: (%d,%d)-(%d,%d)\n",
-               InputClippedRect.left, InputClippedRect.top, InputClippedRect.right, InputClippedRect.bottom,
-               OutputRect.left, OutputRect.top, OutputRect.right, OutputRect.bottom);
-
-        /* Update source rect */
-        InputClWidth = InputClippedRect.right - InputClippedRect.left;
-        InputClHeight = InputClippedRect.bottom - InputClippedRect.top;
-        InputWidth = InputRect.right - InputRect.left;
-        InputHeight = InputRect.bottom - InputRect.top;
-
-        if (bLeftToRight)
-        {
-            InputRect.right -= (InputWidth * (OutputRect.left - InputClippedRect.left)) / InputClWidth;
-            InputRect.left += (InputWidth * (InputClippedRect.right - OutputRect.right)) / InputClWidth;
-        }
-        else
-        {
-            InputRect.left += (InputWidth * (OutputRect.left - InputClippedRect.left)) / InputClWidth;
-            InputRect.right -= (InputWidth * (InputClippedRect.right - OutputRect.right)) / InputClWidth;
-        }
-
-        if (bTopToBottom)
-        {
-            InputRect.bottom -= (InputHeight * (OutputRect.top - InputClippedRect.top)) / InputClHeight;
-            InputRect.top += (InputHeight * (InputClippedRect.bottom - OutputRect.bottom)) / InputClHeight;
-        }
-        else
-        {
-            InputRect.top += (InputHeight * (OutputRect.top - InputClippedRect.top)) / InputClHeight;
-            InputRect.bottom -= (InputHeight * (InputClippedRect.bottom - OutputRect.bottom)) / InputClHeight;
-        }
+        DPRINT("Returning TRUE.\n");
+        return TRUE;
     }
-
-
-    DPRINT("InputRect: (%d,%d)-(%d,%d) and OutputRect: (%d,%d)-(%d,%d)\n",
-           InputRect.left, InputRect.top, InputRect.right, InputRect.bottom,
-           OutputRect.left, OutputRect.top, OutputRect.right, OutputRect.bottom);
 
     if (pMaskOrigin != NULL)
     {
@@ -828,57 +798,54 @@ IntEngStretchBlt(SURFOBJ *psoDest,
     /* No success yet */
     ret = FALSE;
 
-    if (UsesSource)
-    {
-        //psurfSource = CONTAINING_RECORD(psoSource, SURFACE, SurfObj);
-    }
-
+    pcoDriver = IntEngBoundClip(ClipRegion, psoDest, DestRect, &xcoBounds);
+    OutputRect = *DestRect;
+    InputRect = *SourceRect;
     IntFlipRect(&OutputRect, bLeftToRight, bTopToBottom);
 
-    /* Call the driver's DrvStretchBlt if available */
-    if (psurfDest->flags & HOOK_STRETCHBLTROP)
+    if (psurfDest->flags & (HOOK_STRETCHBLT | HOOK_STRETCHBLTROP))
     {
-        DPRINT("About to call GDIDEVFUNCS(psoDest).StretchBltROP.\n");
-        /* Drv->StretchBltROP (look at http://www.osronline.com/ddkx/graphics/ddifncs_0z3b.htm ) */
-        ret = GDIDEVFUNCS(psoDest).StretchBltROP(psoDest,
-                                                 psoSource,
-                                                 MaskSurf,
-                                                 ClipRegion,
-                                                 ColorTranslation,
-                                                 pca,
-                                                 BrushOrigin,
-                                                 &OutputRect,
-                                                 &InputRect,
-                                                 &MaskOrigin,
-                                                 Mode,
-                                                 pbo,
-                                                 Rop4);
+        if (!UsesSource || IntEngIsRectInSurface(psoSource, SourceRect))
+        {
+            ret = IntEngDriverStretchBlt(psurfDest,
+                                         psoDest,
+                                         psoSource,
+                                         MaskSurf,
+                                         pcoDriver,
+                                         ColorTranslation,
+                                         pca,
+                                         BrushOrigin ? BrushOrigin : &HalftoneOrigin,
+                                         &OutputRect,
+                                         &InputRect,
+                                         &MaskOrigin,
+                                         Mode,
+                                         pbo,
+                                         Rop4);
+        }
     }
-    else if (UsesSource && psoSource && psoSource->iType == STYPE_BITMAP &&
-             (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_STRETCHBLTROP))
+    else if (UsesSource && psoSource->iType == STYPE_BITMAP)
     {
-        ret = GDIDEVFUNCS(psoSource).StretchBltROP(psoDest,
-                                                   psoSource,
-                                                   MaskSurf,
-                                                   ClipRegion,
-                                                   ColorTranslation,
-                                                   pca,
-                                                   BrushOrigin,
-                                                   &OutputRect,
-                                                   &InputRect,
-                                                   &MaskOrigin,
-                                                   Mode,
-                                                   pbo,
-                                                   Rop4);
+        /* FIXME: A source reaching outside its surface still goes to the driver here */
+        ret = IntEngDriverStretchBlt(CONTAINING_RECORD(psoSource, SURFACE, SurfObj),
+                                     psoDest,
+                                     psoSource,
+                                     MaskSurf,
+                                     pcoDriver,
+                                     ColorTranslation,
+                                     pca,
+                                     BrushOrigin ? BrushOrigin : &HalftoneOrigin,
+                                     &OutputRect,
+                                     &InputRect,
+                                     &MaskOrigin,
+                                     Mode,
+                                     pbo,
+                                     Rop4);
     }
 
     if (! ret)
     {
-        /* The engine samples the whole rectangles and clips the output itself */
-        OutputRect = InputClippedRect;
-        InputRect = InputRectFull;
-
-        /* set OutputRect to follow flip */
+        OutputRect = *DestRect;
+        InputRect = *SourceRect;
         IntFlipRect(&OutputRect, bLeftToRight, bTopToBottom);
 
         DPRINT("Calling EngStretchBltROP: InputRect: (%d,%d)-(%d,%d) and OutputRect: (%d,%d)-(%d,%d)\n",

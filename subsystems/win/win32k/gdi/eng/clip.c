@@ -167,6 +167,33 @@ IntEngFreeClipResources(XCLIPOBJ *Clip)
         EngFreeMem(Clip->Rects);
 }
 
+CLIPOBJ *
+FASTCALL
+IntEngBoundClip(
+    _In_opt_ CLIPOBJ *pco,
+    _In_ const SURFOBJ *psoDest,
+    _In_ const RECTL *prclDest,
+    _Out_ XCLIPOBJ *pxcoBounds)
+{
+    RECTL rclSurface = { 0, 0, psoDest->sizlBitmap.cx, psoDest->sizlBitmap.cy };
+    RECTL rclDest = *prclDest, rclBounds;
+
+    if (pco != NULL && pco->iDComplexity != DC_TRIVIAL)
+        return pco;
+
+    RECTL_vMakeWellOrdered(&rclDest);
+    if (RECTL_bIntersectRect(&rclBounds, &rclDest, &rclSurface) &&
+        RtlEqualMemory(&rclBounds, &rclDest, sizeof(rclBounds)))
+    {
+        return (CLIPOBJ *)&gxcoTrivial;
+    }
+
+    RtlZeroMemory(pxcoBounds, sizeof(*pxcoBounds));
+    IntEngInitClipObj(pxcoBounds);
+    IntEngUpdateClipRegion(pxcoBounds, 1, &rclBounds, &rclBounds);
+    return (CLIPOBJ *)pxcoBounds;
+}
+
 
 BOOL
 FASTCALL

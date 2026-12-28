@@ -62,22 +62,18 @@ EngTransparentBlt(
     {
         if (OutputRect.left < Clip->rclBounds.left)
         {
-            InputRect.left += Clip->rclBounds.left - OutputRect.left;
             OutputRect.left = Clip->rclBounds.left;
         }
         if (Clip->rclBounds.right < OutputRect.right)
         {
-            InputRect.right -=  OutputRect.right - Clip->rclBounds.right;
             OutputRect.right = Clip->rclBounds.right;
         }
         if (OutputRect.top < Clip->rclBounds.top)
         {
-            InputRect.top += Clip->rclBounds.top - OutputRect.top;
             OutputRect.top = Clip->rclBounds.top;
         }
         if (Clip->rclBounds.bottom < OutputRect.bottom)
         {
-            InputRect.bottom -=  OutputRect.bottom - Clip->rclBounds.bottom;
             OutputRect.bottom = Clip->rclBounds.bottom;
         }
     }
@@ -214,12 +210,11 @@ IntEngTransparentBlt(
     ULONG iTransColor,
     ULONG Reserved)
 {
-    BOOL Ret;
-    RECTL OutputRect, InputClippedRect;
+    BOOL Ret = FALSE;
+    RECTL OutputRect, InputRect, VisibleRect;
     SURFACE *psurfDest;
     SURFACE *psurfSource;
-    RECTL InputRect;
-    LONG InputClWidth, InputClHeight, InputWidth, InputHeight;
+    XCLIPOBJ xcoBounds;
 
     ASSERT(psoDest);
     ASSERT(psoSource);
@@ -231,47 +226,19 @@ IntEngTransparentBlt(
     ASSERT(psurfDest);
     ASSERT(psurfSource);
 
-    /* If no clip object is given, use trivial one */
-    if (!Clip) Clip = (CLIPOBJ *)&gxcoTrivial;
+    RECTL_vMakeWellOrdered(DestRect);
+    Clip = IntEngBoundClip(Clip, psoDest, DestRect, &xcoBounds);
+    if (!RECTL_bIntersectRect(&VisibleRect, DestRect, &Clip->rclBounds))
+        return TRUE;
 
-    InputClippedRect = *DestRect;
-    if (InputClippedRect.right < InputClippedRect.left)
-    {
-        InputClippedRect.left = DestRect->right;
-        InputClippedRect.right = DestRect->left;
-    }
-    if (InputClippedRect.bottom < InputClippedRect.top)
-    {
-        InputClippedRect.top = DestRect->bottom;
-        InputClippedRect.bottom = DestRect->top;
-    }
-
+    OutputRect = *DestRect;
     InputRect = *SourceRect;
-    /* Clip against the bounds of the clipping region so we won't try to write
-     * outside the surface */
-    if (Clip->iDComplexity != DC_TRIVIAL)
-    {
-        if (!RECTL_bIntersectRect(&OutputRect, &InputClippedRect, &Clip->rclBounds))
-        {
-            return TRUE;
-        }
-        /* Update source rect */
-        InputClWidth = InputClippedRect.right - InputClippedRect.left;
-        InputClHeight = InputClippedRect.bottom - InputClippedRect.top;
-        InputWidth = InputRect.right - InputRect.left;
-        InputHeight = InputRect.bottom - InputRect.top;
 
-        InputRect.left += (InputWidth * (OutputRect.left - InputClippedRect.left)) / InputClWidth;
-        InputRect.right -= (InputWidth * (InputClippedRect.right - OutputRect.right)) / InputClWidth;
-        InputRect.top += (InputHeight * (OutputRect.top - InputClippedRect.top)) / InputClHeight;
-        InputRect.bottom -= (InputHeight * (InputClippedRect.bottom - OutputRect.bottom)) / InputClHeight;
-    }
-    else
+    if (!IntEngIsRectInSurface(psoSource, SourceRect))
     {
-        OutputRect = InputClippedRect;
+        DPRINT("The source reaches outside its surface\n");
     }
-
-    if (psurfDest->flags & HOOK_TRANSPARENTBLT)
+    else if (psurfDest->flags & HOOK_TRANSPARENTBLT)
     {
         Ret = GDIDEVFUNCS(psoDest).TransparentBlt(psoDest,
                                                   psoSource,
@@ -282,8 +249,7 @@ IntEngTransparentBlt(
                                                   iTransColor,
                                                   Reserved);
     }
-    else if (psoSource && psoSource->iType == STYPE_BITMAP &&
-             (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_TRANSPARENTBLT))
+    else if (psoSource->iType == STYPE_BITMAP && (psurfSource->flags & HOOK_TRANSPARENTBLT))
     {
         Ret = GDIDEVFUNCS(psoSource).TransparentBlt(psoDest,
                                                     psoSource,
@@ -294,11 +260,11 @@ IntEngTransparentBlt(
                                                     iTransColor,
                                                     Reserved);
     }
-    else
-        Ret = FALSE;
 
     if (!Ret)
     {
+        OutputRect = *DestRect;
+        InputRect = *SourceRect;
         Ret = EngTransparentBlt(psoDest,
                                 psoSource,
                                 Clip,

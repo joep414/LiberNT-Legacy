@@ -211,6 +211,8 @@ IntEngAlphaBlend(
 {
     BOOL ret = FALSE;
     SURFACE *psurfDest;
+    XCLIPOBJ xcoBounds;
+    BOOL bOrdered = prclDest->left <= prclDest->right && prclDest->top <= prclDest->bottom;
 
     ASSERT(psoDest);
     ASSERT(psoSource);
@@ -218,8 +220,7 @@ IntEngAlphaBlend(
     ASSERT(prclSrc);
     //ASSERT(pBlendObj);
 
-    /* If no clip object is given, use trivial one */
-    if (!pco) pco = (CLIPOBJ *)&gxcoTrivial;
+    pco = IntEngBoundClip(pco, psoDest, prclDest, &xcoBounds);
 
     /* Check if there is anything to draw */
     if ((pco->rclBounds.left >= pco->rclBounds.right) ||
@@ -232,7 +233,11 @@ IntEngAlphaBlend(
     psurfDest = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
 
     /* Call the driver's DrvAlphaBlend if available */
-    if (psurfDest->flags & HOOK_ALPHABLEND)
+    if (!bOrdered)
+    {
+        DPRINT("Mirrored blends are left to the engine\n");
+    }
+    else if (psurfDest->flags & HOOK_ALPHABLEND)
     {
         ret = GDIDEVFUNCS(psoDest).AlphaBlend(
                   psoDest, psoSource, pco, pxlo,

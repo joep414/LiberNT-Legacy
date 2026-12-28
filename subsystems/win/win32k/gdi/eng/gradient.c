@@ -511,7 +511,7 @@ IntEngGradientFill(
         return TRUE;
     }
 
-    if (psurf->flags & HOOK_GRADIENTFILL)
+    if ((psurf->flags & HOOK_GRADIENTFILL) && psoDest->iBitmapFormat > BMF_8BPP)
     {
         Ret = GDIDEVFUNCS(psoDest).GradientFill(psoDest,
                                                 pco,
