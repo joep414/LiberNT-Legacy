@@ -510,8 +510,9 @@ GreSetDCOwner(HDC hdc, ULONG ulOwner)
 }
 
 static
-void
-DC_vUpdateDC(PDC pdc)
+VOID
+DC_vTakeDeviceSurface(
+    _Inout_ PDC pdc)
 {
     // PREGION VisRgn ;
     PPDEVOBJ ppdev = pdc->ppdev;
@@ -534,6 +535,32 @@ DC_vUpdateDC(PDC pdc)
 
     /* Mark EBRUSHOBJs as dirty */
     pdc->pdcattr->ulDirty_ |= DIRTY_DEFAULT ;
+}
+
+/* A DC takes over the surface of a new display mode when it draws next, or when its clip area is needed before that */
+VOID
+FASTCALL
+DC_vUpdateDeviceSurface(
+    _Inout_ PDC pdc)
+{
+    PPDEVOBJ ppdev = pdc->ppdev;
+
+    if (pdc->dctype != DCTYPE_DIRECT || (pdc->fs & DC_REDIRECTION) || pdc->dclevel.pSurface == NULL ||
+        ppdev->pSurface == pdc->dclevel.pSurface)
+    {
+        return;
+    }
+    EngAcquireSemaphore(ppdev->hsemDevLock);
+    if (ppdev->pSurface != pdc->dclevel.pSurface)
+        DC_vTakeDeviceSurface(pdc);
+    EngReleaseSemaphore(ppdev->hsemDevLock);
+}
+
+static
+void
+DC_vUpdateDC(PDC pdc)
+{
+    DC_vTakeDeviceSurface(pdc);
 
     /* The new surface can be smaller than the region the DC was given for the old one */
     CLIPPING_UpdateGCRegion(pdc);

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ButtonTheme.c
     CaptionButtonsMove.c
     CaptionGlyphs.c
+    CaptionUncovered.c
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
