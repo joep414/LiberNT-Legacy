@@ -95,6 +95,7 @@ list(APPEND SOURCE
     gdi/eng/sort.c
     gdi/eng/string.c
     gdi/eng/textout.c
+    gdi/eng/offer.c
     gdi/eng/stretchblt.c
     gdi/eng/surface.c
     gdi/eng/transblt.c

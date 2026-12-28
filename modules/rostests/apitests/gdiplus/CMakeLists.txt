@@ -10,6 +10,7 @@ list(APPEND SOURCE
     FontFamilyName.c
     PenPixels.c
     PenUnit.c
+    ScaleOnScreen.c
     ScalePixels.c
     SourceCopyLines.c
     WidenPath.c

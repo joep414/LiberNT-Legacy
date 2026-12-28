@@ -7,6 +7,7 @@
 
 #include <win32k.h>
 #include "subsystems/win/win32k/gdi/eng/clip.c"
+#include "subsystems/win/win32k/gdi/eng/offer.c"
 #include "subsystems/win/win32k/gdi/eng/sort.c"
 #include "subsystems/win/win32k/gdi/eng/stretchblt.c"
 #include "subsystems/win/win32k/gdi/ntgdi/rect.c"
@@ -22,6 +23,11 @@ static PDEVOBJ Device;
 
 XCLIPOBJ gxcoTrivial = { { 0, { 0, 0, 0, 0 }, DC_TRIVIAL, FC_RECT, TC_RECTANGLES, 0 } };
 DIB_FUNCTIONS DibFunctionsForBitmapFormat[BMF_8RLE + 1];
+
+PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID)
+{
+    return NULL;
+}
 
 PVOID APIENTRY EngAllocMem(ULONG Flags, ULONG Size, ULONG Tag)
 {

@@ -192,6 +192,7 @@ typedef struct _THREADINFO
     ULONG cSharedCrit;
     BOOLEAN PaintAwaited; /* A window move waits until this thread has painted */
     BOOLEAN PaintLate;    /* A window move waited in vain, and does not wait again until this thread has painted */
+    struct _DRIVER_OFFER *pDriverOffer;
 #if DBG
     USHORT acExclusiveLockCount[GDIObjTypeTotal + 1];
     UINT cRefObjectCo;

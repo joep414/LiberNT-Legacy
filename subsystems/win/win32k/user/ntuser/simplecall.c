@@ -17,6 +17,7 @@
 
 DBG_DEFAULT_CHANNEL(UserMisc);
 
+C_ASSERT(DRIVER_STRETCH_ROUTINE == ONEPARAM_ROUTINE_DRIVERSTRETCH);
 C_ASSERT(DWM_ROUTINE_ATTACH == ONEPARAM_ROUTINE_DWMATTACH);
 C_ASSERT(DWM_ROUTINE_GETFRAME == ONEPARAM_ROUTINE_DWMGETFRAME);
 C_ASSERT(DWM_ROUTINE_ISENABLED == ONEPARAM_ROUTINE_DWMISENABLED);
@@ -270,6 +271,9 @@ NtUserCallOneParam(
     DWORD_PTR Result;
 
     TRACE("Enter NtUserCallOneParam\n");
+
+    if (Routine == ONEPARAM_ROUTINE_DRIVERSTRETCH)
+        return IntGdiDriverStretch((PDRIVER_STRETCH)Param);
 
     /* Read-only routines only need a shared lock; the rest stay exclusive */
     switch (Routine)

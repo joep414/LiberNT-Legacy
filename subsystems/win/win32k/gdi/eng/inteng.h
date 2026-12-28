@@ -203,6 +203,41 @@ IntEngPaint(
     _In_ POINTL *pptlBrushOrg,
     _In_ __in_data_source(USER_MODE) MIX mix);
 
+typedef struct _DRIVER_OFFER
+{
+    HSURF hsurfSource;
+    SURFOBJ *psoSource;
+    RECTL rclDest;
+    RECTL rclSource;
+    BOOL Refused;
+    BOOL DrawnByCpu;
+} DRIVER_OFFER, *PDRIVER_OFFER;
+
+VOID
+IntEngBeginOffer(_Out_ PDRIVER_OFFER Offer, _In_ HSURF hsurfSource);
+
+ULONG
+IntEngEndOffer(_In_ PDRIVER_OFFER Offer, _In_ BOOL Drawn);
+
+PDRIVER_OFFER
+IntEngGetOffer(_In_opt_ SURFOBJ *psoSource);
+
+VOID
+IntEngMakeOffer(
+    _Inout_ PDRIVER_OFFER Offer,
+    _In_ SURFOBJ *psoSource,
+    _In_ const RECTL *prclDest,
+    _In_ const RECTL *prclSource);
+
+BOOL
+IntEngFinishOffer(_Inout_ PDRIVER_OFFER Offer, _In_ BOOL Drawn);
+
+BOOL
+IntEngIsOfferHandedBack(
+    _In_opt_ SURFOBJ *psoSource,
+    _In_ const RECTL *prclDest,
+    _In_ const RECTL *prclSource);
+
 BOOL
 APIENTRY
 IntEngAlphaBlend(

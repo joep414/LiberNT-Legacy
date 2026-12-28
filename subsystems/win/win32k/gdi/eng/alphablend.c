@@ -50,6 +50,9 @@ EngAlphaBlend(
            BlendObj->BlendFunction.BlendFlags, BlendObj->BlendFunction.SourceConstantAlpha,
            BlendObj->BlendFunction.AlphaFormat);
 
+    if (IntEngIsOfferHandedBack(psoSource, DestRect, SourceRect))
+        return TRUE;
+
     /* Validate output */
     OutputRect = *DestRect;
     RECTL_vMakeWellOrdered(&OutputRect);
@@ -212,6 +215,7 @@ IntEngAlphaBlend(
     BOOL ret = FALSE;
     SURFACE *psurfDest;
     XCLIPOBJ xcoBounds;
+    PDRIVER_OFFER Offer = IntEngGetOffer(psoSource);
     BOOL bOrdered = prclDest->left <= prclDest->right && prclDest->top <= prclDest->bottom;
 
     ASSERT(psoDest);
@@ -239,17 +243,22 @@ IntEngAlphaBlend(
     }
     else if (psurfDest->flags & HOOK_ALPHABLEND)
     {
+        if (Offer)
+            IntEngMakeOffer(Offer, psoSource, prclDest, prclSrc);
         ret = GDIDEVFUNCS(psoDest).AlphaBlend(
                   psoDest, psoSource, pco, pxlo,
                   prclDest, prclSrc, pBlendObj);
     }
-    else if (psoSource && psoSource->iType == STYPE_BITMAP &&
+    else if (!Offer && psoSource && psoSource->iType == STYPE_BITMAP &&
              (CONTAINING_RECORD(psoSource, SURFACE, SurfObj)->flags & HOOK_ALPHABLEND))
     {
         ret = GDIDEVFUNCS(psoSource).AlphaBlend(
                   psoDest, psoSource, pco, pxlo,
                   prclDest, prclSrc, pBlendObj);
     }
+
+    if (Offer)
+        return IntEngFinishOffer(Offer, ret);
 
     if (!ret)
     {

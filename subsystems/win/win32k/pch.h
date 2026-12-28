@@ -103,6 +103,7 @@ extern "C" {
 #include <ntgdi.h>
 #include <include/ntgdihdl.h>
 #include <include/ntgdibad.h>
+#include <libernt/driverstretch.h>
 
 #ifndef __cplusplus
 #include <include/ntusrtyp.h>

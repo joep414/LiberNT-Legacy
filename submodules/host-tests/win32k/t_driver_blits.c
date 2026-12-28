@@ -7,6 +7,7 @@
 
 #include <win32k.h>
 #include "subsystems/win/win32k/gdi/eng/clip.c"
+#include "subsystems/win/win32k/gdi/eng/offer.c"
 #include "subsystems/win/win32k/gdi/eng/sort.c"
 #include "subsystems/win/win32k/gdi/eng/stretchblt.c"
 #include "subsystems/win/win32k/gdi/eng/transblt.c"
@@ -18,13 +19,20 @@
 #define W 100
 #define H 80
 
-static SURFACE Screen, Picture, Mask;
+static SURFACE Screen, Picture, Mask, Copy;
 static PDEVOBJ Device;
 static ULONG Pixels[W * H], Bits[40 * 30];
 static char Log[128];
 static RECTL Dest, Source;
 static CLIPOBJ Clip;
 static BOOL Refuse;
+static THREADINFO Thread;
+static enum { KEEP, HAND_BACK, HAND_BACK_OTHER_TARGET, HAND_BACK_HALVES, DRAW_ANOTHER } Habit;
+
+PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID)
+{
+    return &Thread;
+}
 
 XCLIPOBJ gxcoTrivial = { { 0, { MINLONG, MINLONG, MAXLONG, MAXLONG }, DC_TRIVIAL, FC_RECT, TC_RECTANGLES, 0 } };
 DIB_FUNCTIONS DibFunctionsForBitmapFormat[BMF_8RLE + 1];
@@ -79,7 +87,32 @@ static BOOL APIENTRY DriverStretch(SURFOBJ *psoDest, SURFOBJ *psoSrc, SURFOBJ *p
     HOST_CHECK_MSG(pptlHTOrg != NULL, "DrvStretchBlt: no halftone origin");
     HOST_CHECK(psoMask == NULL || (pptlMask != NULL && pptlMask->x == 3 && pptlMask->y == 4));
     HOST_CHECK(iMode == HALFTONE);
-    return Note(psoMask ? "stretch with a mask;" : "stretch;", pco, prclDest, prclSrc);
+    if (!Note(psoMask ? "stretch with a mask;" : "stretch;", pco, prclDest, prclSrc))
+        return FALSE;
+    switch (Habit)
+    {
+        case HAND_BACK:
+            return EngStretchBlt(psoDest, psoSrc, psoMask, pco, pxlo, pca, pptlHTOrg, prclDest, prclSrc, pptlMask, iMode);
+        case HAND_BACK_OTHER_TARGET:
+        {
+            RECTL To = *prclDest, From = *prclSrc;
+            return EngStretchBltROP(&Copy.SurfObj, psoSrc, psoMask, pco, pxlo, pca, pptlHTOrg, &To, &From, pptlMask, iMode,
+                                    NULL, ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY));
+        }
+        case HAND_BACK_HALVES:
+        {
+            LONG Middle = (prclDest->left + prclDest->right) / 2, From = (prclSrc->left + prclSrc->right) / 2;
+            RECTL Left = *prclDest, Right = *prclDest, LeftFrom = *prclSrc, RightFrom = *prclSrc;
+            Left.right = Right.left = Middle;
+            LeftFrom.right = RightFrom.left = From;
+            return EngStretchBlt(psoDest, psoSrc, NULL, pco, pxlo, pca, pptlHTOrg, &Left, &LeftFrom, NULL, iMode) &&
+                   EngStretchBlt(psoDest, psoSrc, NULL, pco, pxlo, pca, pptlHTOrg, &Right, &RightFrom, NULL, iMode);
+        }
+        case DRAW_ANOTHER:
+            return EngStretchBlt(&Copy.SurfObj, &Mask.SurfObj, NULL, pco, pxlo, pca, pptlHTOrg, prclDest, prclSrc, NULL, iMode);
+        default:
+            return TRUE;
+    }
 }
 
 static BOOL APIENTRY DriverStretchRop(SURFOBJ *psoDest, SURFOBJ *psoSrc, SURFOBJ *psoMask, CLIPOBJ *pco, XLATEOBJ *pxlo,
@@ -99,7 +132,9 @@ static BOOL APIENTRY DriverTransparent(SURFOBJ *psoDst, SURFOBJ *psoSrc, CLIPOBJ
 static BOOL APIENTRY DriverBlend(SURFOBJ *psoDest, SURFOBJ *psoSrc, CLIPOBJ *pco, XLATEOBJ *pxlo, RECTL *prclDest,
                                  RECTL *prclSrc, BLENDOBJ *pBlendObj)
 {
-    return Note("blend;", pco, prclDest, prclSrc);
+    if (!Note("blend;", pco, prclDest, prclSrc))
+        return FALSE;
+    return Habit == HAND_BACK ? EngAlphaBlend(psoDest, psoSrc, pco, pxlo, prclDest, prclSrc, pBlendObj) : TRUE;
 }
 
 static BOOL APIENTRY DriverGradient(SURFOBJ *psoDest, CLIPOBJ *pco, XLATEOBJ *pxlo, TRIVERTEX *pVertex, ULONG nVertex,
@@ -283,6 +318,65 @@ static VOID TestGradient(VOID)
     Screen.SurfObj.iBitmapFormat = BMF_32BPP;
 }
 
+static VOID Offer(const char *Name, BOOL Blend, FLONG Hooks, int What, RECTL d, const char *Want, ULONG Outcome)
+{
+    BLENDOBJ BlendObj = { { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA } };
+    RECTL s = { 0, 0, 40, 30 };
+    DRIVER_OFFER Offer;
+    ULONG Got;
+
+    Screen.flags = Hooks;
+    Habit = What;
+    IntEngBeginOffer(&Offer, Picture.SurfObj.hsurf);
+    HOST_CHECK(Thread.pDriverOffer == &Offer);
+    Got = IntEngEndOffer(&Offer, Blend
+        ? IntEngAlphaBlend(&Screen.SurfObj, &Picture.SurfObj, NULL, NULL, &d, &s, &BlendObj)
+        : IntEngStretchBlt(&Screen.SurfObj, &Picture.SurfObj, NULL, NULL, NULL, NULL, &d, &s, NULL, NULL, NULL, HALFTONE,
+                           ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY), FALSE));
+    HOST_CHECK(Thread.pDriverOffer == NULL);
+    HOST_CHECK_MSG(Got == Outcome, "%s: outcome %u, should be %u", Name, (unsigned)Got, (unsigned)Outcome);
+    Check(Name, TRUE, Want);
+    Habit = KEEP;
+}
+
+static VOID TestOffers(VOID)
+{
+    const RECTL d = { 10, 10, 90, 70 }, Same = { 10, 10, 50, 40 };
+
+    Offer("offered, drawn", FALSE, HOOK_STRETCHBLT, KEEP, d, "stretch;", DRIVER_STRETCH_DRAWN);
+    Offer("offered, drawn by the other call", FALSE, HOOK_STRETCHBLTROP, KEEP, d, "rop copy;", DRIVER_STRETCH_DRAWN);
+    Offer("offered, handed back", FALSE, HOOK_STRETCHBLT, HAND_BACK, d, "stretch;", DRIVER_STRETCH_REFUSED);
+    Offer("offered, handed back for a copy of the screen", FALSE, HOOK_STRETCHBLT, HAND_BACK_OTHER_TARGET, d, "stretch;", DRIVER_STRETCH_REFUSED);
+    Offer("offered, handed back in halves", FALSE, HOOK_STRETCHBLT, HAND_BACK_HALVES, d, "stretch;engine;engine;", DRIVER_STRETCH_DRAWN_BY_CPU);
+    Offer("offered, drawn after another picture", FALSE, HOOK_STRETCHBLT, DRAW_ANOTHER, d, "stretch;engine;", DRIVER_STRETCH_DRAWN);
+    Offer("offered, not hooked", FALSE, 0, KEEP, d, "", DRIVER_STRETCH_REFUSED);
+    Offer("offered, nothing to stretch", FALSE, HOOK_STRETCHBLT, KEEP, Same, "", DRIVER_STRETCH_REFUSED);
+    Refuse = TRUE;
+    Offer("offered, failed", FALSE, HOOK_STRETCHBLT, KEEP, d, "stretch;", DRIVER_STRETCH_REFUSED);
+    Offer("offered blend, failed", TRUE, HOOK_ALPHABLEND, KEEP, d, "blend;", DRIVER_STRETCH_REFUSED);
+    Refuse = FALSE;
+    Offer("offered blend, drawn", TRUE, HOOK_ALPHABLEND, KEEP, d, "blend;", DRIVER_STRETCH_DRAWN);
+    Offer("offered blend, handed back", TRUE, HOOK_ALPHABLEND, HAND_BACK, d, "blend;", DRIVER_STRETCH_REFUSED);
+    Offer("offered blend, not hooked", TRUE, 0, KEEP, d, "", DRIVER_STRETCH_REFUSED);
+
+    {
+        BLENDOBJ BlendObj = { { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA } };
+        RECTL To = d, From = { 0, 0, 40, 30 };
+        DRIVER_OFFER Other;
+
+        Screen.flags = 0;
+        IntEngBeginOffer(&Other, Picture.SurfObj.hsurf);
+        Check("the pointer during an offer", IntEngAlphaBlend(&Screen.SurfObj, &Mask.SurfObj, NULL, NULL, &To, &From, &BlendObj), "engine;");
+        HOST_CHECK(IntEngEndOffer(&Other, TRUE) == DRIVER_STRETCH_DRAWN);
+    }
+
+    Screen.flags = HOOK_STRETCHBLT;
+    Habit = HAND_BACK;
+    Check("handed back without an offer", Stretch(&Screen, &Picture, NULL, NULL, d, (RECTL){ 0, 0, 40, 30 },
+          ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY)), "stretch;engine;");
+    Habit = KEEP;
+}
+
 int main(void)
 {
     ULONG i;
@@ -301,10 +395,12 @@ int main(void)
     Init(&Screen, W, H, Pixels, (HDEV)&Device, 0);
     Init(&Picture, 40, 30, Bits, NULL, 0);
     Init(&Mask, 40, 30, Bits, NULL, 0);
+    Init(&Copy, W, H, Pixels, NULL, 0);
 
     TestStretch();
     TestTransparent();
     TestBlend();
     TestGradient();
+    TestOffers();
     return HOST_CHECK_DONE();
 }

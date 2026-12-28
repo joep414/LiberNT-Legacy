@@ -40,7 +40,9 @@
 #include "gdiplus_private.h"
 #ifdef __LIBERNT__
 #include "coverage.h"
+#include "driverscale.h"
 #include "scaler.h"
+#include <libernt/driverstretch.h>
 #endif
 #include "wine/debug.h"
 #include "wine/list.h"
@@ -1719,6 +1721,8 @@ static BOOL get_bitmap_sample_row(const struct bitmap_sample *sample, INT y,
     return TRUE;
 }
 
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+
 struct upright_draw
 {
     GpGraphics *graphics;
@@ -1892,16 +1896,282 @@ static GpStatus draw_upright_area(GpGraphics *graphics, GpBitmap *bitmap, const 
     return stat;
 }
 
+#define DRIVER_MIN_PIXELS (64 * 64)
+#define DRIVER_MAX_SOURCE_PIXELS (2048 * 1024)
+#define DRIVER_MAX_COORDINATE 32767
+
+static BOOL is_opaque_bitmap(const GpBitmap *bitmap)
+{
+    UINT i;
+
+    if (bitmap->format & (PixelFormatAlpha | PixelFormatPAlpha))
+        return FALSE;
+    if (bitmap->format & PixelFormatIndexed)
+    {
+        if (!bitmap->image.palette)
+            return FALSE;
+        for (i = 0; i < bitmap->image.palette->Count; i++)
+            if (bitmap->image.palette->Entries[i] >> 24 != 255)
+                return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL get_whole_rect(REAL left, REAL top, REAL right, REAL bottom, RECT *rect)
+{
+    if (left != floorf(left) || top != floorf(top) || right != floorf(right) || bottom != floorf(bottom) ||
+        left < -DRIVER_MAX_COORDINATE || top < -DRIVER_MAX_COORDINATE ||
+        right > DRIVER_MAX_COORDINATE || bottom > DRIVER_MAX_COORDINATE)
+        return FALSE;
+    SetRect(rect, left, top, right, bottom);
+    return !IsRectEmpty(rect);
+}
+
+static BOOL is_driver_target(HDC hdc, BOOL *screen)
+{
+    DWORD type = GetObjectType(hdc);
+    DIBSECTION dib;
+
+    if ((type != OBJ_DC && type != OBJ_MEMDC) || GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY ||
+        GetDeviceCaps(hdc, PLANES) * GetDeviceCaps(hdc, BITSPIXEL) < 16 || (GetLayout(hdc) & LAYOUT_RTL))
+        return FALSE;
+    *screen = type == OBJ_DC;
+    if (!*screen && GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(dib), &dib) != sizeof(BITMAP))
+        return FALSE;
+    return !IsThreadDesktopComposited();
+}
+
+static HDC create_probe_dib(INT width, INT height, ARGB **bits)
+{
+    BITMAPINFO info = {{sizeof(info.bmiHeader), width, -height, 1, 32, BI_RGB}};
+    HDC hdc = CreateCompatibleDC(NULL);
+    HBITMAP bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)bits, NULL, 0);
+
+    if (hdc && bitmap)
+    {
+        SelectObject(hdc, bitmap);
+        return hdc;
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (hdc)
+        DeleteDC(hdc);
+    return NULL;
+}
+
+static void delete_probe_dc(HDC hdc)
+{
+    HGDIOBJ bitmap = GetCurrentObject(hdc, OBJ_BITMAP);
+
+    DeleteDC(hdc);
+    DeleteObject(bitmap);
+}
+
+static BOOL driver_smooths_blends(HDC hdc)
+{
+    enum { UNKNOWN, REPEATS, SMOOTHS, SIZE = 64 };
+    static LONG known = UNKNOWN;
+    DRIVER_STRETCH stretch = {NULL, NULL, 0, 0, 2 * SIZE, 2 * SIZE, 0, 0, SIZE, SIZE, TRUE};
+    ARGB *source = NULL, *row = NULL;
+    HBITMAP bitmap = NULL;
+    HDC kept = NULL;
+    LONG result = REPEATS;
+    INT i;
+
+    if (known != UNKNOWN)
+        return known == SMOOTHS;
+    stretch.hdcSource = create_probe_dib(SIZE, SIZE, &source);
+    stretch.hdcTarget = CreateCompatibleDC(hdc);
+    kept = create_probe_dib(2 * SIZE, 1, &row);
+    bitmap = CreateCompatibleBitmap(hdc, 2 * SIZE, 2 * SIZE);
+    if (stretch.hdcSource && stretch.hdcTarget && kept && bitmap)
+    {
+        for (i = 0; i < SIZE * SIZE; i++)
+            source[i] = i % SIZE < SIZE / 2 ? 0xFF000000 : 0xFFFFFFFF;
+        SelectObject(stretch.hdcTarget, bitmap);
+        PatBlt(stretch.hdcTarget, 0, 0, 2 * SIZE, 2 * SIZE, BLACKNESS);
+        GdiFlush();
+        if (NtUserCallOneParam((DWORD_PTR)&stretch, DRIVER_STRETCH_ROUTINE) == DRIVER_STRETCH_DRAWN &&
+            BitBlt(kept, 0, 0, 2 * SIZE, 1, stretch.hdcTarget, 0, SIZE, SRCCOPY))
+        {
+            GdiFlush();
+            if (driver_scale_smoothed(row, 2 * SIZE))
+                result = SMOOTHS;
+        }
+    }
+    if (stretch.hdcSource)
+        delete_probe_dc(stretch.hdcSource);
+    if (kept)
+        delete_probe_dc(kept);
+    if (stretch.hdcTarget)
+        DeleteDC(stretch.hdcTarget);
+    if (bitmap)
+        DeleteObject(bitmap);
+    InterlockedExchange(&known, result);
+    return result == SMOOTHS;
+}
+
+static BOOL offer_to_driver(GpGraphics *graphics, HDC hdc, GpBitmap *bitmap, const RECT *from,
+    const RECT *to, const RECT *clip, BOOL blend, ULONG *outcome)
+{
+    GpRect area = {from->left, from->top, from->right - from->left, from->bottom - from->top};
+    DRIVER_STRETCH stretch = {hdc};
+    HGDIOBJ old_bitmap;
+    BitmapData data;
+    HRGN region;
+    BOOL offered = FALSE;
+    int save;
+
+    if (!acquire_blend_bitmap(graphics, area.Width, area.Height))
+        return FALSE;
+    data.Width = area.Width;
+    data.Height = area.Height;
+    data.Stride = graphics->blend_width * sizeof(ARGB);
+    data.PixelFormat = PixelFormat32bppPARGB;
+    data.Scan0 = graphics->blend_bits;
+    data.Reserved = 0;
+    if (GdipBitmapLockBits(bitmap, &area, ImageLockModeRead | ImageLockModeUserInputBuf,
+                           PixelFormat32bppPARGB, &data) == Ok &&
+        GdipBitmapUnlockBits(bitmap, &data) == Ok &&
+        (stretch.hdcSource = CreateCompatibleDC(NULL)) != NULL)
+    {
+        if (get_upright_region(graphics, clip, &region) == Ok)
+        {
+            stretch.xTarget = to->left;
+            stretch.yTarget = to->top;
+            stretch.cxTarget = to->right - to->left;
+            stretch.cyTarget = to->bottom - to->top;
+            stretch.cxSource = area.Width;
+            stretch.cySource = area.Height;
+            stretch.Blend = blend;
+            old_bitmap = SelectObject(stretch.hdcSource, graphics->blend_bitmap);
+            save = SaveDC(hdc);
+            ExtSelectClipRgn(hdc, region, RGN_COPY);
+            SetStretchBltMode(hdc, HALFTONE);
+            SetBrushOrgEx(hdc, 0, 0, NULL);
+            GdiFlush();
+            *outcome = NtUserCallOneParam((DWORD_PTR)&stretch, DRIVER_STRETCH_ROUTINE);
+            offered = TRUE;
+            RestoreDC(hdc, save);
+            SelectObject(stretch.hdcSource, old_bitmap);
+        }
+        if (region)
+            DeleteObject(region);
+        DeleteDC(stretch.hdcSource);
+    }
+    release_blend_bitmap(graphics);
+    return offered;
+}
+
+static BOOL find_visible_area(GpGraphics *graphics, RECT *area)
+{
+    HRGN region = NULL;
+    RECT visible;
+    HDC hdc;
+    int type = ERROR, save;
+
+    if (graphics->image || graphics->alpha_hdc ||
+        (LONGLONG)(area->right - area->left) * (area->bottom - area->top) < DRIVER_MIN_PIXELS ||
+        gdi_transform_acquire(graphics) != Ok)
+        return TRUE;
+    if (gdi_dc_acquire(graphics, &hdc) == Ok)
+    {
+        if (GetObjectType(hdc) == OBJ_ENHMETADC)
+            type = SIMPLEREGION, visible = *area;
+        else if (get_upright_region(graphics, area, &region) == Ok)
+        {
+            save = SaveDC(hdc);
+            ExtSelectClipRgn(hdc, region, RGN_COPY);
+            type = GetClipBox(hdc, &visible);
+            RestoreDC(hdc, save);
+        }
+        if (region)
+            DeleteObject(region);
+        gdi_dc_release(graphics, hdc);
+    }
+    gdi_transform_release(graphics);
+    if (type == SIMPLEREGION || type == COMPLEXREGION)
+        IntersectRect(area, area, &visible);
+    return type != NULLREGION;
+}
+
+static BOOL draw_upright_by_driver(GpGraphics *graphics, GpBitmap *bitmap, const RECT *area, REAL offset,
+    const GpPointF *points, const GpRectF *source, InterpolationMode mode, struct driver_edge *edges, UINT *edge_count)
+{
+    struct driver_axis x, y;
+    RECT from, to, visible, clip, core;
+    ULONG outcome = DRIVER_STRETCH_REFUSED;
+    BOOL blend, screen;
+    UINT kind;
+    HDC hdc;
+
+    if (graphics->image || graphics->alpha_hdc ||
+        (mode != InterpolationModeDefault && mode != InterpolationModeLowQuality && mode != InterpolationModeBilinear) ||
+        (LONGLONG)(area->right - area->left) * (area->bottom - area->top) < DRIVER_MIN_PIXELS)
+        return FALSE;
+    if (!get_whole_rect(points[0].X, points[0].Y, points[1].X, points[2].Y, &to) ||
+        !get_whole_rect(source->X, source->Y, source->X + source->Width, source->Y + source->Height, &from) ||
+        from.left < 0 || from.top < 0 || from.right > bitmap->width || from.bottom > bitmap->height ||
+        !IntersectRect(&visible, &to, area) || !EqualRect(&visible, area))
+        return FALSE;
+    blend = !is_opaque_bitmap(bitmap);
+    if (blend && graphics->compmode == CompositingModeSourceCopy)
+        return FALSE;
+
+    if (gdi_transform_acquire(graphics) != Ok)
+        return FALSE;
+    if (gdi_dc_acquire(graphics, &hdc) == Ok)
+    {
+        if (is_driver_target(hdc, &screen) &&
+            driver_scale_axis(from.left, from.right - from.left, to.left, to.right - to.left,
+                              visible.left, visible.right, offset != 0, !blend, &x) &&
+            driver_scale_axis(from.top, from.bottom - from.top, to.top, to.bottom - to.top,
+                              visible.top, visible.bottom, offset != 0, !blend, &y) &&
+            (LONGLONG)(x.core_end - x.core_start) * (y.core_end - y.core_start) >= DRIVER_MIN_PIXELS &&
+            (LONGLONG)x.src_count * y.src_count <= DRIVER_MAX_SOURCE_PIXELS)
+        {
+            kind = driver_scale_kind(screen, blend, from.right - from.left, from.bottom - from.top,
+                to.right - to.left, to.bottom - to.top, visible.right - visible.left, visible.bottom - visible.top);
+            SetRect(&from, x.src_start, y.src_start, x.src_start + x.src_count, y.src_start + y.src_count);
+            SetRect(&to, x.dst_start, y.dst_start, x.dst_start + x.dst_count, y.dst_start + y.dst_count);
+            SetRect(&clip, x.clip_start, y.clip_start, x.clip_end, y.clip_end);
+            SetRect(&core, x.core_start, y.core_start, x.core_end, y.core_end);
+            *edge_count = driver_scale_edges(area, &clip, &core, edges);
+            if (driver_scale_wanted(kind) && (!blend || driver_smooths_blends(hdc)) &&
+                offer_to_driver(graphics, hdc, bitmap, &from, &to, &clip, blend, &outcome))
+                driver_scale_done(kind, outcome == DRIVER_STRETCH_DRAWN);
+        }
+        gdi_dc_release(graphics, hdc);
+    }
+    gdi_transform_release(graphics);
+    return outcome != DRIVER_STRETCH_REFUSED;
+}
+
 static GpStatus draw_upright_bitmap(GpGraphics *graphics, GpBitmap *bitmap, const struct bitmap_sample *sampling,
     const GpPointF *points, const GpRectF *source, const GpImageAttributes *attributes, InterpolationMode mode)
 {
+    CompositingMode compositing = graphics->compmode;
+    struct driver_edge edges[DRIVER_EDGES];
+    GpStatus stat = Ok;
+    UINT i, count = 0;
     RECT area;
 
     if (!can_scale_upright(points, attributes, mode))
         return NotImplemented;
-    if (!find_upright_area(sampling, &area))
+    if (!find_upright_area(sampling, &area) || !find_visible_area(graphics, &area))
         return Ok;
 
+    if (draw_upright_by_driver(graphics, bitmap, &area, sampling->offset, points, source, mode, edges, &count))
+    {
+        for (i = 0; stat == Ok && i < count; i++)
+        {
+            if (edges[i].solid)
+                graphics->compmode = CompositingModeSourceCopy;
+            stat = draw_upright_area(graphics, bitmap, &edges[i].area, sampling->offset, points, source, attributes, mode);
+            graphics->compmode = compositing;
+        }
+        return stat;
+    }
     return draw_upright_area(graphics, bitmap, &area, sampling->offset, points, source, attributes, mode);
 }
 

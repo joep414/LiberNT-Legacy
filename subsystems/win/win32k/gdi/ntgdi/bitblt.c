@@ -3038,3 +3038,39 @@ NtGdiGetPixel(
     REGION_Delete(prgnExcluded);
     return Color;
 }
+
+ULONG
+IntGdiDriverStretch(_In_ PDRIVER_STRETCH UnsafeStretch)
+{
+    const BLENDFUNCTION Blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    DRIVER_STRETCH Stretch;
+    DRIVER_OFFER Offer;
+    HANDLE hbmSource;
+    BOOL Drawn;
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UnsafeStretch, sizeof(*UnsafeStretch), sizeof(ULONG));
+        Stretch = *UnsafeStretch;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return DRIVER_STRETCH_REFUSED);
+    }
+    _SEH2_END;
+
+    hbmSource = NtGdiGetDCObject(Stretch.hdcSource, GDI_OBJECT_TYPE_BITMAP);
+    if (hbmSource == NULL)
+        return DRIVER_STRETCH_REFUSED;
+
+    IntEngBeginOffer(&Offer, (HSURF)hbmSource);
+    if (Stretch.Blend)
+        Drawn = NtGdiAlphaBlend(Stretch.hdcTarget, Stretch.xTarget, Stretch.yTarget, Stretch.cxTarget, Stretch.cyTarget,
+                                Stretch.hdcSource, Stretch.xSource, Stretch.ySource, Stretch.cxSource, Stretch.cySource,
+                                Blend, NULL);
+    else
+        Drawn = IntGdiStretchBlt(Stretch.hdcTarget, Stretch.xTarget, Stretch.yTarget, Stretch.cxTarget, Stretch.cyTarget,
+                                 Stretch.hdcSource, Stretch.xSource, Stretch.ySource, Stretch.cxSource, Stretch.cySource,
+                                 SRCCOPY, CLR_INVALID, GdiCopyStretch);
+    return IntEngEndOffer(&Offer, Drawn);
+}

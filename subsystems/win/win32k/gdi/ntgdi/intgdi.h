@@ -208,3 +208,6 @@ BOOL FASTCALL IntDrawRoundRect( PDC dc, INT Left, INT Top, INT Right, INT Bottom
 BOOL
 FASTCALL
 IntGdiCopyWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc);
+
+ULONG
+IntGdiDriverStretch(_In_ PDRIVER_STRETCH UnsafeStretch);

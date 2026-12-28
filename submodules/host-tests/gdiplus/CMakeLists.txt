@@ -19,6 +19,10 @@ host_c_test(NAME gdiplus.printer_blend SOURCE t_printer_blend.c SOURCES "${blend
     DEFINES _WINSOCK2API_ _WINSOCKAPI_
     OPTIONS -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare)
 
+host_c_test(NAME gdiplus.driver_scale SOURCE t_driver_scale.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/gdiplus
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m
+    OPTIONS -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers)
+
 set(bitmap "${CMAKE_CURRENT_BINARY_DIR}/blend_bitmap.h")
 host_extract("${bitmap}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/gdiplus/graphics.c"
     FUNCTIONS acquire_blend_bitmap release_blend_bitmap)

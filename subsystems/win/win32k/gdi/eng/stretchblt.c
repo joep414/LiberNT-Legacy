@@ -561,6 +561,9 @@ EngStretchBltROP(
     IN BRUSHOBJ *pbo,
     IN ROP4 Rop4)
 {
+    if (IntEngIsOfferHandedBack(psoSource, prclDest, prclSrc))
+        return TRUE;
+
     return EngStretchBltROPInternal(psoDest,
                                     psoSource,
                                     Mask,
@@ -700,6 +703,7 @@ IntEngStretchBlt(SURFOBJ *psoDest,
     LONG cxSrc, cySrc, cxDest, cyDest;
     BOOLEAN bTopToBottom, bLeftToRight;
     RECTL rclBounds;
+    PDRIVER_OFFER Offer = IntEngGetOffer(psoSource);
 
     DPRINT("Source cx/cy (%d/%d) and Destination cx/cy (%d/%d).\n",
             psoSource->sizlBitmap.cx, psoSource->sizlBitmap.cy, psoDest->sizlBitmap.cx, psoDest->sizlBitmap.cy);
@@ -750,6 +754,9 @@ IntEngStretchBlt(SURFOBJ *psoDest,
         (DestRect->right - DestRect->left) == (SourceRect->right - SourceRect->left) &&
         (DestRect->bottom - DestRect->top) == (SourceRect->bottom - SourceRect->top))
     {
+        if (Offer)
+            return IntEngFinishOffer(Offer, FALSE);
+
         return IntEngBitBlt(psoDest,
                             psoSource,
                             MaskSurf,
@@ -807,6 +814,8 @@ IntEngStretchBlt(SURFOBJ *psoDest,
     {
         if (!UsesSource || IntEngIsRectInSurface(psoSource, SourceRect))
         {
+            if (Offer)
+                IntEngMakeOffer(Offer, psoSource, &OutputRect, &InputRect);
             ret = IntEngDriverStretchBlt(psurfDest,
                                          psoDest,
                                          psoSource,
@@ -823,7 +832,7 @@ IntEngStretchBlt(SURFOBJ *psoDest,
                                          Rop4);
         }
     }
-    else if (UsesSource && psoSource->iType == STYPE_BITMAP)
+    else if (UsesSource && psoSource->iType == STYPE_BITMAP && !Offer)
     {
         /* FIXME: A source reaching outside its surface still goes to the driver here */
         ret = IntEngDriverStretchBlt(CONTAINING_RECORD(psoSource, SURFACE, SurfObj),
@@ -841,6 +850,9 @@ IntEngStretchBlt(SURFOBJ *psoDest,
                                      pbo,
                                      Rop4);
     }
+
+    if (Offer)
+        return IntEngFinishOffer(Offer, ret);
 
     if (! ret)
     {
