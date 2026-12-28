@@ -164,9 +164,8 @@ GradientPutPixel(PGRADIENT_OUT pgo, LONG x, LONG y, ULONG r, ULONG g, ULONG b, U
         pgo->psoOutput, x + pgo->Translate.x, y + pgo->Translate.y, ulColor);
 }
 
-static BOOL
-GradientBegin(PGRADIENT_OUT pgo, INTENG_ENTER_LEAVE *pEnterLeave, SURFOBJ *psoDest,
-              XLATEOBJ *pxlo, RECTL *prclBounds, POINTL *pptlDitherOrg)
+static VOID
+GradientInit(PGRADIENT_OUT pgo, SURFOBJ *psoDest, XLATEOBJ *pxlo, POINTL *pptlDitherOrg)
 {
     SURFACE *psurf = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
 
@@ -184,14 +183,139 @@ GradientBegin(PGRADIENT_OUT pgo, INTENG_ENTER_LEAVE *pEnterLeave, SURFOBJ *psoDe
         pgo->bInverse = TRUE;
     }
 
-    if (!IntEngEnter(pEnterLeave, psoDest, prclBounds, FALSE, &pgo->Translate, &pgo->psoOutput))
-        return FALSE;
-
     pgo->pxlo = pxlo;
     pgo->bAlpha = (psoDest->iBitmapFormat == BMF_32BPP) && psurf->ppal &&
                   (psurf->ppal->flFlags & PAL_BGR) &&
                   !(psurf->ppal->flFlags & PAL_BITFIELDS);
-    return TRUE;
+}
+
+static BOOL
+GradientBegin(PGRADIENT_OUT pgo, INTENG_ENTER_LEAVE *pEnterLeave, SURFOBJ *psoDest,
+              XLATEOBJ *pxlo, RECTL *prclBounds, POINTL *pptlDitherOrg)
+{
+    GradientInit(pgo, psoDest, pxlo, pptlDitherOrg);
+    return IntEngEnter(pEnterLeave, psoDest, prclBounds, FALSE, &pgo->Translate, &pgo->psoOutput);
+}
+
+static VOID
+GradientPutRectPixel(PGRADIENT_OUT pgo, const TRIVERTEX *v, BOOL Horizontal, LONG x, LONG y)
+{
+    ULONGLONG len, pos;
+
+    if (Horizontal)
+    {
+        len = v[1].x - v[0].x;
+        pos = x - v[0].x;
+    }
+    else
+    {
+        len = v[1].y - v[0].y;
+        pos = y - v[0].y;
+    }
+
+    GradientPutPixel(pgo, x, y,
+        (ULONG)((v[0].Red   * (len - pos) + v[1].Red   * pos) / len),
+        (ULONG)((v[0].Green * (len - pos) + v[1].Green * pos) / len),
+        (ULONG)((v[0].Blue  * (len - pos) + v[1].Blue  * pos) / len),
+        (ULONG)((v[0].Alpha * (len - pos) + v[1].Alpha * pos) / len));
+}
+
+static VOID
+GradientFillArea(PGRADIENT_OUT pgo, const TRIVERTEX *v, BOOL Horizontal, const RECTL *prcl)
+{
+    ULONG cBits = BitsPerFormat(pgo->psoOutput->iBitmapFormat);
+    ULONG cPeriod = pgo->bInverse ? 16 : (pgo->psoOutput->iBitmapFormat == BMF_16BPP ? 4 : 1);
+    ULONG cx = prcl->right - prcl->left;
+    ULONG cy = prcl->bottom - prcl->top;
+    ULONG cRows = Horizontal ? min(cPeriod, cy) : 1;
+    ULONG cjRow = WIDTH_BYTES_ALIGN32(cx, cBits);
+    ULONG cjLine = cx * cBits / 8;
+    ULONG cjDone, iRow;
+    GRADIENT_OUT goRow;
+    SURFOBJ soRow;
+    PBYTE pjRows = NULL, pjRow, pjDest;
+    LONG x, y;
+
+    if (cBits >= 8 && cx > cPeriod && cy > cRows)
+        pjRows = EngAllocMem(0, cjRow * cRows, GDITAG_TEMP);
+
+    if (!pjRows)
+    {
+        for (y = prcl->top; y < prcl->bottom; y++)
+        {
+            for (x = prcl->left; x < prcl->right; x++)
+                GradientPutRectPixel(pgo, v, Horizontal, x, y);
+        }
+        return;
+    }
+
+    soRow = *pgo->psoOutput;
+    soRow.sizlBitmap.cx = cx;
+    soRow.sizlBitmap.cy = cRows;
+    soRow.pvBits = soRow.pvScan0 = pjRows;
+    soRow.lDelta = cjRow;
+    goRow = *pgo;
+    goRow.psoOutput = &soRow;
+    goRow.Translate.x = -prcl->left;
+
+    pjDest = (PBYTE)pgo->psoOutput->pvScan0 +
+             (prcl->top + pgo->Translate.y) * pgo->psoOutput->lDelta +
+             (LONG)((prcl->left + pgo->Translate.x) * (LONG)cBits / 8);
+
+    for (y = prcl->top; y < prcl->bottom; y++)
+    {
+        iRow = Horizontal ? (ULONG)(y - prcl->top) % cPeriod : 0;
+        pjRow = pjRows + iRow * cjRow;
+        goRow.Translate.y = (LONG)iRow - y;
+
+        if (!Horizontal)
+        {
+            for (x = prcl->left; x < prcl->left + (LONG)cPeriod; x++)
+                GradientPutRectPixel(&goRow, v, FALSE, x, y);
+            for (cjDone = cPeriod * cBits / 8; cjDone < cjLine; cjDone *= 2)
+                RtlCopyMemory(pjRow + cjDone, pjRow, min(cjDone, cjLine - cjDone));
+        }
+        else if ((ULONG)(y - prcl->top) < cRows)
+        {
+            for (x = prcl->left; x < prcl->right; x++)
+                GradientPutRectPixel(&goRow, v, TRUE, x, y);
+        }
+
+        RtlCopyMemory(pjDest, pjRow, cjLine);
+        pjDest += pgo->psoOutput->lDelta;
+    }
+
+    EngFreeMem(pjRows);
+}
+
+static BOOL
+GradientFillDeviceRect(PGRADIENT_OUT pgo, SURFOBJ *psoDest, CLIPOBJ *pco, const TRIVERTEX *v,
+                       BOOL Horizontal, RECTL *prclBounds)
+{
+    SURFACE *psurfDest = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
+    SURFACE *psurfTemp;
+    POINTL ptlSource = { 0, 0 };
+    BOOL Ret;
+
+    if (!(psurfDest->flags & HOOK_COPYBITS))
+        return FALSE;
+
+    psurfTemp = SURFACE_AllocSurface(STYPE_BITMAP,
+                                     prclBounds->right - prclBounds->left,
+                                     prclBounds->bottom - prclBounds->top,
+                                     psoDest->iBitmapFormat,
+                                     0, 0, 0, NULL);
+    if (!psurfTemp)
+        return FALSE;
+
+    pgo->psoOutput = &psurfTemp->SurfObj;
+    pgo->Translate.x = -prclBounds->left;
+    pgo->Translate.y = -prclBounds->top;
+    GradientFillArea(pgo, v, Horizontal, prclBounds);
+    Ret = EngCopyBits(psoDest, &psurfTemp->SurfObj, pco, NULL, prclBounds, &ptlSource);
+
+    GDIOBJ_vDeleteObject(&psurfTemp->BaseObject);
+    return Ret;
 }
 
 static LONG
@@ -224,8 +348,6 @@ IntEngGradientFillRect(
     RECTL rcBounds, rcFill;
     BOOL EnumMore;
     ULONG i, i0, i1;
-    LONG x, y;
-    ULONGLONG len, pos;
 
     i0 = gRect->UpperLeft;
     i1 = gRect->LowerRight;
@@ -247,7 +369,6 @@ IntEngGradientFillRect(
         rcBounds.right = v[1].x;
         rcBounds.top = min(v[0].y, v[1].y);
         rcBounds.bottom = max(v[0].y, v[1].y);
-        len = v[1].x - v[0].x;
     }
     else
     {
@@ -255,11 +376,23 @@ IntEngGradientFillRect(
         rcBounds.right = max(v[0].x, v[1].x);
         rcBounds.top = v[0].y;
         rcBounds.bottom = v[1].y;
-        len = v[1].y - v[0].y;
     }
 
-    if (rcBounds.left >= rcBounds.right || rcBounds.top >= rcBounds.bottom || !len)
+    if (!RECTL_bIntersectRect(&rcBounds, &rcBounds, &pco->rclBounds))
         return TRUE;
+
+    rcFill.left = 0;
+    rcFill.top = 0;
+    rcFill.right = psoDest->sizlBitmap.cx;
+    rcFill.bottom = psoDest->sizlBitmap.cy;
+    if (!RECTL_bIntersectRect(&rcBounds, &rcBounds, &rcFill))
+        return TRUE;
+
+    if (psoDest->iType != STYPE_BITMAP && (!psoDest->pvScan0 || !psoDest->lDelta))
+    {
+        GradientInit(&go, psoDest, pxlo, pptlDitherOrg);
+        return GradientFillDeviceRect(&go, psoDest, pco, v, Horizontal, &rcBounds);
+    }
 
     if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds, pptlDitherOrg))
         return FALSE;
@@ -273,18 +406,7 @@ IntEngGradientFillRect(
             if (!RECTL_bIntersectRect(&rcFill, &RectEnum.arcl[i], &rcBounds))
                 continue;
 
-            for (y = rcFill.top; y < rcFill.bottom; y++)
-            {
-                for (x = rcFill.left; x < rcFill.right; x++)
-                {
-                    pos = Horizontal ? (ULONGLONG)(x - v[0].x) : (ULONGLONG)(y - v[0].y);
-                    GradientPutPixel(&go, x, y,
-                        (ULONG)((v[0].Red   * (len - pos) + v[1].Red   * pos) / len),
-                        (ULONG)((v[0].Green * (len - pos) + v[1].Green * pos) / len),
-                        (ULONG)((v[0].Blue  * (len - pos) + v[1].Blue  * pos) / len),
-                        (ULONG)((v[0].Alpha * (len - pos) + v[1].Alpha * pos) / len));
-                }
-            }
+            GradientFillArea(&go, v, Horizontal, &rcFill);
         }
     }
     while (EnumMore);
