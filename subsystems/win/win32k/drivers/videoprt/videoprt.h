@@ -354,12 +354,6 @@ extern KMUTEX VideoPortInt10Mutex;
 extern KSPIN_LOCK HwResetAdaptersLock;
 extern LIST_ENTRY HwResetAdaptersList;
 
-VOID FASTCALL
-IntAttachToCSRSS(PKPROCESS *CallingProcess, PKAPC_STATE ApcState);
-
-VOID FASTCALL
-IntDetachFromCSRSS(PKPROCESS *CallingProcess, PKAPC_STATE ApcState);
-
 NTSTATUS NTAPI
 IntVideoPortCreateAdapterDeviceObject(
    _In_ PDRIVER_OBJECT DriverObject,
@@ -390,10 +384,6 @@ IntVideoPortEnumerateChildren(
     IN PIRP Irp);
 
 /* int10.c */
-
-NTSTATUS
-NTAPI
-IntInitializeVideoAddressSpace(VOID);
 
 VP_STATUS NTAPI
 IntInt10AllocateBuffer(

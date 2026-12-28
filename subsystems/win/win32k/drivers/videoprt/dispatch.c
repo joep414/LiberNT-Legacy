@@ -928,18 +928,6 @@ IntVideoPortDispatchOpen(
         CsrProcess = (PKPROCESS)PsGetCurrentProcess();
         ObReferenceObject(CsrProcess);
         INFO_(VIDEOPRT, "CsrProcess 0x%p\n", CsrProcess);
-
-        Status = IntInitializeVideoAddressSpace();
-        if (!NT_SUCCESS(Status))
-        {
-            ERR_(VIDEOPRT, "IntInitializeVideoAddressSpace() failed: 0x%lx\n", Status);
-            ObDereferenceObject(CsrProcess);
-            CsrProcess = NULL;
-            Irp->IoStatus.Status = Status;
-            Irp->IoStatus.Information = 0;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Status;
-        }
     }
 
     DriverExtension = DeviceExtension->DriverExtension;

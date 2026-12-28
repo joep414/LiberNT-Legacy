@@ -11,14 +11,6 @@
 
 #include "videoprt.h"
 
-NTSTATUS
-NTAPI
-IntInitializeVideoAddressSpace(VOID)
-{
-    /* No BIOS real-mode address space exists on this architecture. */
-    return STATUS_SUCCESS;
-}
-
 VP_STATUS
 NTAPI
 IntInt10AllocateBuffer(

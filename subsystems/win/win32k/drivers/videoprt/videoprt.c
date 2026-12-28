@@ -980,32 +980,6 @@ Failure:
 
 VOID
 FASTCALL
-IntAttachToCSRSS(
-    PKPROCESS *CallingProcess,
-    PKAPC_STATE ApcState)
-{
-    ASSERT(CsrProcess != NULL);
-    *CallingProcess = (PKPROCESS)PsGetCurrentProcess();
-    if (*CallingProcess != CsrProcess)
-    {
-        KeStackAttachProcess(CsrProcess, ApcState);
-    }
-}
-
-VOID
-FASTCALL
-IntDetachFromCSRSS(
-    PKPROCESS *CallingProcess,
-    PKAPC_STATE ApcState)
-{
-    if (*CallingProcess != CsrProcess)
-    {
-        KeUnstackDetachProcess(ApcState);
-    }
-}
-
-VOID
-FASTCALL
 IntLoadRegistryParameters(VOID)
 {
     NTSTATUS Status;
@@ -1686,8 +1660,6 @@ VideoPortGetRomImage(
 {
     static PVOID RomImageBuffer = NULL;
     PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension;
-    PKPROCESS CallingProcess;
-    KAPC_STATE ApcState;
     VP_ROM_SOURCE Source;
 
     PAGED_CODE();
@@ -1722,10 +1694,8 @@ VideoPortGetRomImage(
         }
 
         ASSERT(Source == VpRomFromShadow);
-        IntAttachToCSRSS(&CallingProcess, &ApcState);
-        RtlCopyMemory(RomImageBuffer, (PUCHAR)0xC0000, min(Length, 0x10000));
-        IntDetachFromCSRSS(&CallingProcess, &ApcState);
-        return RomImageBuffer;
+        if (IntInt10ReadMemory(NULL, 0xC000, 0, RomImageBuffer, min(Length, 0x10000)) == NO_ERROR)
+            return RomImageBuffer;
     }
 
     WARN_(VIDEOPRT, "No ROM image of 0x%lx bytes for the adapter\n", Length);

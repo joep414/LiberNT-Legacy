@@ -446,6 +446,7 @@ x86BiosCall(
     EmulatorContext.GeneralRegs[FAST486_REG_EDX].Long = Registers->Edx;
     EmulatorContext.GeneralRegs[FAST486_REG_ESI].Long = Registers->Esi;
     EmulatorContext.GeneralRegs[FAST486_REG_EDI].Long = Registers->Edi;
+    EmulatorContext.GeneralRegs[FAST486_REG_EBP].Long = Registers->Ebp;
 
     /* Initialize segment registers */
     Fast486SetSegment(&EmulatorContext, FAST486_REG_DS, Registers->SegDs);
@@ -500,6 +501,7 @@ x86BiosCall(
     Registers->Edx = EmulatorContext.GeneralRegs[FAST486_REG_EDX].Long;
     Registers->Esi = EmulatorContext.GeneralRegs[FAST486_REG_ESI].Long;
     Registers->Edi = EmulatorContext.GeneralRegs[FAST486_REG_EDI].Long;
+    Registers->Ebp = EmulatorContext.GeneralRegs[FAST486_REG_EBP].Long;
     Registers->SegDs = EmulatorContext.SegmentRegs[FAST486_REG_DS].Selector;
     Registers->SegEs = EmulatorContext.SegmentRegs[FAST486_REG_ES].Selector;
 

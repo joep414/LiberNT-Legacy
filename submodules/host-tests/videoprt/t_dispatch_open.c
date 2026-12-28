@@ -14,7 +14,7 @@ KSPIN_LOCK HwResetAdaptersLock;
 
 static KPROCESS Process;
 static LONG ProcessReferences;
-static BOOLEAN NoHardware, AddressSpaceFails;
+static BOOLEAN NoHardware;
 static ULONG Completed;
 static ULONG Initializations;
 static ULONG Enumerations;
@@ -56,11 +56,6 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 {
     HOST_CHECK(Object == &Process);
     return --ProcessReferences;
-}
-
-NTSTATUS NTAPI IntInitializeVideoAddressSpace(VOID)
-{
-    return AddressSpaceFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
@@ -169,13 +164,6 @@ int main(void)
     NoHardware = FALSE;
     HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL, "an open whose hardware does not initialize gives 0x%08x", Status);
     HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "an adapter whose hardware does not initialize is not opened");
-
-    AddressSpaceFails = TRUE;
-    Status = Open("no address space", TRUE, VpAdapterStarted);
-    AddressSpaceFails = FALSE;
-    HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL, "an open without a video address space gives 0x%08x", Status);
-    HOST_CHECK_MSG(CsrProcess == NULL && ProcessReferences == 0, "a failed address space releases the process");
-    HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "an adapter without a video address space is not opened");
 
     InitializeListHead(&HwResetAdaptersList);
     Status = Open("first", TRUE, VpAdapterStarted);
