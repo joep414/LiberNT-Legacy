@@ -352,7 +352,14 @@ DC_vInitDc(
     pdc->dcattr.hColorSpace = hStockColorSpace;
 	pdc->dclevel.pColorSpace = NULL; // FIXME
     pdc->pClrxFormLnk = NULL;
-//	pdc->dclevel.ca =
+    RtlZeroMemory(&pdc->dclevel.ca, sizeof(pdc->dclevel.ca));
+    pdc->dclevel.ca.caSize = sizeof(pdc->dclevel.ca);
+    pdc->dclevel.ca.caIlluminantIndex = ILLUMINANT_DEVICE_DEFAULT;
+    pdc->dclevel.ca.caRedGamma = 10000;
+    pdc->dclevel.ca.caGreenGamma = 10000;
+    pdc->dclevel.ca.caBlueGamma = 10000;
+    pdc->dclevel.ca.caReferenceBlack = REFERENCE_BLACK_MIN;
+    pdc->dclevel.ca.caReferenceWhite = REFERENCE_WHITE_MAX;
 
 	/* Setup font data */
     pdc->hlfntCur = NULL; // FIXME: 2f0a0cf8
