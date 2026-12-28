@@ -717,6 +717,7 @@ NtGdiSetBitmapBits(
 
     if (!DEVBMP_bReleaseBits(psurf, psurfBits, TRUE, ppdevLocked))
         ret = 0;
+    SURFACE_vMarkChanged(psurf);
     SURFACE_ShareUnlockSurface(psurf);
 
     return ret;

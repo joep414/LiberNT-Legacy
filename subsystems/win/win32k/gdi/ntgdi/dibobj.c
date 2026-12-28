@@ -431,6 +431,7 @@ IntSetDIBits(
             result = ScanLines;
     }
 
+    SURFACE_vMarkChanged(psurfDst);
     DEVBMP_vUnlockBitmap(ppdevLocked);
 
     EXLATEOBJ_vCleanup(&exlo);

@@ -743,6 +743,9 @@ DC_vFinishBlitInternal(PDC pdc1, PDC pdc2, BOOL WriteDest)
 {
     HSEMAPHORE hsem;
 
+    if (WriteDest && pdc1->dclevel.pSurface)
+        SURFACE_vRenumber(pdc1->dclevel.pSurface);
+
     /* The first DC is the destination. Reading a redirected source (for
      * example GetPixel or a capture into a memory DC) does not change that
      * window and must not wake the compositor.

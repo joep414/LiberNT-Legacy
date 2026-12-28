@@ -167,6 +167,24 @@ SURFACE_vSetPalette(
     *(PVOID*)&psurf->ppal = ppal;
 }
 
+extern LONG giUniqueSurface;
+
+FORCEINLINE
+VOID
+SURFACE_vRenumber(
+    _Inout_ PSURFACE psurf)
+{
+    psurf->SurfObj.iUniq = InterlockedIncrement(&giUniqueSurface);
+}
+
+FORCEINLINE
+VOID
+SURFACE_vMarkChanged(
+    _Inout_ PSURFACE psurf)
+{
+    SURFACE_vRenumber(psurf);
+}
+
 struct _PDEVOBJ;
 
 BOOLEAN
