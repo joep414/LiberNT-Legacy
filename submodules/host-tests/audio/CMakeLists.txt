@@ -25,6 +25,8 @@ host_c_test(NAME audio.capture_engine_idle SOURCE t_capture_engine_idle.c COMPON
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 host_c_test(NAME audio.dsound_resample SOURCE t_dsound_resample.c COMPONENT dsound
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m)
+host_c_test(NAME audio.dsound_stereo_mix SOURCE t_dsound_stereo_mix.c COMPONENT dsound
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m)
 foreach(ENGINE_TEST capture_shared_format render_slot_bounds)
     host_c_test(NAME audio.${ENGINE_TEST} SOURCE t_${ENGINE_TEST}.c COMPONENT audioses
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m)

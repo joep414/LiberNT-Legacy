@@ -639,6 +639,76 @@ static void resample_linear(DWORD freq_adjust_num, DWORD freq_adjust_den, DWORD 
     }
 }
 
+static BOOL get_volumes(const IDirectSoundBufferImpl *dsb, UINT channels, float *vols)
+{
+    UINT i;
+
+    if ((!(dsb->dsbd.dwFlags & DSBCAPS_CTRLPAN) || (dsb->volpan.lPan == 0)) &&
+        (!(dsb->dsbd.dwFlags & DSBCAPS_CTRLVOLUME) || (dsb->volpan.lVolume == 0)) &&
+         !(dsb->dsbd.dwFlags & DSBCAPS_CTRL3D))
+        return FALSE;
+
+    for (i = 0; i < channels; ++i)
+        vols[i] = dsb->volpan.dwTotalAmpFactor[i] / ((float)0xFFFF);
+    return TRUE;
+}
+
+/* Calls for each sample and a pass each for volume and mixing take most of a CPU without SSE once several sounds play. */
+static BOOL can_mix_stereo(IDirectSoundBufferImpl *dsb)
+{
+    return use_linear_resampler() && dsb->device->pwfx->nChannels == 2 && !dsb->num_filters &&
+            dsb->put_aux == putieee32 && (dsb->put == put_mono2stereo ||
+            (dsb->put == putieee32 && dsb->mix_channels == 2)) && secondarybuffer_is_audible(dsb);
+}
+
+/* Resamples as resample_linear() does. The right channel is right_offset samples after the left one, 0 for mono. */
+static void mix_stereo(const IDirectSoundBufferImpl *dsb, DWORD freq_acc_start, UINT required_input, UINT count,
+        const float *input, UINT right_offset, float *mix_buffer)
+{
+    LONG64 ipos_num = ((LONG64)freq_acc_start << FREQ_ADJUST_SHIFT) / dsb->freqAdjustDen;
+    LONG64 ipos_num_step = ((LONG64)dsb->freqAdjustNum << FREQ_ADJUST_SHIFT) / dsb->freqAdjustDen;
+    float vols[2] = {1.0f, 1.0f};
+    float left_vol, right_vol;
+    UINT i;
+
+    get_volumes(dsb, 2, vols);
+    left_vol = vols[0];
+    right_vol = vols[1];
+
+    if (dsb->freqAdjustNum == dsb->freqAdjustDen) {
+        for (i = 0; i < count; ++i) {
+            mix_buffer[i * 2] += input[i] * left_vol;
+            mix_buffer[i * 2 + 1] += input[right_offset + i] * right_vol;
+        }
+        return;
+    }
+
+    assert(count);
+    assert(((ipos_num + (count - 1) * ipos_num_step) >> FREQ_ADJUST_SHIFT) + 1 < required_input);
+
+    if (!right_offset) {
+        for (i = 0; i < count; ++i) {
+            const float *cache = &input[(UINT)(ipos_num >> FREQ_ADJUST_SHIFT)];
+            float value = cache[0] + (cache[1] - cache[0]) * FIXED_0_32_TO_FLOAT((DWORD)ipos_num);
+
+            mix_buffer[i * 2] += value * left_vol;
+            mix_buffer[i * 2 + 1] += value * right_vol;
+            ipos_num += ipos_num_step;
+        }
+        return;
+    }
+
+    for (i = 0; i < count; ++i) {
+        const float *left = &input[(UINT)(ipos_num >> FREQ_ADJUST_SHIFT)];
+        const float *right = left + right_offset;
+        float rem = FIXED_0_32_TO_FLOAT((DWORD)ipos_num);
+
+        mix_buffer[i * 2] += (left[0] + (left[1] - left[0]) * rem) * left_vol;
+        mix_buffer[i * 2 + 1] += (right[0] + (right[1] - right[0]) * rem) * right_vol;
+        ipos_num += ipos_num_step;
+    }
+}
+
 /**
  * Note that this function will overwrite up to FIR_WIDTH - 1 frames before and
  * after output[].
@@ -676,7 +746,7 @@ static void resample(DWORD freq_adjust_num, DWORD freq_adjust_den, DWORD freq_ac
     }
 }
 
-static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum)
+static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum, float *mix_buffer)
 {
     UINT i, channel;
     UINT istride = dsb->pwfx->nBlockAlign;
@@ -739,6 +809,12 @@ static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, DWORD *f
                     intermediate + channel * required_input + committed_samples);
     }
 
+    if (mix_buffer) {
+        mix_stereo(dsb, freqAcc_start, required_input, count, intermediate,
+                channels == 2 ? required_input : 0, mix_buffer);
+        return max_ipos;
+    }
+
     for (channel = 0; channel < channels; channel++)
         resample(dsb->freqAdjustNum, dsb->freqAdjustDen, freqAcc_start, dsb->firgain,
                 required_input, count, intermediate + channel * required_input,
@@ -751,7 +827,7 @@ static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, DWORD *f
     return max_ipos;
 }
 
-static UINT cp_fields_noresample(IDirectSoundBufferImpl *dsb, UINT count)
+static UINT cp_fields_noresample(IDirectSoundBufferImpl *dsb, UINT count, float *mix_buffer)
 {
     UINT istride = dsb->pwfx->nBlockAlign;
     UINT ostride = dsb->device->pwfx->nChannels * sizeof(float);
@@ -790,6 +866,11 @@ static UINT cp_fields_noresample(IDirectSoundBufferImpl *dsb, UINT count)
                     count - committed_samples, intermediate + channel * count + committed_samples);
     }
 
+    if (mix_buffer) {
+        mix_stereo(dsb, 0, count, count, intermediate, dsb->mix_channels == 2 ? count : 0, mix_buffer);
+        return count;
+    }
+
     for (i = 0; i < count; i++)
         for (channel = 0; channel < dsb->mix_channels; channel++)
             dsb->put(dsb, i * ostride, channel, intermediate[channel * count + i]);
@@ -797,14 +878,14 @@ static UINT cp_fields_noresample(IDirectSoundBufferImpl *dsb, UINT count)
     return count;
 }
 
-static void cp_fields(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum)
+static void cp_fields(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum, float *mix_buffer)
 {
     DWORD ipos, adv;
 
     if (dsb->freqAdjustNum == dsb->freqAdjustDen)
-        adv = cp_fields_noresample(dsb, count); /* *freqAccNum is unmodified */
+        adv = cp_fields_noresample(dsb, count, mix_buffer); /* *freqAccNum is unmodified */
     else
-        adv = cp_fields_resample(dsb, count, freqAccNum);
+        adv = cp_fields_resample(dsb, count, freqAccNum, mix_buffer);
 
     ipos = dsb->sec_mixpos + adv * dsb->pwfx->nBlockAlign;
     if (ipos >= dsb->buflen) {
@@ -867,7 +948,7 @@ static void DSOUND_MixToTemporary(IDirectSoundBufferImpl *dsb, DWORD frames)
 	if(dsb->put_aux == putieee32_sum)
 		memset(dsb->device->tmp_buffer, 0, dsb->device->tmp_buffer_len);
 
-	cp_fields(dsb, frames, &dsb->freqAccNum);
+	cp_fields(dsb, frames, &dsb->freqAccNum, NULL);
 
 	if (size_bytes > 0) {
 		for (i = 0; i < dsb->num_filters; i++) {
@@ -892,19 +973,14 @@ static void DSOUND_MixerVol(const IDirectSoundBufferImpl *dsb, INT frames)
 	TRACE("left = %lx, right = %lx\n", dsb->volpan.dwTotalAmpFactor[0],
 		dsb->volpan.dwTotalAmpFactor[1]);
 
-	if ((!(dsb->dsbd.dwFlags & DSBCAPS_CTRLPAN) || (dsb->volpan.lPan == 0)) &&
-	    (!(dsb->dsbd.dwFlags & DSBCAPS_CTRLVOLUME) || (dsb->volpan.lVolume == 0)) &&
-	     !(dsb->dsbd.dwFlags & DSBCAPS_CTRL3D))
-		return; /* Nothing to do */
-
 	if (channels > DS_MAX_CHANNELS)
 	{
 		FIXME("There is no support for %u channels\n", channels);
 		return;
 	}
 
-	for (i = 0; i < channels; ++i)
-		vols[i] = dsb->volpan.dwTotalAmpFactor[i] / ((float)0xFFFF);
+	if (!get_volumes(dsb, channels, vols))
+		return; /* Nothing to do */
 
 	for(i = 0; i < frames; ++i){
 		for(chan = 0; chan < channels; ++chan){
@@ -935,14 +1011,18 @@ static DWORD DSOUND_MixInBuffer(IDirectSoundBufferImpl *dsb, float *mix_buffer, 
 
 	/* Resample buffer to temporary buffer specifically allocated for this purpose, if needed */
 	oldpos = dsb->sec_mixpos;
-	DSOUND_MixToTemporary(dsb, frames);
-	ibuf = dsb->device->tmp_buffer;
+	if (can_mix_stereo(dsb)) {
+		cp_fields(dsb, frames, &dsb->freqAccNum, mix_buffer);
+	} else {
+		DSOUND_MixToTemporary(dsb, frames);
+		ibuf = dsb->device->tmp_buffer;
 
-	if (secondarybuffer_is_audible(dsb)) {
-		/* Apply volume if needed */
-		DSOUND_MixerVol(dsb, frames);
+		if (secondarybuffer_is_audible(dsb)) {
+			/* Apply volume if needed */
+			DSOUND_MixerVol(dsb, frames);
 
-		mixieee32(ibuf, mix_buffer, frames * dsb->device->pwfx->nChannels);
+			mixieee32(ibuf, mix_buffer, frames * dsb->device->pwfx->nChannels);
+		}
 	}
 
 	/* check for notification positions */

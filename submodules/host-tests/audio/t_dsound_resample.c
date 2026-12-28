@@ -92,7 +92,7 @@ static void TestLinear(DWORD SourceRate, DWORD DeviceRate)
     for (Chunk = 0; Chunk < CHUNKS; ++Chunk)
     {
         Fetched = 0;
-        cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum);
+        cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum, NULL);
         HOST_CHECK(Fetched <= Needed * CHANNELS);
         for (Index = 0; Index < CHUNK; ++Index)
         {
@@ -114,7 +114,7 @@ static void TestStep(void)
     Start(44100, 48000);
     for (Index = 0; Index < FRAMES; ++Index)
         Source[Index][0] = Source[Index][1] = Index < 100 ? 0.0f : 1.0f;
-    cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum);
+    cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum, NULL);
     for (Index = 0; Index < CHUNK; ++Index)
     {
         HOST_CHECK(Output[Index][0] >= 0.0f);
@@ -135,7 +135,7 @@ static void TestFilter(void)
     Start(44100, 48000);
     for (Index = 0; Index < FRAMES; ++Index)
         Input[Index] = Source[Index][0] = Source[Index][1] = (float)((Index * 7919) % 2001) / 1000.0f - 1.0f;
-    cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum);
+    cp_fields(&Buffer, CHUNK, &Buffer.freqAccNum, NULL);
     upsample_sse(0, Step, 0.0f, FIXED_0_32_TO_FLOAT(Step << FIR_STEP_SHIFT), CHUNK, Input, Expected);
     for (Index = 0; Index < CHUNK; ++Index)
     {
