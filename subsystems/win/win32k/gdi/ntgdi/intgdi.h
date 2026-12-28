@@ -111,6 +111,27 @@ SynchronizeDriver(
 
 VOID
 FASTCALL
+HoldDriverSynchronization(VOID);
+
+VOID
+FASTCALL
+HoldDriverUntilPainted(VOID);
+
+VOID
+FASTCALL
+AwaitDriverPaint(VOID);
+
+BOOLEAN
+FASTCALL
+IsDriverPainted(
+    _In_ BOOLEAN OneMore);
+
+VOID
+FASTCALL
+ReleaseDriverSynchronization(VOID);
+
+VOID
+FASTCALL
 GreLockDisplayArea(
     _In_ PMDEVOBJ pmdev,
     _In_opt_ PRECTL prcl);

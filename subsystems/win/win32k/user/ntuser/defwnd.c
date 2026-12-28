@@ -1485,6 +1485,8 @@ IntDefWindowProc(
              }
              GreDeleteObject(hRgn);
          }
+         if (IsDriverPainted(TRUE))
+            co_IntShowPainted();
          return 0;
       }
 

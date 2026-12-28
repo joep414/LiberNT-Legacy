@@ -127,6 +127,14 @@ IntValidateParents(PWND Child, BOOL Recurse)
    return Ret;
 }
 
+VOID FASTCALL
+co_IntShowPainted(VOID)
+{
+   UserLeaveCo();
+   ReleaseDriverSynchronization();
+   UserEnterCo();
+}
+
 /*
   Synchronize painting to the top-level windows of other threads.
 */
@@ -151,6 +159,7 @@ IntSendSyncPaint(PWND Wnd, ULONG Flags)
        * message. Use it as the queue invariant instead of walking another
        * thread's sent-message list for every repaint request. */
       Wnd->state |= WNDS_SYNCPAINTPENDING;
+      AwaitDriverPaint();
       co_IntSendMessageNoWait(UserHMGetHandle(Wnd), WM_SYNCPAINT, Flags, 0);
    }
 

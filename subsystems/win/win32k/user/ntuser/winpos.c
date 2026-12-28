@@ -3010,6 +3010,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
             RECTL DisplayAreaRect;
 
             RECTL_bUnionRect(&DisplayAreaRect, &OldWindowRect, &NewWindowRect);
+            HoldDriverUntilPainted();
             WinPosCopyWindowBits(Window, CopyRgn, &CopyRect, &DisplayAreaRect,
                                  OldWindowRect.left - NewWindowRect.left + ClientShiftX,
                                  OldWindowRect.top - NewWindowRect.top + ClientShiftY, SizeStepScreen);
@@ -3460,6 +3461,9 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
             co_WinPosBatchSyncPaint(Entry);
       }
    }
+
+   if (IsDriverPainted(FALSE))
+      co_IntShowPainted();
 
    for (i = 0; i < Batch->Count; i++)
    {

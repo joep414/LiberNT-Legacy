@@ -716,6 +716,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     /* The exposed-region update below owns erasure for this
                      * move. Do not synchronously erase and paint once inside
                      * SetWindowPos and then repeat it in UpdateThreadWindows. */
+                    if (!bRedirectedMove)
+                       HoldDriverSynchronization();
                     if (co_WinPosSetWindowPos(pwnd,
                                               NULL,
                                               newRect.left,
@@ -752,6 +754,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                        UpdateThreadWindows(UserGetDesktopWindow()->spwndChild, pti, hrgnOrig);
                        if (hrgnOrig)
                           co_IntWaitForExposedPaint(hrgnOrig);
+
+                       co_IntShowPainted();
                     }
 
                     if (hrgnOrig) GreDeleteObject(hrgnOrig);

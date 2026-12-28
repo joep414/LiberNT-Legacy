@@ -36,6 +36,26 @@ DoDeviceSync(
         Device->DriverFunctions.Synchronize(Surface->dhpdev, Rect);
 }
 
+#define DRIVER_HOLD_TIMEOUT 100
+
+enum { DRIVER_NOT_HELD, DRIVER_HELD_UNTIL_PAINTED, DRIVER_HELD };
+
+static volatile LONG gDriverHeld;
+static volatile ULONG gDriverHeldSince;
+static ULONG gDriverPaintsAwaited;
+
+static ULONG
+DriverHoldTime(VOID)
+{
+    return (ULONG)(KeQueryInterruptTime() / 10000);
+}
+
+static BOOLEAN
+IsDriverSynchronizationHeld(VOID)
+{
+    return gDriverHeld != DRIVER_NOT_HELD && DriverHoldTime() - gDriverHeldSince < DRIVER_HOLD_TIMEOUT;
+}
+
 static
 VOID
 SynchronizeDevice(
@@ -58,7 +78,7 @@ SynchronizeDevice(
     {
         EngAcquireSemaphore(Device->hsemDevLock);
     }
-    if (!(Device->flFlags & PDEV_DISABLED) && Device->pSurface != NULL)
+    if (!IsDriverSynchronizationHeld() && !(Device->flFlags & PDEV_DISABLED) && Device->pSurface != NULL)
         DoDeviceSync(&Device->pSurface->SurfObj, NULL, Event);
     EngReleaseSemaphore(Device->hsemDevLock);
 }
@@ -91,6 +111,55 @@ SynchronizeDriver(FLONG Flags)
         SynchronizeDevice(Device, Flags, Event);
         PDEVOBJ_vRelease(Device);
     }
+}
+
+VOID
+FASTCALL
+HoldDriverSynchronization(VOID)
+{
+    gDriverHeldSince = DriverHoldTime();
+    InterlockedExchange(&gDriverHeld, DRIVER_HELD);
+}
+
+VOID
+FASTCALL
+HoldDriverUntilPainted(VOID)
+{
+    if (gDriverHeld == DRIVER_HELD || IsDriverSynchronizationHeld())
+        return;
+
+    gDriverPaintsAwaited = 0;
+    gDriverHeldSince = DriverHoldTime();
+    InterlockedExchange(&gDriverHeld, DRIVER_HELD_UNTIL_PAINTED);
+}
+
+VOID
+FASTCALL
+AwaitDriverPaint(VOID)
+{
+    if (gDriverHeld == DRIVER_HELD_UNTIL_PAINTED)
+        gDriverPaintsAwaited++;
+}
+
+BOOLEAN
+FASTCALL
+IsDriverPainted(
+    _In_ BOOLEAN OneMore)
+{
+    if (gDriverHeld != DRIVER_HELD_UNTIL_PAINTED)
+        return FALSE;
+
+    if (OneMore && gDriverPaintsAwaited != 0)
+        gDriverPaintsAwaited--;
+    return gDriverPaintsAwaited == 0;
+}
+
+VOID
+FASTCALL
+ReleaseDriverSynchronization(VOID)
+{
+    if (InterlockedExchange(&gDriverHeld, DRIVER_NOT_HELD) != DRIVER_NOT_HELD)
+        SynchronizeDriver(GCAPS2_SYNCFLUSH);
 }
 
 static BOOL
