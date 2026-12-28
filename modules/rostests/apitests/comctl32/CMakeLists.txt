@@ -21,6 +21,7 @@ list(APPEND SOURCE
     ListViewDoubleBuffer.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c
+    ListViewEraseNow.c
     ListViewFirstPaint.c
     ListViewFocusCues.c
     StatusBarHeight.c

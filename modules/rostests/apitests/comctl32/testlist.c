@@ -22,6 +22,7 @@ extern void func_ListViewActivate(void);
 extern void func_ListViewDoubleBuffer(void);
 extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
+extern void func_ListViewEraseNow(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
@@ -95,6 +96,7 @@ const struct test winetest_testlist[] =
     { "ListViewDoubleBuffer", func_ListViewDoubleBuffer },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },
+    { "ListViewEraseNow", func_ListViewEraseNow },
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },

@@ -273,6 +273,8 @@ typedef struct tagLISTVIEW_INFO
 #ifdef __LIBERNT__
   UINT uCallbackMaskSet;
   BOOL bEraseDeferred;
+  BOOL bBeginPaint;
+  BOOL bPlainPaint;
   BOOL bScrollBatch;
   BOOL bScrollPending;      /* the window shows the contents from before a scroll */
   INT nScrollBar;
@@ -6430,6 +6432,7 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
         COLORREF clrBefore = GetBkColor(hdc);
 
         cdmode = notify_customdraw(infoPtr, CDDS_PREPAINT, &nmlvcd);
+        infoPtr->bPlainPaint = cdmode == CDRF_DODEFAULT;
         infoPtr->clrPaintBk = GetBkColor(hdc) != clrBefore ? GetBkColor(hdc) : CLR_DEFAULT;
     }
 #else
@@ -11596,6 +11599,62 @@ static BOOL LISTVIEW_Enable(const LISTVIEW_INFO *infoPtr)
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL LISTVIEW_ErasesAroundItems(const LISTVIEW_INFO *infoPtr, HDC hdc)
+{
+    return (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON) && infoPtr->nItemCount > 0 &&
+           infoPtr->bPlainPaint && !infoPtr->bBeginPaint && !infoPtr->bIsDrawing && !infoPtr->bScrollPending &&
+           !infoPtr->bNoItemMetrics && !infoPtr->bMarqueeSelect && !infoPtr->bGroupView && !infoPtr->hBkBitmap &&
+           is_redrawing(infoPtr) && WindowFromDC(hdc) == infoPtr->hwndSelf && GetMapMode(hdc) == MM_TEXT &&
+           !(GetLayout(hdc) & LAYOUT_RTL);
+}
+
+static BOOL LISTVIEW_EraseAroundItems(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcClip)
+{
+    HWND hwnd = infoPtr->hwndSelf, hwndNotify = infoPtr->hwndNotify;
+    HRGN hrgnErase, hrgnItem;
+    BOOL bErased = FALSE;
+    POINT ptOrigin;
+    ITERATOR i;
+
+    if (!LISTVIEW_ErasesAroundItems(infoPtr, hdc))
+        return FALSE;
+
+    hrgnErase = CreateRectRgn(0, 0, 0, 0);
+    hrgnItem = CreateRectRgn(0, 0, 0, 0);
+    if (hrgnErase && hrgnItem && GetClipRgn(hdc, hrgnItem) == 0 && GetRandomRgn(hdc, hrgnErase, SYSRGN) == 1 &&
+        GetDCOrgEx(hdc, &ptOrigin) && iterator_frameditems(&i, infoPtr, prcClip))
+    {
+        BOOL bItems = FALSE;
+
+        OffsetRgn(hrgnErase, -ptOrigin.x, -ptOrigin.y);
+        while (iterator_next(&i))
+        {
+            RECT rcItem;
+
+            LISTVIEW_GetItemBox(infoPtr, i.nItem, &rcItem);
+            if (!RectInRegion(hrgnErase, &rcItem))
+                continue;
+            SetRectRgn(hrgnItem, rcItem.left, rcItem.top, rcItem.right, rcItem.bottom);
+            CombineRgn(hrgnErase, hrgnErase, hrgnItem, RGN_DIFF);
+            bItems = TRUE;
+        }
+        iterator_destroy(&i);
+
+        if (bItems)
+            infoPtr->bEraseDeferred = TRUE;
+        SelectClipRgn(hdc, hrgnErase);
+        SendMessageW(hwndNotify, WM_PRINTCLIENT, (WPARAM)hdc, PRF_ERASEBKGND);
+        SelectClipRgn(hdc, NULL);
+        ValidateRgn(hwnd, hrgnErase);
+        bErased = TRUE;
+    }
+    if (hrgnErase) DeleteObject(hrgnErase);
+    if (hrgnItem) DeleteObject(hrgnItem);
+    return bErased;
+}
+#endif
+
 /***
  * DESCRIPTION:
  * Erases the background of the listview control.
@@ -11623,7 +11682,8 @@ static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
 #ifdef __LIBERNT__
     if (LISTVIEW_BuffersParentBkgnd(infoPtr))
     {
-        infoPtr->bEraseDeferred = TRUE;
+        if (!LISTVIEW_EraseAroundItems(infoPtr, hdc, &rc))
+            infoPtr->bEraseDeferred = TRUE;
         return TRUE;
     }
 #endif
@@ -12949,7 +13009,14 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
     {
 	PAINTSTRUCT ps;
 
+#ifdef __LIBERNT__
+	infoPtr->bBeginPaint = TRUE;
+#endif
 	hdc = BeginPaint(infoPtr->hwndSelf, &ps);
+#ifdef __LIBERNT__
+	if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) == infoPtr)
+	    infoPtr->bBeginPaint = FALSE;
+#endif
 	if (!hdc) return 1;
 #ifdef __LIBERNT__
 	infoPtr->hdcPaint = hdc;
