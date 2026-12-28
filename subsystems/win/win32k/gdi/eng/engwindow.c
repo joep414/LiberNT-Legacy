@@ -205,6 +205,7 @@ EngCreateWnd(
     /* associate object with window */
     UserSetProp(Window, AtomWndObj, Clip, TRUE);
     ++gcountPWO;
+    SOLID_vForgetAll();
 
     TRACE("EngCreateWnd: SUCCESS: %p!\n", WndObjUser);
 
@@ -240,6 +241,7 @@ EngDeleteWnd(
         /* Remove object from window */
         UserRemoveProp(Window, AtomWndObj, TRUE);
     }
+    SOLID_vForgetAll();
     --gcountPWO;
 
     UserLeave();

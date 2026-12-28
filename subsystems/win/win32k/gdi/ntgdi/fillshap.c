@@ -346,6 +346,7 @@ NtGdiEllipse(
 
         /* The stroked outline can extend outside the nominal fill bounds. */
         DC_vPrepareDCsForBlit(dc, (dc->fs & DC_REDIRECTION) ? NULL : &RectBounds, NULL, NULL);
+        DC_vForgetOutline(dc, &RectBounds);
 
         ret = IntFillEllipse( dc,
                               CenterX - RadiusX,
@@ -680,6 +681,7 @@ IntRectangle(PDC dc,
 
     /* DestRect includes the outline's last edge and is not half-open. */
     DC_vPrepareDCsForBlit(dc, (dc->fs & DC_REDIRECTION) ? NULL : &DestRect, NULL, NULL);
+    DC_vForgetOutline(dc, &DestRect);
 
     if (pdcattr->ulDirty_ & (DIRTY_FILL | DC_BRUSH_DIRTY))
         DC_vUpdateFillBrush(dc);
@@ -974,6 +976,7 @@ IntRoundRect(
 
         /* The stroked outline can extend outside the nominal fill bounds. */
         DC_vPrepareDCsForBlit(dc, (dc->fs & DC_REDIRECTION) ? NULL : &RectBounds, NULL, NULL);
+        DC_vForgetOutline(dc, &RectBounds);
 
         RtlCopyMemory(&brushTemp, pbrFill, sizeof(brushTemp));
         ret = IntFillRoundRect( dc,

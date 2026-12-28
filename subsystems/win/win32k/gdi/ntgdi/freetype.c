@@ -9711,7 +9711,7 @@ IntExtTextOutW(
                                Dx);
     }
 
-    DC_vPrepareDCsForBlit(dc, NULL, NULL, NULL);
+    DC_vPrepareDCForText(dc);
 
     if (!dc->dclevel.pSurface)
     {
@@ -9983,6 +9983,7 @@ IntExtTextOutW(
                     { X1 + DX,  Y1 + DY },
                     { X1,       Y1      },
                 };
+                SURFACE_vMarkChanged(psurf);
                 IntEngFillPolygon(dc, Points, 4, &dc->eboBackground.BrushObject);
             }
         }
@@ -10343,6 +10344,7 @@ IntExtTextOutW(
                         { X1 + DX,  Y1 + DY },
                         { X1,       Y1      },
                     };
+                    SURFACE_vMarkChanged(psurf);
                     IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject);
                 }
             }
@@ -10377,6 +10379,7 @@ IntExtTextOutW(
                         { X1 + DX,  Y1 + DY },
                         { X1,       Y1      },
                     };
+                    SURFACE_vMarkChanged(psurf);
                     IntEngFillPolygon(dc, Points, 4, &dc->eboText.BrushObject);
                 }
             }

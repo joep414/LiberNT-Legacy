@@ -52,6 +52,7 @@ host_c_test(NAME win32k.blend_over_pixel SOURCE t_blend_over_pixel.c COMPONENT w
 host_c_test(NAME win32k.wallpaper_device_bitmap SOURCE t_wallpaper_device_bitmap.c COMPONENT win32k)
 host_c_test(NAME win32k.wallpaper_copy SOURCE t_wallpaper_copy.c COMPONENT win32k)
 host_c_test(NAME win32k.device_bitmap_bits SOURCE t_device_bitmap_bits.c COMPONENT win32k)
+host_c_test(NAME win32k.solid_areas SOURCE t_solid_areas.c COMPONENT win32k)
 host_c_test(NAME win32k.surface_change SOURCE t_surface_change.c COMPONENT win32k)
 host_c_test(NAME win32k.dc_color_adjustment SOURCE t_dc_color_adjustment.c COMPONENT win32k)
 host_c_test(NAME win32k.surface_cleanup SOURCE t_surface_cleanup.c COMPONENT win32k)

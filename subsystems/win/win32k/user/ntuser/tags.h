@@ -74,6 +74,7 @@
 #define GDITAG_DEVMODE                   'vedG'
 #define GDITAG_MDEV                      'vdmG'
 #define GDITAG_SURFACE_REDIRECTION       'drsG'
+#define GDITAG_SOLID_AREAS               'ailG'
 #define GDITAG_PDEV                      'veDG'
 #define GDITAG_VIDMEM                    'mvDG'
 #define GDITAG_DDRAW                     'ddDG'

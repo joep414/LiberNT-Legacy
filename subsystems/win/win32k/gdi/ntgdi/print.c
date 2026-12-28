@@ -368,6 +368,7 @@ NtGdiExtEscape(
    ASSERT(psurfDevice->SurfObj.dhpdev == ppdev->dhpdev);
 
    /* Finally call the driver */
+   SOLID_vForgetAll();
    Result = ppdev->DriverFunctions.Escape(
          &psurfDevice->SurfObj,
          Escape,

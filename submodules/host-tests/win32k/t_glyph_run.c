@@ -11,6 +11,7 @@
 #include "subsystems/win/win32k/gdi/eng/bitblt.c"
 #include "subsystems/win/win32k/gdi/eng/clip.c"
 #include "subsystems/win/win32k/gdi/eng/engmisc.c"
+#include "subsystems/win/win32k/gdi/eng/solid.c"
 #include "subsystems/win/win32k/gdi/eng/sort.c"
 #include "subsystems/win/win32k/gdi/ntgdi/rect.c"
 #include <hostrt.h>
@@ -23,6 +24,7 @@ typedef enum { Alpha, Standard, Subpixel, Modes } BLEND;
 
 DIB_FUNCTIONS DibFunctionsForBitmapFormat[BMF_8RLE + 1];
 SPIVALUES gspv;
+INT gcountPWO;
 
 static ULONG Pixels[W * H], Expected[W * H];
 static BYTE Masks[GLYPHS][8][3 * 8];
@@ -112,6 +114,18 @@ VOID NTAPI GDIOBJ_vDeleteObject(POBJ pobj)
     HOST_CHECK_MSG(pobj == &Temporary.BaseObject, "only the temporary surface is deleted");
     free(Temporary.SurfObj.pvBits);
     Temporary.SurfObj.pvBits = NULL;
+}
+
+static BOOLEAN ColorFill(SURFOBJ *pso, RECTL *prcl, ULONG Color)
+{
+    LONG x, y;
+
+    for (y = prcl->top; y < prcl->bottom; y++)
+    {
+        for (x = prcl->left; x < prcl->right; x++)
+            Put(pso, x, y, Color);
+    }
+    return TRUE;
 }
 
 static BOOL Inside(CLIPOBJ *pco, LONG x, LONG y)
@@ -289,6 +303,45 @@ static VOID TestCost(VOID)
     HOST_CHECK_MSG(Blends < 40, "%u colors blended for three shades of black on white", Blends);
 }
 
+static VOID TestKnownBackground(VOID)
+{
+    static const RECTL Areas[] = { { 0, 0, W, H }, { 0, 0, 40, H }, { 0, 0, W, 5 } };
+    static PDEVOBJ Device;
+    SURFACE Reference;
+    ULONG Area, Mode, i;
+    LONG x, y;
+
+    Format = BMF_32BPP;
+    Brush.iSolidColor = 0x336699;
+    gspv.uiFontSmoothingContrast = 1400;
+    for (Area = 0; Area < _countof(Areas); Area++)
+    for (Mode = Alpha; Mode < Modes; Mode++)
+    {
+        MakeRun(FALSE);
+        Describe(&Screen, STYPE_DEVICE, W, H, Pixels);
+        Screen.SurfObj.hdev = (HDEV)&Device;
+        for (y = Areas[Area].top; y < Areas[Area].bottom; y++)
+        {
+            for (x = Areas[Area].left; x < Areas[Area].right; x++)
+                Pixels[y * W + x] = 0xC0D0E0;
+        }
+        SOLID_vFill(&Screen, NULL, &Areas[Area], 0xC0D0E0);
+        for (i = 0; i < 2; i++)
+        {
+            memcpy(Expected, Pixels, sizeof(Pixels));
+            Describe(&Reference, STYPE_BITMAP, W, H, Expected);
+            Copies = 0;
+            HOST_CHECK_MSG(IntEngMaskBltGlyphs(&Screen.SurfObj, Run, GLYPHS, NULL, &ToDest.xlo, &ToRgb.xlo, &Brush,
+                                               Mode == Subpixel, Mode == Standard, &Cache), "a run is drawn");
+            Draw(&Reference.SurfObj, Mode, NULL);
+            HOST_CHECK_MSG(memcmp(Pixels, Expected, sizeof(Pixels)) == 0, "area %u mode %u: other pixels", Area, Mode);
+            HOST_CHECK_MSG(Copies == (Area == 0 && i == 0 ? 1 : 2), "area %u mode %u: %u copies, time %u", Area, Mode,
+                           Copies, i);
+        }
+        SOLID_vCleanup(&Screen);
+    }
+}
+
 static ULONG Shown[W * H], Untouched[W * H], Waits, Flushes;
 
 /* A driver whose surface is a copy of the screen: only what it is told about gets there */
@@ -354,11 +407,13 @@ int main(void)
     {
         DibFunctionsForBitmapFormat[f].DIB_GetPixel = Get;
         DibFunctionsForBitmapFormat[f].DIB_PutPixel = Put;
+        DibFunctionsForBitmapFormat[f].DIB_ColorFill = ColorFill;
     }
     ToDest.pfnXlate = XlateToDest;
     ToRgb.pfnXlate = XlateToRgb;
     TestPixels();
     TestCost();
+    TestKnownBackground();
     TestShadow();
     return HOST_CHECK_DONE();
 }

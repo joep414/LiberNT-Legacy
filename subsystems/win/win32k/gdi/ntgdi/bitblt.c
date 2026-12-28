@@ -2225,6 +2225,12 @@ IntPatBlt(
                        &BrushOrigin,
                        WIN32_ROP3_TO_ENG_ROP4(dwRop3));
 
+    if (ret && psurf->SurfObj.iType != STYPE_BITMAP && pebo->BrushObject.iSolidColor != 0xFFFFFFFF &&
+        WIN32_ROP3_TO_ENG_ROP4(dwRop3) == ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY))
+    {
+        SOLID_vFill(psurf, (CLIPOBJ *)&pdc->co, &DestRect, pebo->BrushObject.iSolidColor);
+    }
+
     DC_vFinishBlit(pdc, NULL);
 
     return ret;

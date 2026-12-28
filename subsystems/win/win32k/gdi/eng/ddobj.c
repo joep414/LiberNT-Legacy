@@ -223,6 +223,7 @@ DDRAW_bAddUser(
     if (!pdd->bEnabled && !DDRAW_bEnable(pdd))
         return FALSE;
     pdd->cUsers++;
+    SOLID_vForgetAll();
     return TRUE;
 }
 

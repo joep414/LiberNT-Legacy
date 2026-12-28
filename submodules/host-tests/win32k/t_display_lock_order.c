@@ -52,6 +52,10 @@ HSEMAPHORE APIENTRY EngCreateSemaphore(VOID)
     return (HSEMAPHORE)Lock;
 }
 
+VOID SOLID_vForgetAll(VOID)
+{
+}
+
 VOID APIENTRY EngDeleteSemaphore(HSEMAPHORE hsem)
 {
     PTEST_LOCK Lock = (PTEST_LOCK)hsem;

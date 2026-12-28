@@ -1,6 +1,8 @@
 #pragma once
 
 /* GDI surface object */
+typedef struct _SOLID_LIST *PSOLID_LIST;
+
 typedef struct _SURFACE
 {
     BASEOBJECT  BaseObject;
@@ -35,6 +37,7 @@ typedef struct _SURFACE
 
   /* reactos specific */
     DWORD biClrImportant;
+    PSOLID_LIST pSolid;
     LIST_ENTRY leDeviceBitmap; /* Link in PDEVOBJ::DeviceBitmapList, NULL Flink when not tracked. */
 } SURFACE, *PSURFACE;
 
@@ -169,6 +172,10 @@ SURFACE_vSetPalette(
 
 extern LONG giUniqueSurface;
 
+VOID
+SOLID_vForgetSurface(
+    _Inout_ PSURFACE psurf);
+
 FORCEINLINE
 VOID
 SURFACE_vRenumber(
@@ -183,6 +190,8 @@ SURFACE_vMarkChanged(
     _Inout_ PSURFACE psurf)
 {
     SURFACE_vRenumber(psurf);
+    if (psurf->pSolid != NULL)
+        SOLID_vForgetSurface(psurf);
 }
 
 struct _PDEVOBJ;

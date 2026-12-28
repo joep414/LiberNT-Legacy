@@ -22,6 +22,7 @@ static BOOL NoMemory, ResetFails;
 VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { Held++; }
 VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore) { Held--; }
 VOID APIENTRY EngFreeMem(PVOID Memory) { ExFreePool(Memory); }
+VOID SOLID_vForgetAll(VOID) { }
 VOID RcddPresent(PRCDD_PDEV ppdev, const RECTL *Rect) { Presents++; }
 VOID RcddRemapSurface(PRCDD_PDEV ppdev) { Remaps++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }

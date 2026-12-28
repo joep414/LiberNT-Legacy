@@ -1347,9 +1347,9 @@ IntEngMaskBltGlyphs(
 {
     TEXT_BLEND_MODE Mode = bSubpixel ? TextBlendSubpixel : (bStandardSmoothing ? TextBlendStandard : TextBlendAlpha);
     TEXT_BLEND_CONTEXT Blend;
-    RECTL rclBounds, rclTemp;
+    RECTL rclBounds, rclTemp, rclUnknown;
     POINTL ptlOffset = { 0, 0 };
-    PSURFACE psurfTemp;
+    PSURFACE psurfTemp, psurfDest;
     INTENG_ENTER_LEAVE EnterLeave;
     POINTL ptlTranslate;
     SURFOBJ *psoOutput;
@@ -1396,9 +1396,21 @@ IntEngMaskBltGlyphs(
         if (psurfTemp == NULL)
             return FALSE;
 
-        bRet = EngCopyBits(&psurfTemp->SurfObj, psoDest, NULL, NULL, &rclTemp, (PPOINTL)&rclBounds);
+        psurfDest = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
+        rclUnknown = rclBounds;
+        bRet = psurfDest->pSolid != NULL &&
+               SOLID_bFillKnown(psurfDest, pco, &rclBounds, &psurfTemp->SurfObj, &rclUnknown);
+        if (!bRet)
+        {
+            RECTL rclRead = rclUnknown;
+
+            RECTL_vOffsetRect(&rclRead, ptlOffset.x, ptlOffset.y);
+            bRet = EngCopyBits(&psurfTemp->SurfObj, psoDest, NULL, NULL, &rclRead, (PPOINTL)&rclUnknown);
+        }
         if (bRet)
         {
+            if (psurfDest->pSolid != NULL)
+                SOLID_vForget(psurfDest, &rclBounds);
             TextBlendInit(&Blend, &psurfTemp->SurfObj, pxloDest, pxloSource, pbo, Mode, Cache);
             TextBlendGlyphs(&Blend, pGlyphs, cGlyphs, &ptlOffset, &rclTemp);
             bRet = EngCopyBits(psoDest, &psurfTemp->SurfObj, pco, NULL, &rclBounds, (PPOINTL)&rclTemp);

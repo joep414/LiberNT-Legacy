@@ -606,12 +606,45 @@ DC_hsemBlitLock(
     return NULL;
 }
 
-/* Prepare a blit for up to 2 DCs */
-/* rc1 and rc2 are the rectangles where we want to draw or
- * from where we take pixels. */
+static
+VOID
+DC_vForgetSolid(
+    _In_ PDC pdc,
+    _In_opt_ const RECT *prc)
+{
+    PSURFACE psurf = pdc->dclevel.pSurface;
+    RECTL rcl;
+
+    if (psurf == NULL || psurf->pSolid == NULL)
+        return;
+    rcl = prc != NULL ? *(const RECTL *)prc : pdc->erclClip;
+    RECTL_vMakeWellOrdered(&rcl);
+    SOLID_vForget(psurf, &rcl);
+}
+
 VOID
 FASTCALL
-DC_vPrepareDCsForBlit(
+DC_vForgetOutline(
+    _In_ PDC pdc,
+    _In_ const RECT *prc)
+{
+    PBRUSH pbrLine = pdc->dclevel.pbrLine;
+    RECTL rcl = *(const RECTL *)prc;
+
+    if (pbrLine == NULL || pbrLine->lWidth > 1 || (pbrLine->ulPenStyle & PS_TYPE_MASK) == PS_GEOMETRIC ||
+        pdc->pdcattr->iMapMode != MM_TEXT || pdc->pdcattr->iGraphicsMode == GM_ADVANCED)
+    {
+        DC_vForgetSolid(pdc, NULL);
+        return;
+    }
+    RECTL_vMakeWellOrdered(&rcl);
+    RECTL_vInflateRect(&rcl, 1, 1);
+    DC_vForgetSolid(pdc, (const RECT *)&rcl);
+}
+
+static
+VOID
+DC_vPrepareDCs(
     PDC pdcDest,
     const RECT* rcDest,
     PDC pdcSrc,
@@ -734,6 +767,29 @@ DC_vPrepareDCsForBlit(
 #if DBG
     pdcSecond->fs |= DC_PREPARED;
 #endif
+}
+
+/* Prepare a blit for up to 2 DCs */
+/* rc1 and rc2 are the rectangles where we want to draw or
+ * from where we take pixels. */
+VOID
+FASTCALL
+DC_vPrepareDCsForBlit(
+    PDC pdcDest,
+    const RECT* rcDest,
+    PDC pdcSrc,
+    const RECT* rcSrc)
+{
+    DC_vPrepareDCs(pdcDest, rcDest, pdcSrc, rcSrc);
+    DC_vForgetSolid(pdcDest, rcDest);
+}
+
+VOID
+FASTCALL
+DC_vPrepareDCForText(
+    _In_ PDC pdc)
+{
+    DC_vPrepareDCs(pdc, NULL, NULL, NULL);
 }
 
 /* Release the locks and cursor exclusion for one or two prepared DCs. */

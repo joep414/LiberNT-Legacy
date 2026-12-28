@@ -68,6 +68,7 @@ ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...)
 }
 
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+VOID SOLID_vForgetAll(VOID) { }
 PEPROCESS NTAPI IoGetCurrentProcess(VOID) { return pCurrentProcess; }
 VOID NTAPI KeEnterCriticalRegion(VOID) { cCritical++; }
 VOID NTAPI KeLeaveCriticalRegion(VOID) { HOST_CHECK(cCritical > 0); cCritical--; }

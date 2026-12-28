@@ -545,6 +545,7 @@ PDEVOBJ_vEnableDisplay(
         TRACE("DrvAssertMode(dhpdev %p, TRUE) => %d\n", ppdev->dhpdev, assertVal);
     } while (!assertVal);
 
+    SOLID_vForgetAll();
     ppdev->flFlags &= ~PDEV_DISABLED;
     EngReleaseSemaphore(ppdev->hsemPointer);
 }

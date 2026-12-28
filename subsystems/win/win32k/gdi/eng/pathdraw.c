@@ -1059,6 +1059,7 @@ PATH_DriverFill(
     rcl.bottom += dc->ptlDCOrig.y;
 
     DC_vPrepareDCsForBlit(dc, &rcl, NULL, NULL);
+    DC_vForgetOutline(dc, (const RECT *)&rcl);
     psurf = dc->dclevel.pSurface;
 
     if (((pbrFill != NULL) ? pbrFill : dc->eboFill.pbrush)->flAttrs & BR_IS_NULL)

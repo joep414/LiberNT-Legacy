@@ -92,6 +92,7 @@ list(APPEND SOURCE
     gdi/eng/plgblt.c
     gdi/eng/rlecomp.c
     gdi/eng/semaphor.c
+    gdi/eng/solid.c
     gdi/eng/sort.c
     gdi/eng/string.c
     gdi/eng/textout.c

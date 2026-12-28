@@ -52,6 +52,10 @@ static LONG Allocations(VOID)
     return (LONG)(HostPoolAllocations - HostPoolFrees);
 }
 
+VOID FASTCALL DC_vForgetOutline(PDC pdc, const RECT *prc)
+{
+}
+
 VOID APIENTRY EngSetLastError(ULONG iError)
 {
     LastError = iError;

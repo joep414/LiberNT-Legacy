@@ -385,6 +385,9 @@ IntEngTextOut(
     ASSERT(ppdev != NULL);
     ASSERT(ppdev->DriverFunctions.TextOut != NULL);
 
+    if (psurf->pSolid != NULL)
+        SOLID_vForget(psurf, &pestro->StrObj.rclBkGround);
+
     STROBJ_vEnumStart(&pestro->StrObj);
     bResult = ppdev->DriverFunctions.TextOut(pso,
                                              &pestro->StrObj,

@@ -237,17 +237,24 @@ IntEngFillBox(
     DestRect.top = Y;
     DestRect.bottom = Y + Height;
 
-    IntEngBitBlt(&psurf->SurfObj,
-                 NULL,
-                 NULL,
-                 (CLIPOBJ *)&dc->co,
-                 NULL,
-                 &DestRect,
-                 NULL,
-                 NULL,
-                 BrushObj,
-                 &g_PointZero,
-                 ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY));
+    if (psurf->pSolid != NULL)
+        SOLID_vForget(psurf, &DestRect);
+
+    if (IntEngBitBlt(&psurf->SurfObj,
+                     NULL,
+                     NULL,
+                     (CLIPOBJ *)&dc->co,
+                     NULL,
+                     &DestRect,
+                     NULL,
+                     NULL,
+                     BrushObj,
+                     &g_PointZero,
+                     ROP4_FROM_INDEX(R3_OPINDEX_PATCOPY)) &&
+        BrushObj->iSolidColor != 0xFFFFFFFF && psurf->SurfObj.iType != STYPE_BITMAP)
+    {
+        SOLID_vFill(psurf, (CLIPOBJ *)&dc->co, &DestRect, BrushObj->iSolidColor);
+    }
 }
 
 VOID APIENTRY

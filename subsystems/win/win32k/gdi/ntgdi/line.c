@@ -1154,6 +1154,7 @@ NtGdiLineTo(HDC  hDC,
     /* Endpoints are not half-open pixel bounds: a horizontal/vertical line
      * has an empty axis here and a wide pen extends beyond both endpoints. */
     DC_vPrepareDCsForBlit(dc, (dc->fs & DC_REDIRECTION) ? NULL : &rcLockRect, NULL, NULL);
+    DC_vForgetOutline(dc, &rcLockRect);
 
     Ret = IntGdiLineTo(dc, XEnd, YEnd);
 

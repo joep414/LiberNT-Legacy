@@ -230,6 +230,9 @@ SURFACE_vCleanup(PVOID ObjectBody)
         }
     }
 
+    if (psurf->pSolid != NULL)
+        SOLID_vCleanup(psurf);
+
     /* Free palette */
     if(psurf->ppal)
     {
