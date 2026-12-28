@@ -89,6 +89,7 @@ private:
     DESKTOP_WORK_AREAS m_WorkAreas;
     CSimpleArray<DESKTOP_ICON_LAYOUT*> m_IconLayouts;
     HDEVNOTIFY m_hPortableDeviceNotify;
+    int m_Monitors[5];
     PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
     CComPtr<IShellWindows> m_pShellWindows;
@@ -98,6 +99,8 @@ private:
 
     LRESULT _NotifyTray(UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _Resize();
+    BOOL _NoteMonitors();
+    void _ReloadWallpaper();
     BOOL _EnsureRaisedDesktop();
     void _SwapParents(HWND hwndFrom, HWND hwndTo);
     void _Raise(BOOL bRaise);
@@ -382,6 +385,7 @@ CDesktopBrowser::CDesktopBrowser():
     m_dwDrives(::GetLogicalDrives()),
     m_WorkAreas(),
     m_hPortableDeviceNotify(NULL),
+    m_Monitors(),
     m_Volumes(NULL),
     m_lShellWindowsCookie(0),
     m_pAutomation(NULL)
@@ -829,6 +833,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     if (!m_hWnd)
         return E_FAIL;
     ChangeWindowMessageFilterEx(m_hWnd, WM_EXPLORER_OPEN_NEW_WINDOW, MSGFLT_ALLOW, NULL);
+    _NoteMonitors();
 
     DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
     Filter.dbcc_classguid = GUID_DEVINTERFACE_WPD_SHELL;
@@ -1662,6 +1667,30 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
     return 0;
 }
 
+BOOL CDesktopBrowser::_NoteMonitors()
+{
+    static const int Metrics[] = { SM_CMONITORS, SM_CXSCREEN, SM_CYSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN };
+    BOOL bChanged = FALSE;
+
+    C_ASSERT(_countof(Metrics) == _countof(m_Monitors));
+    for (UINT i = 0; i < _countof(Metrics); i++)
+    {
+        int Value = GetSystemMetrics(Metrics[i]);
+
+        bChanged |= m_Monitors[i] != Value;
+        m_Monitors[i] = Value;
+    }
+    return bChanged;
+}
+
+void CDesktopBrowser::_ReloadWallpaper()
+{
+    WCHAR szPath[MAX_PATH + 1] = L"";
+
+    if (_NoteMonitors() && SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(szPath), szPath, 0) && szPath[0])
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, szPath, 0);
+}
+
 LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     if (m_hWndShellView)
@@ -1672,6 +1701,7 @@ LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam
         ::SendMessageW(m_hWndShellView, uMsg, wParam, lParam);
         if (hwndListView)
             _NoteIconPlaces(hwndListView);
+        _ReloadWallpaper();
         /* The wallpaper follows the monitors, what was painted before the move is out of place */
         RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }

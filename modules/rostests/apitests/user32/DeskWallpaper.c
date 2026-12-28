@@ -223,10 +223,21 @@ TestGetBuffer(
 }
 
 static
-PUINT32
-PaintWithStyle(
+VOID
+SetWithStyle(
     _In_ PCWSTR Path,
     _In_ PCWSTR Style,
+    _In_ UINT WinIni)
+{
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, WinIni), "SPI_SETDESKWALLPAPER(%S) with style %S failed\n",
+       Path, Style);
+}
+
+static
+PUINT32
+PaintCurrent(
     _In_ int Width,
     _In_ int Height)
 {
@@ -236,10 +247,6 @@ PaintWithStyle(
     HGDIOBJ Old;
     HDC Dc;
 
-    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
-    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
-    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) with style %S failed\n",
-       Path, Style);
     Info.bmiHeader.biWidth = Width;
     Info.bmiHeader.biHeight = -Height;
     Copy = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Width * Height * sizeof(UINT32));
@@ -255,13 +262,25 @@ PaintWithStyle(
         return NULL;
     }
     Old = SelectObject(Dc, Bitmap);
-    ok(PaintDesktop(Dc), "PaintDesktop with style %S failed\n", Style);
+    ok(PaintDesktop(Dc), "PaintDesktop failed\n");
     GdiFlush();
     CopyMemory(Copy, Bits, (SIZE_T)Width * Height * sizeof(UINT32));
     SelectObject(Dc, Old);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
     return Copy;
+}
+
+static
+PUINT32
+PaintWithStyle(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Style,
+    _In_ int Width,
+    _In_ int Height)
+{
+    SetWithStyle(Path, Style, 0);
+    return PaintCurrent(Width, Height);
 }
 
 static
@@ -472,6 +491,437 @@ TestShownWithoutBroadcast(
     RestoreDesktopValue(L"TileWallpaper", Tile, HadTile);
 }
 
+typedef UINT32 (*PICTURE_PIXEL)(int x, int y, int Width, int Height);
+
+static
+UINT32
+BlockPixel(int x, int y, int Width, int Height)
+{
+    return 0xFF000000 | ((UINT32)(x * 4 / Width) * 0x500000) | ((UINT32)(y * 4 / Height) * 0x5000) | 0x40;
+}
+
+static
+UINT32
+ColumnPixel(int x, int y, int Width, int Height)
+{
+    return x & 1 ? 0xFFFFFFFF : 0xFF000000;
+}
+
+static
+UINT32
+RedPixel(int x, int y, int Width, int Height)
+{
+    return 0xFFFF0000;
+}
+
+static
+UINT32
+GreenPixel(int x, int y, int Width, int Height)
+{
+    return 0xFF00FF00;
+}
+
+static
+UINT32
+WhitePixel(int x, int y, int Width, int Height)
+{
+    return 0xFFFFFFFF;
+}
+
+static
+UINT32
+ClearPixel(int x, int y, int Width, int Height)
+{
+    return x < Width / 2 ? 0x80C08040 : 0x00C08040;
+}
+
+static
+BOOL
+CreatePictureAs(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR MimeType,
+    _In_ int Width,
+    _In_ int Height,
+    _In_ PICTURE_PIXEL Pixel,
+    _In_ PixelFormat Format)
+{
+    struct GdiplusStartupInput Input = { 1, NULL, FALSE, FALSE };
+    PUINT32 Bits = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Width * Height * sizeof(UINT32));
+    GpBitmap* Bitmap = NULL;
+    BOOL Saved = FALSE;
+    ULONG_PTR Token;
+    int x, y;
+
+    if (Bits && GdiplusStartup(&Token, &Input, NULL) == Ok)
+    {
+        for (y = 0; y < Height; y++)
+            for (x = 0; x < Width; x++)
+                Bits[y * Width + x] = Pixel(x, y, Width, Height);
+        if (GdipCreateBitmapFromScan0(Width, Height, Width * 4, Format, (BYTE*)Bits, &Bitmap) == Ok)
+        {
+            Saved = SaveImage(Bitmap, MimeType, Path);
+            GdipDisposeImage((GpImage*)Bitmap);
+        }
+        GdiplusShutdown(Token);
+    }
+    HeapFree(GetProcessHeap(), 0, Bits);
+    ok(Saved, "Cannot create %S\n", Path);
+    return Saved;
+}
+
+static
+BOOL
+CreatePicture(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR MimeType,
+    _In_ int Width,
+    _In_ int Height,
+    _In_ PICTURE_PIXEL Pixel)
+{
+    return CreatePictureAs(Path, MimeType, Width, Height, Pixel, PixelFormat32bppRGB);
+}
+
+static
+VOID
+CheckBlocks(
+    _In_opt_ const UINT32* Shown,
+    _In_ int Width,
+    _In_ int Height,
+    _In_ int Line)
+{
+    int Row, Column;
+
+    ok_(__FILE__, Line)(Shown != NULL, "The desktop was not painted\n");
+    if (!Shown)
+        return;
+    for (Row = 0; Row < 4; Row++)
+    {
+        for (Column = 0; Column < 4; Column++)
+        {
+            int x = (2 * Column + 1) * Width / 8, y = (2 * Row + 1) * Height / 8;
+            UINT32 Color = Shown[y * Width + x] & 0xFFFFFF, Expected = BlockPixel(x, y, Width, Height) & 0xFFFFFF;
+
+            ok_(__FILE__, Line)(Color == Expected, "%d,%d shows 0x%06x, expected 0x%06x\n", x, y, Color, Expected);
+        }
+    }
+    ok_(__FILE__, Line)((Shown[0] & 0xFFFFFF) == (BlockPixel(0, 0, Width, Height) & 0xFFFFFF), "The corner shows 0x%06x\n", Shown[0]);
+}
+
+static
+VOID
+TestReducedFill(
+    _In_ PCWSTR Png,
+    _In_ PCWSTR Bmp)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    PUINT32 FromPng, FromBmp;
+
+    if (!CreatePicture(Png, L"image/png", 2 * Width, 2 * Height, BlockPixel) ||
+        !CreatePicture(Bmp, L"image/bmp", 2 * Width, 2 * Height, BlockPixel))
+    {
+        return;
+    }
+    FromPng = PaintWithStyle(Png, L"10", Width, Height);
+    FromBmp = PaintWithStyle(Bmp, L"10", Width, Height);
+    CheckBlocks(FromPng, Width, Height, __LINE__);
+    CheckBlocks(FromBmp, Width, Height, __LINE__);
+    if (FromPng && FromBmp)
+        ok(!memcmp(FromPng, FromBmp, (SIZE_T)Width * Height * sizeof(UINT32)), "The BMP does not paint like the PNG\n");
+    HeapFree(GetProcessHeap(), 0, FromPng);
+    HeapFree(GetProcessHeap(), 0, FromBmp);
+}
+
+static
+VOID
+CheckEven(
+    _In_ PCWSTR Path,
+    _In_ int Left,
+    _In_ int Right,
+    _In_ UINT32 Expected,
+    _In_ int Allowed,
+    _In_ int Line)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN), x, y, Shift, Wrong = 0;
+    PUINT32 Shown = PaintWithStyle(Path, L"10", Width, Height);
+    UINT32 First = 0;
+
+    ok_(__FILE__, Line)(Shown != NULL, "The desktop was not painted\n");
+    for (y = 0; Shown && y < Height; y++)
+    {
+        for (x = Left; x < Right; x++)
+        {
+            UINT32 Color = Shown[y * Width + x];
+
+            if (x >= Width - 320 && y >= Height - 120)
+                break;
+            for (Shift = 0; Shift < 24; Shift += 8)
+                if (abs((int)((Color >> Shift) & 0xFF) - (int)((Expected >> Shift) & 0xFF)) > Allowed) break;
+            if (Shift < 24 && !Wrong++)
+                First = Color;
+        }
+    }
+    ok_(__FILE__, Line)(Wrong == 0, "%d pixels are not 0x%06x, the first is 0x%06x\n", Wrong, Expected, First & 0xFFFFFF);
+    HeapFree(GetProcessHeap(), 0, Shown);
+}
+
+static
+VOID
+TestScaledLook(
+    _In_ PCWSTR Png,
+    _In_ PCWSTR Bmp)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+
+    if (CreatePicture(Bmp, L"image/bmp", 2 * Width, 2 * Height, ColumnPixel))
+        CheckEven(Bmp, 2, Width - 2, 0x808080, 3, __LINE__);
+    if (CreatePicture(Bmp, L"image/bmp", 2 * Width, 2 * Height, WhitePixel))
+        CheckEven(Bmp, 0, Width, 0xFFFFFF, 0, __LINE__);
+    if (CreatePicture(Bmp, L"image/bmp", Width / 2, Height / 2, WhitePixel))
+        CheckEven(Bmp, 0, Width, 0xFFFFFF, 0, __LINE__);
+    if (CreatePictureAs(Png, L"image/png", 2 * Width, 2 * Height, ClearPixel, PixelFormat32bppARGB))
+        CheckEven(Png, 0, Width, 0xC08040, 1, __LINE__);
+}
+
+static
+VOID
+TestTranscodedFullSize(
+    _In_ PCWSTR Png,
+    _In_ PCWSTR Transcoded)
+{
+    struct GdiplusStartupInput Input = { 1, NULL, FALSE, FALSE };
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    UINT CopyWidth = 0, CopyHeight = 0;
+    GpBitmap* Bitmap = NULL;
+    ULONG_PTR Token;
+
+    SetWithStyle(Png, L"10", SPIF_UPDATEINIFILE);
+    if (GdiplusStartup(&Token, &Input, NULL) != Ok)
+    {
+        skip("no GDI+\n");
+        return;
+    }
+    ok(GdipCreateBitmapFromFile(Transcoded, &Bitmap) == Ok, "Cannot load %S\n", Transcoded);
+    if (Bitmap)
+    {
+        GdipGetImageWidth((GpImage*)Bitmap, &CopyWidth);
+        GdipGetImageHeight((GpImage*)Bitmap, &CopyHeight);
+        GdipDisposeImage((GpImage*)Bitmap);
+    }
+    GdiplusShutdown(Token);
+    ok(CopyWidth == 2 * Width && CopyHeight == 2 * Height, "The copy is %ux%u, expected %dx%d\n", CopyWidth, CopyHeight,
+       2 * Width, 2 * Height);
+}
+
+static
+DWORD
+WINAPI
+SetUnawareThread(
+    _In_ PVOID Path)
+{
+    DPI_AWARENESS_CONTEXT (WINAPI *pSetContext)(DPI_AWARENESS_CONTEXT) =
+        (PVOID)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
+
+    if (!pSetContext || !pSetContext(DPI_AWARENESS_CONTEXT_UNAWARE))
+        return FALSE;
+    SetWithStyle(Path, L"10", 0);
+    return TRUE;
+}
+
+static
+VOID
+TestReducedUnaware(
+    _In_ PCWSTR Png)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    PUINT32 Shown;
+    HANDLE Thread;
+    DWORD Set = FALSE;
+
+    SetWithStyle(L"", L"10", 0);
+    Thread = CreateThread(NULL, 0, SetUnawareThread, (PVOID)Png, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    WaitForSingleObject(Thread, INFINITE);
+    GetExitCodeThread(Thread, &Set);
+    CloseHandle(Thread);
+    if (!Set)
+    {
+        skip("no DPI unaware threads\n");
+        return;
+    }
+    Shown = PaintCurrent(Width, Height);
+    CheckBlocks(Shown, Width, Height, __LINE__);
+    HeapFree(GetProcessHeap(), 0, Shown);
+}
+
+static
+VOID
+CheckShown(
+    _In_ UINT32 Expected,
+    _In_ int Line)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    PUINT32 Shown = PaintCurrent(Width, Height);
+
+    ok_(__FILE__, Line)(Shown && (Shown[Height / 2 * Width + Width / 2] & 0xFFFFFF) == Expected, "The desktop shows 0x%06x, expected 0x%06x\n",
+                        Shown ? Shown[Height / 2 * Width + Width / 2] : 0, Expected);
+    HeapFree(GetProcessHeap(), 0, Shown);
+}
+
+static
+VOID
+DamagePicture(
+    _In_ PCWSTR File)
+{
+    static const BYTE Garbage[64] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0xFF };
+    DWORD Written = 0;
+    HANDLE Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    ok(Handle != INVALID_HANDLE_VALUE, "Cannot open %S\n", File);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return;
+    ok(WriteFile(Handle, Garbage, sizeof(Garbage), &Written, NULL) && Written == sizeof(Garbage), "Cannot write %S\n", File);
+    CloseHandle(Handle);
+}
+
+static
+VOID
+TestFileGone(
+    _In_ PCWSTR Red,
+    _In_ PCWSTR Green)
+{
+    if (!CreatePicture(Red, L"image/png", 64, 48, RedPixel) || !CreatePicture(Green, L"image/png", 64, 48, GreenPixel))
+        return;
+    SetWithStyle(Red, L"2", SPIF_UPDATEINIFILE);
+    DeleteFileW(Red);
+    SetWithStyle(L"", L"2", 0);
+    SetWithStyle(Red, L"2", 0);
+    CheckShown(0xFF0000, __LINE__);
+
+    SetWithStyle(Green, L"2", 0);
+    CheckShown(0x00FF00, __LINE__);
+    DeleteFileW(Green);
+    SetWithStyle(Green, L"2", 0);
+    CheckShown(0x00FF00, __LINE__);
+
+    if (!CreatePicture(Red, L"image/png", 64, 48, RedPixel))
+        return;
+    SetWithStyle(Red, L"2", 0);
+    CheckShown(0xFF0000, __LINE__);
+    DamagePicture(Red);
+    SetWithStyle(Red, L"2", 0);
+    CheckShown(0xFF0000, __LINE__);
+    DeleteFileW(Red);
+}
+
+static
+VOID
+TestStyleReload(
+    _In_ PCWSTR Png)
+{
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN), x;
+    PUINT32 Shown;
+
+    if (!CreatePicture(Png, L"image/png", 2 * Width, 2 * Height, ColumnPixel))
+        return;
+    SetWithStyle(Png, L"10", 0);
+    Shown = PaintWithStyle(Png, L"0", Width, Height);
+    ok(Shown != NULL, "The desktop was not painted\n");
+    for (x = 0; Shown && x < 8; x++)
+    {
+        UINT32 Color = Shown[Height / 2 * Width + Width / 2 + x] & 0xFFFFFF, Next = Shown[Height / 2 * Width + Width / 2 + x + 1] & 0xFFFFFF;
+
+        ok((Color ^ Next) == 0xFFFFFF, "Column %d shows 0x%06x beside 0x%06x\n", x, Color, Next);
+    }
+    HeapFree(GetProcessHeap(), 0, Shown);
+}
+
+static
+VOID
+TestWallpaperReload(
+    _In_ PCWSTR Png)
+{
+    DEVMODEW Current = { { 0 } }, Mode = { { 0 } }, Small = { { 0 } };
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    PUINT32 Reloaded, Fresh;
+    DWORD Index;
+    HWND Shell = GetShellWindow();
+
+    Current.dmSize = Mode.dmSize = sizeof(Mode);
+    if (!Shell || GetSystemMetrics(SM_CMONITORS) != 1 || !EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current))
+    {
+        skip("The wallpaper is reloaded by the shell, tested on one monitor\n");
+        return;
+    }
+    for (Index = 0; EnumDisplaySettingsW(NULL, Index, &Mode); Index++)
+    {
+        if (Mode.dmPelsWidth < Current.dmPelsWidth && Mode.dmPelsHeight < Current.dmPelsHeight &&
+            Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth > Small.dmPelsWidth)
+        {
+            Small = Mode;
+        }
+    }
+    if (!Small.dmPelsWidth)
+    {
+        skip("There is no smaller mode\n");
+        return;
+    }
+    if (!CreatePicture(Png, L"image/png", Width * 3 / 2, Height * 3 / 2, ColumnPixel))
+        return;
+    if (ChangeDisplaySettingsW(&Small, 0) != DISP_CHANGE_SUCCESSFUL)
+    {
+        skip("The smaller mode cannot be set\n");
+        return;
+    }
+    SendMessageW(Shell, WM_NULL, 0, 0);
+    Sleep(3000);
+    SetWithStyle(Png, L"10", 0);
+    ok_long(ChangeDisplaySettingsW(&Current, 0), DISP_CHANGE_SUCCESSFUL);
+    Sleep(3000);
+    SendMessageW(Shell, WM_NULL, 0, 0);
+    Reloaded = PaintCurrent(Width, Height);
+    Fresh = PaintWithStyle(Png, L"10", Width, Height);
+    ok(Reloaded && Fresh && !memcmp(Reloaded, Fresh, (SIZE_T)Width * Height * sizeof(UINT32)),
+       "The wallpaper was not reloaded for the larger mode\n");
+    HeapFree(GetProcessHeap(), 0, Reloaded);
+    HeapFree(GetProcessHeap(), 0, Fresh);
+}
+
+static
+VOID
+TestReduced(
+    _In_ PCWSTR Png,
+    _In_ PCWSTR Bmp,
+    _In_ PCWSTR Transcoded)
+{
+    WCHAR Style[16] = L"", Tile[16] = L"";
+    BOOL HadStyle, HadTile;
+
+    if (!SaveDesktopValue(L"WallpaperStyle", Style, sizeof(Style), &HadStyle) ||
+        !SaveDesktopValue(L"TileWallpaper", Tile, sizeof(Tile), &HadTile))
+    {
+        skip("cannot save how the wallpaper is placed\n");
+        return;
+    }
+    if (GetSystemMetrics(SM_CMONITORS) == 1)
+    {
+        TestReducedFill(Png, Bmp);
+        TestTranscodedFullSize(Png, Transcoded);
+        TestReducedUnaware(Png);
+        TestStyleReload(Png);
+        TestWallpaperReload(Png);
+        TestScaledLook(Png, Bmp);
+    }
+    else
+    {
+        skip("The reduced pictures are compared on one monitor\n");
+    }
+    TestFileGone(Png, Bmp);
+    RestoreDesktopValue(L"WallpaperStyle", Style, HadStyle);
+    RestoreDesktopValue(L"TileWallpaper", Tile, HadTile);
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -508,6 +958,7 @@ START_TEST(DeskWallpaper)
     TestSpan(Bmp);
     TestShownWithoutBroadcast(Bmp);
     TestPaintDesktopScreenAligned(Bmp);
+    TestReduced(Png, Bmp, Transcoded);
 
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     DeleteFileW(Png);

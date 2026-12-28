@@ -161,6 +161,6 @@ BOOL WINAPI UpdatePerUserImmEnabling(VOID);
 VOID APIENTRY CliImmInitializeHotKeys(DWORD dwAction, HKL hKL);
 VOID IntLoadPreloadKeyboardLayouts(VOID);
 VOID LoadUserCursors(VOID);
-HBITMAP UserLoadWallpaperBitmap(PCWSTR Source, UINT WinIni);
+HBITMAP UserLoadWallpaperBitmap(PCWSTR Source, UINT WinIni, PBOOL Loadable);
 
 /* EOF */

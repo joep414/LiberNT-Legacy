@@ -717,15 +717,22 @@ RealSystemParametersInfoW(UINT uiAction,
     case SPI_SETDESKWALLPAPER:
       {
           UNICODE_STRING ustrWallpaper;
+          WCHAR Current[MAX_PATH + 1];
+          BOOL Loadable = TRUE;
           HBITMAP Bitmap;
 
           RtlInitUnicodeString(&ustrWallpaper, pvParam);
-          Bitmap = pvParam ? UserLoadWallpaperBitmap(pvParam, fWinIni) : NULL;
+          Bitmap = pvParam ? UserLoadWallpaperBitmap(pvParam, fWinIni, &Loadable) : NULL;
           if (Bitmap)
           {
               if (NtUserSystemParametersInfo(SPI_ROS_SETDESKWALLPAPERBITMAP, HandleToUlong(Bitmap), &ustrWallpaper, fWinIni))
                   return TRUE;
               DeleteObject(Bitmap);
+          }
+          else if (!Loadable && NtUserSystemParametersInfo(SPI_GETDESKWALLPAPER, ARRAYSIZE(Current), Current, 0) &&
+                   lstrcmpiW(Current, pvParam) == 0)
+          {
+              return TRUE;
           }
           return NtUserSystemParametersInfo(SPI_SETDESKWALLPAPER, uiParam, &ustrWallpaper, fWinIni);
       }

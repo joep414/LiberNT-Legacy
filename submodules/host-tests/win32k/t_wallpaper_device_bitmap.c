@@ -24,6 +24,10 @@ static struct { BOOL Live, Device, Filled; ULONG Bits; HBITMAP Handle; } Bitmaps
 static HBITMAP Selected[16];
 static ULONG BitmapCount, DcCount, ScreenBlits, Stretches;
 static BOOL LastFromDevice, LastFilled;
+static ULONG DirectBlits;
+static BOOL WallpaperInDevice;
+
+static HBITMAP APIENTRY DriverCreateDeviceBitmap(DHPDEV dhpdev, SIZEL sizl, ULONG Format) { return NULL; }
 
 static ULONG Index(HBITMAP hbm) { return (ULONG)(ULONG_PTR)hbm - 0x100; }
 
@@ -68,6 +72,12 @@ HBITMAP NTAPI GreCreateBitmap(ULONG cx, ULONG cy, ULONG Planes, ULONG Bpp, PVOID
     return NewBitmap(FALSE);
 }
 
+BOOLEAN DEVBMP_bIsDriverBitmap(PSURFACE psurf)
+{
+    HOST_CHECK(psurf == &Surface);
+    return WallpaperInDevice;
+}
+
 ULONG FASTCALL BitmapFormat(ULONG Bits, ULONG Compression) { return Compression != BI_RGB ? 0 : Bits == 32 ? BMF_32BPP : BMF_8BPP; }
 
 HBITMAP DEVBMP_hbmCreateCompatible(PPDEVOBJ ppdev, LONG cx, LONG cy, ULONG Format, PBOOLEAN Failed)
@@ -104,8 +114,15 @@ BOOL APIENTRY NtGdiStretchBlt(HDC hdc, INT x, INT y, INT cx, INT cy, HDC hdcSrc,
 BOOL APIENTRY NtGdiBitBlt(HDC hdc, INT x, INT y, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc, DWORD Rop,
                           DWORD Color, FLONG Flags)
 {
-    ULONG Source = Index(Selected[(ULONG_PTR)hdcSrc]);
+    ULONG Source;
 
+    if (hdcSrc == WALLPAPER_DC)
+    {
+        HOST_CHECK(hdc == SCREEN_DC && x == 10 && y == 20 && cx == 1024 && cy == 768 && xSrc == 3 && ySrc == 5);
+        DirectBlits++;
+        return TRUE;
+    }
+    Source = Index(Selected[(ULONG_PTR)hdcSrc]);
     HOST_CHECK(Bitmaps[Source].Live);
     if (hdc != SCREEN_DC)
     {
@@ -161,6 +178,66 @@ static void RunDepthChange(void)
     RtlZeroMemory(Bitmaps, sizeof(Bitmaps));
 }
 
+static void RunSameSize(ULONG Depth, BOOL Driver, BOOL Owned, ULONG Direct, ULONG Copies, ULONG Stretched)
+{
+    static ULONG_PTR NextWallpaper = 0x1000;
+    ULONG i;
+
+    gspv.hbmWallpaper = (HBITMAP)NextWallpaper++;
+    Pdev.gdiinfo.cBitsPixel = Depth;
+    Pdev.pfn.CreateDeviceBitmap = Driver ? DriverCreateDeviceBitmap : NULL;
+    WallpaperInDevice = Owned;
+    Surface.SurfObj.hdev = (HDEV)&Pdev;
+    DirectBlits = Stretches = 0;
+    for (i = 0; i < 2; i++)
+        HOST_CHECK(IntDrawScaledWallpaper(SCREEN_DC, WALLPAPER_DC, 10, 20, 1024, 768, 3, 5, 1024, 768));
+    HOST_CHECK_MSG(DirectBlits == Direct, "%u bpp, driver %d, owned %d: %u direct blits", (unsigned)Depth, Driver, Owned, (unsigned)DirectBlits);
+    HOST_CHECK_MSG(Stretches == Stretched, "%u bpp, driver %d, owned %d: %u stretches", (unsigned)Depth, Driver, Owned, (unsigned)Stretches);
+    HOST_CHECK_MSG(LiveBitmaps() == Copies, "%u bpp, driver %d, owned %d: %u copies", (unsigned)Depth, Driver, Owned, (unsigned)LiveBitmaps());
+    HOST_CHECK(DcCount == 0);
+    IntFreeScaledWallpaper();
+    HOST_CHECK(LiveBitmaps() == 0);
+    BitmapCount = 0;
+    RtlZeroMemory(Bitmaps, sizeof(Bitmaps));
+    Pdev.gdiinfo.cBitsPixel = 32;
+    Pdev.pfn.CreateDeviceBitmap = NULL;
+    WallpaperInDevice = FALSE;
+}
+
+static void RunOtherDevice(void)
+{
+    static PDEVOBJ Other;
+
+    gspv.hbmWallpaper = (HBITMAP)0x2000;
+    Pdev.pfn.CreateDeviceBitmap = DriverCreateDeviceBitmap;
+    WallpaperInDevice = DriverBitmaps = TRUE;
+    Surface.SurfObj.hdev = (HDEV)&Other;
+    DirectBlits = 0;
+    HOST_CHECK(IntDrawScaledWallpaper(SCREEN_DC, WALLPAPER_DC, 10, 20, 1024, 768, 3, 5, 1024, 768));
+    HOST_CHECK_MSG(DirectBlits == 0 && LastFromDevice, "a wallpaper of another screen is copied for this one");
+    IntFreeScaledWallpaper();
+    BitmapCount = 0;
+    RtlZeroMemory(Bitmaps, sizeof(Bitmaps));
+    Pdev.pfn.CreateDeviceBitmap = NULL;
+    WallpaperInDevice = DriverBitmaps = FALSE;
+}
+
+static void RunChangedWallpaper(void)
+{
+    gspv.hbmWallpaper = (HBITMAP)0x77;
+    HOST_CHECK(IntDrawScaledWallpaper(SCREEN_DC, WALLPAPER_DC, 0, 0, 1024, 768, 0, 0, 640, 480));
+    HOST_CHECK(LiveBitmaps() == 1);
+    gspv.hbmWallpaper = (HBITMAP)0x78;
+    HOST_CHECK(IntDrawScaledWallpaper(SCREEN_DC, WALLPAPER_DC, 0, 0, 1024, 768, 0, 0, 640, 480));
+    HOST_CHECK_MSG(LiveBitmaps() == 1, "%u copies are kept after a change", (unsigned)LiveBitmaps());
+    gspv.hbmWallpaper = (HBITMAP)0x79;
+    HOST_CHECK(IntDrawScaledWallpaper(SCREEN_DC, WALLPAPER_DC, 10, 20, 1024, 768, 3, 5, 1024, 768));
+    HOST_CHECK_MSG(LiveBitmaps() == 0, "%u copies are kept beside a direct wallpaper", (unsigned)LiveBitmaps());
+    IntFreeScaledWallpaper();
+    BitmapCount = 0;
+    RtlZeroMemory(Bitmaps, sizeof(Bitmaps));
+}
+
 int main(void)
 {
     Pdev.gdiinfo.cBitsPixel = 32;
@@ -169,6 +246,16 @@ int main(void)
     Dc.dclevel.plfnt = &Font;
     Font.BaseObject.hHmgr = (HGDIOBJ)GDILoObjType_LO_FONT_TYPE;
 
+    RunChangedWallpaper();
+    RunSameSize(32, FALSE, FALSE, 2, 0, 0);
+    RunSameSize(8, FALSE, FALSE, 0, 1, 1);
+    RunSameSize(32, TRUE, TRUE, 2, 0, 0);
+    RunSameSize(32, TRUE, FALSE, 2, 0, 1);
+    DriverBitmaps = TRUE;
+    RunSameSize(32, TRUE, FALSE, 0, 1, 1);
+    RunSameSize(32, TRUE, TRUE, 2, 0, 0);
+    DriverBitmaps = FALSE;
+    RunOtherDevice();
     Run(FALSE);
     DriverBitmaps = TRUE;
     Run(TRUE);

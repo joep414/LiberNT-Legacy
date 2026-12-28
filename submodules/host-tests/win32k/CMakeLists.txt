@@ -54,6 +54,7 @@ host_c_test(NAME win32k.surface_change SOURCE t_surface_change.c COMPONENT win32
 host_c_test(NAME win32k.dc_color_adjustment SOURCE t_dc_color_adjustment.c COMPONENT win32k)
 host_c_test(NAME win32k.surface_cleanup SOURCE t_surface_cleanup.c COMPONENT win32k)
 host_c_test(NAME win32k.rejected_device_bitmap SOURCE t_rejected_device_bitmap.c COMPONENT win32k)
+host_c_test(NAME win32k.wallpaper_fit SOURCE t_wallpaper_fit.c COMPONENT user32)
 host_c_test(NAME win32k.desktop_paint_stack SOURCE t_desktop_paint_stack.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_version_clip SOURCE t_desktop_version_clip.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)

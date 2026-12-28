@@ -2167,6 +2167,23 @@ IntCreateDeviceWallpaperBitmap(
     return NULL;
 }
 
+static HBITMAP ghbmWallpaperNotInDevice;
+
+static BOOLEAN
+IntWallpaperIsInDevice(
+    _In_ PPDEVOBJ ppdev)
+{
+    PSURFACE psurf;
+    BOOLEAN Result;
+
+    psurf = SURFACE_ShareLockSurface(gspv.hbmWallpaper);
+    if (psurf == NULL)
+        return FALSE;
+    Result = DEVBMP_bIsDriverBitmap(psurf) && psurf->SurfObj.hdev == (HDEV)ppdev;
+    SURFACE_ShareUnlockSurface(psurf);
+    return Result;
+}
+
 static BOOL
 IntDrawScaledWallpaper(
     _In_ HDC hDC,
@@ -2185,7 +2202,7 @@ IntDrawScaledWallpaper(
     HBITMAP hOldBitmap;
     PPDEVOBJ ppdev;
     PDC pdc;
-    BOOL Ret;
+    BOOL Ret, SameSize;
     ULONG i;
 
     if (!UserIsEnteredExclusive() || cx <= 0 || cy <= 0)
@@ -2196,6 +2213,17 @@ IntDrawScaledWallpaper(
         return FALSE;
     ppdev = pdc->ppdev;
     DC_UnlockDc(pdc);
+
+    for (i = 0; i < SCALED_WALLPAPER_CACHE; i++)
+    {
+        if (gScaledWallpaper[i].hbmSource != gspv.hbmWallpaper)
+            IntFreeScaledWallpaperEntry(&gScaledWallpaper[i]);
+    }
+
+    SameSize = cx == cxSrc && cy == cySrc && ppdev->gdiinfo.cBitsPixel == 32;
+    if (SameSize && (ppdev->pfn.CreateDeviceBitmap == NULL || ghbmWallpaperNotInDevice == gspv.hbmWallpaper ||
+                     IntWallpaperIsInDevice(ppdev)))
+        return NtGdiBitBlt(hDC, x, y, cx, cy, hWallpaperDC, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
 
     Entry = NULL;
     for (i = 0; i < SCALED_WALLPAPER_CACHE && Entry == NULL; i++)
@@ -2232,6 +2260,13 @@ IntDrawScaledWallpaper(
                 {
                     GreDeleteObject(hbmScaled);
                     hbmScaled = hbmDevice;
+                }
+                else if (SameSize)
+                {
+                    ghbmWallpaperNotInDevice = gspv.hbmWallpaper;
+                    GreDeleteObject(hbmScaled);
+                    NtGdiDeleteObjectApp(hScaledDC);
+                    return NtGdiBitBlt(hDC, x, y, cx, cy, hWallpaperDC, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
                 }
                 GreSetObjectOwner(hbmScaled, GDI_OBJ_HMGR_PUBLIC);
                 Entry = &gScaledWallpaper[giScaledWallpaperNext];
