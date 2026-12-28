@@ -59,7 +59,7 @@ CodecProc(DWORD_PTR Id, HDRVR Driver, UINT Message, LPARAM Param1, LPARAM Param2
 }
 
 static ULONG
-BuildFile(PUCHAR Data)
+BuildFile(PUCHAR Data, BOOL Records)
 {
     static const ULONG Main[] = { 100000, 0, 0, 0, _countof(FrameSizes), 0, 1, 256, 8, 8, 0, 0, 0, 0 };
     static const ULONG Stream[] = { mmioFOURCC('v', 'i', 'd', 's'), CODEC, 0, 0, 0, 1, 10, 0, _countof(FrameSizes), 256, 0, 0, 0, 0x00080008 };
@@ -93,43 +93,47 @@ BuildFile(PUCHAR Data)
     PUT(mmioFOURCC('m', 'o', 'v', 'i'));
     for (i = 0; i < _countof(FrameSizes); i++)
     {
+        if (Records)
+        {
+            PUT(mmioFOURCC('L', 'I', 'S', 'T'));
+            PUT(4 + 8 + FrameSizes[i] + 8 + 6);
+            PUT(mmioFOURCC('r', 'e', 'c', ' '));
+        }
         PUT(mmioFOURCC('0', '0', 'd', 'c'));
         PUT(FrameSizes[i]);
         FillMemory(Data + Size, FrameSizes[i], (UCHAR)(i + 1));
         Size += FrameSizes[i];
+        if (Records)
+        {
+            PUT(mmioFOURCC('J', 'U', 'N', 'K'));
+            PUT(6);
+            FillMemory(Data + Size, 6, 0xFF);
+            Size += 6;
+        }
     }
     *(PULONG)(Data + List) = Size - Movie;
     *(PULONG)(Data + 4) = Size - 8;
     return Size;
 }
 
-START_TEST(AnimateFrameSize)
+static VOID
+TestFile(BOOL Records)
 {
     static UCHAR Data[2048];
     WCHAR Directory[MAX_PATH], Path[MAX_PATH];
-    INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_ANIMATE_CLASS };
-    PIC_INSTALL Install;
-    PIC_REMOVE Remove;
-    HMODULE Module;
     DWORD Written;
     BOOL Result;
     HANDLE File;
     ULONG Size, i;
     HWND Window;
 
-    Module = LoadLibraryW(L"msvfw32.dll");
-    Install = (PIC_INSTALL)GetProcAddress(Module, "ICInstall");
-    Remove = (PIC_REMOVE)GetProcAddress(Module, "ICRemove");
-    ok(Install(ICTYPE_VIDEO, CODEC, (LPARAM)CodecProc, NULL, ICINSTALL_FUNCTION), "ICInstall failed\n");
-
-    Size = BuildFile(Data);
+    Size = BuildFile(Data, Records);
     GetTempPathW(_countof(Directory), Directory);
     GetTempFileNameW(Directory, L"avi", 0, Path);
     File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     ok(WriteFile(File, Data, Size, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
     CloseHandle(File);
 
-    InitCommonControlsEx(&Controls);
     Window = CreateWindowExW(0, ANIMATE_CLASSW, NULL, WS_POPUP | WS_VISIBLE | ACS_TIMER, 0, 0, 50, 50, NULL, NULL, NULL, NULL);
     ok(Window != NULL, "The control was not created: %lu\n", GetLastError());
     Result = (BOOL)SendMessageW(Window, ACM_OPENW, 0, (LPARAM)Path);
@@ -152,5 +156,26 @@ START_TEST(AnimateFrameSize)
     }
     DestroyWindow(Window);
     DeleteFileW(Path);
+}
+
+START_TEST(AnimateFrameSize)
+{
+    INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_ANIMATE_CLASS };
+    PIC_INSTALL Install;
+    PIC_REMOVE Remove;
+    HMODULE Module;
+
+    Module = LoadLibraryW(L"msvfw32.dll");
+    Install = (PIC_INSTALL)GetProcAddress(Module, "ICInstall");
+    Remove = (PIC_REMOVE)GetProcAddress(Module, "ICRemove");
+    ok(Install(ICTYPE_VIDEO, CODEC, (LPARAM)CodecProc, NULL, ICINSTALL_FUNCTION), "ICInstall failed\n");
+    InitCommonControlsEx(&Controls);
+
+    TestFile(FALSE);
+    /* Interleaved files keep each frame in a 'rec ' list, often with padding */
+    winetest_push_context("rec lists");
+    TestFile(TRUE);
+    winetest_pop_context();
+
     Remove(ICTYPE_VIDEO, CODEC, 0);
 }

@@ -19,9 +19,6 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
- *
- * TODO:
- *   - check for the 'rec ' list in some AVI files
  */
 
 #include <stdarg.h>
@@ -619,8 +616,6 @@ static BOOL ANIMATE_GetAviInfo(ANIMATE_INFO *infoPtr)
 	return FALSE;
     }
 
-    /* FIXME: should handle the 'rec ' LIST when present */
-
     infoPtr->lpIndex = Alloc(infoPtr->mah.dwTotalFrames * sizeof(DWORD));
     if (!infoPtr->lpIndex) 
 	return FALSE;
@@ -628,6 +623,13 @@ static BOOL ANIMATE_GetAviInfo(ANIMATE_INFO *infoPtr)
     numFrame = insize = 0;
     while (mmioDescend(infoPtr->hMMio, &mmckInfo, &mmckList, 0) == 0 &&
 	   numFrame < infoPtr->mah.dwTotalFrames) {
+	/* Interleaved files keep each frame in a 'rec ' list: go on with the chunks inside it */
+	if (mmckInfo.ckid == FOURCC_LIST && mmckInfo.fccType == mmioFOURCC('r', 'e', 'c', ' '))
+	    continue;
+	if (mmckInfo.ckid == mmioFOURCC('J', 'U', 'N', 'K')) {
+	    mmioAscend(infoPtr->hMMio, &mmckInfo, 0);
+	    continue;
+	}
 	infoPtr->lpIndex[numFrame] = mmckInfo.dwDataOffset;
 	if (insize < mmckInfo.cksize)
 	    insize = mmckInfo.cksize;
