@@ -712,7 +712,7 @@ KiDispatchExceptionToUser(
     _In_ PCONTEXT Context,
     _In_ PEXCEPTION_RECORD ExceptionRecord)
 {
-    EXCEPTION_RECORD Fault;
+    _SEH2_VOLATILE EXCEPTION_RECORD Fault;
     ULONG Attempt;
 
     /* A user stack that runs out is reported once, as a stack overflow at the address that faulted */
@@ -723,7 +723,7 @@ KiDispatchExceptionToUser(
             KiPushUserExceptionFrame(TrapFrame, Context, ExceptionRecord);
             _SEH2_YIELD(return TRUE);
         }
-        _SEH2_EXCEPT((RtlCopyMemory(&Fault, _SEH2_GetExceptionInformation()->ExceptionRecord, sizeof(Fault)), EXCEPTION_EXECUTE_HANDLER))
+        _SEH2_EXCEPT((Fault = *_SEH2_GetExceptionInformation()->ExceptionRecord, EXCEPTION_EXECUTE_HANDLER))
         {
         }
         _SEH2_END;
@@ -732,7 +732,7 @@ KiDispatchExceptionToUser(
             break;
 
         Fault.ExceptionAddress = ExceptionRecord->ExceptionAddress;
-        RtlCopyMemory(ExceptionRecord, &Fault, sizeof(*ExceptionRecord));
+        *ExceptionRecord = Fault;
     }
 
     return FALSE;

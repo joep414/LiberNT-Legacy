@@ -281,27 +281,6 @@ void
 _SEH3$_JumpToTarget(
     PSEH3$_REGISTRATION_FRAME RegistrationFrame)
 {
-#ifdef __clang__
-        asm volatile (
-            /* Load the registers */
-            "movl 24(%%ecx), %%esp\n\t"
-            "movl 28(%%ecx), %%ebp\n\t"
-
-            "movl 40(%%ecx), %%ebx\n\t"
-            "movl 44(%%ecx), %%esi\n\t"
-            "movl 48(%%ecx), %%edi\n\t"
-
-            /* Stack pointer is 4 off from the call to __SEH3$_RegisterFrame */
-            "addl $4, %%esp\n\t"
-
-            /* Jump into the exception handler */
-            "jmp *%[Target]"
-            : :
-            "c" (RegistrationFrame),
-            "a" (RegistrationFrame->ScopeTable),
-             [Target] "m" (RegistrationFrame->ScopeTable->Target)
-        );
-#else
         asm volatile (
             /* Load the registers */
             "movl 24(%%ecx), %%esp\n\t"
@@ -320,7 +299,6 @@ _SEH3$_JumpToTarget(
             : :
             "c" (RegistrationFrame)
         );
-#endif
 
     __builtin_unreachable();
 }

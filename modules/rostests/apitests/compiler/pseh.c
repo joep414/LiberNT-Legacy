@@ -2632,6 +2632,47 @@ DEFINE_TEST(test_retry_after_filter)
     return status == 0 && retry_raises == 2 && seen[0] == 0x1000 && seen[1] == 0x2000;
 }
 
+static DECLSPEC_NOINLINE void attempt_operation(ULONG_PTR attempt)
+{
+    RaiseException(0xE00DEAD4, 0, 1, &attempt);
+}
+
+/* KiDispatchExceptionToUser pattern: a compiler that unrolls the loop gives both attempts one scope table */
+static DECLSPEC_NOINLINE int count_attempts(void)
+{
+    _SEH2_VOLATILE ULONG_PTR seen;
+    int attempt;
+    int handled = 0;
+
+    for (attempt = 0; attempt < 2; attempt++)
+    {
+        seen = 2;
+
+        _SEH2_TRY
+        {
+            attempt_operation(attempt);
+            _SEH2_YIELD(return -1);
+        }
+        _SEH2_EXCEPT((seen = _SEH2_GetExceptionInformation()->ExceptionRecord->ExceptionInformation[0], EXCEPTION_EXECUTE_HANDLER))
+        {
+            if (++handled > 2)
+                _SEH2_YIELD(return -2);
+        }
+        _SEH2_END;
+
+        if (seen != (ULONG_PTR)attempt)
+            return -3;
+    }
+
+    return handled;
+}
+
+/* A handler continues after the attempt that failed, not after an earlier one */
+DEFINE_TEST(test_two_attempts)
+{
+    return count_attempts() == 2;
+}
+
 DEFINE_TEST(test_finally_goto)
 {
     volatile int val = 0;
@@ -3411,6 +3452,7 @@ START_TEST(pseh)
 		USE_TEST(test_finally_goto),
 		USE_TEST(test_finally_status),
 		USE_TEST(test_retry_after_filter),
+		USE_TEST(test_two_attempts),
 		USE_TEST(test_nested_exception),
 		USE_TEST(test_PSEH3_bug),
 		USE_TEST(test_PSEH3_bug2),
