@@ -33,7 +33,7 @@ DEVBMP_vDeleteRejected(
     if (psurf == NULL)
         return;
 
-    if (psurf->SurfObj.hdev == NULL && psurf->SurfObj.dhsurf != NULL)
+    if (psurf->SurfObj.dhsurf != NULL)
     {
         ppdev->pfn.DeleteDeviceBitmap(psurf->SurfObj.dhsurf);
         psurf->SurfObj.dhsurf = NULL;

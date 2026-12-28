@@ -188,18 +188,6 @@ SURFACE_vCleanup(PVOID ObjectBody)
     {
         ASSERT(pso->dhsurf == NULL);
     }
-    else if ((psurf->flags & DRIVER_CREATED_SURFACE) &&
-             (pso->dhsurf != NULL) && (pso->hdev != NULL))
-    {
-        PPDEVOBJ ppdev = (PPDEVOBJ)pso->hdev;
-
-        if (ppdev->DriverFunctions.DeleteDeviceBitmap != NULL)
-        {
-            ppdev->DriverFunctions.DeleteDeviceBitmap(pso->dhsurf);
-        }
-
-        pso->dhsurf = NULL;
-    }
 
     pvBits = psurf->SurfObj.pvBits;
 
