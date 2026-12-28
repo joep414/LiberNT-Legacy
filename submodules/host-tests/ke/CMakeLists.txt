@@ -42,6 +42,8 @@ host_c_test(NAME ke.kd_usb_keyboard_drop SOURCE t_kd_usb_keyboard_drop.c COMPONE
 host_c_test(NAME ke.kd_boot_log_crash_drop SOURCE t_kd_boot_log_crash_drop.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_boot_log_system_partition SOURCE t_kd_boot_log_system_partition.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.log_release SOURCE t_kd_log_release.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.dbgcap_ring_release SOURCE t_dbgcap_ring_release.c)
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)

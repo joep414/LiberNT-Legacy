@@ -35,7 +35,11 @@ static PVOID volatile KdpPrintOpenLine;
 static CHAR KdpDprintfBuffer[KDP_TIMESTAMP_BYTES + KDP_MSG_BUFFER_SIZE];
 
 #define KDP_WRITER_CHUNK_BYTES 256
+#if DBG
 #define KDP_WRITER_LOG_BYTES (4 * 1024 * 1024)
+#else
+#define KDP_WRITER_LOG_BYTES (256 * 1024)
+#endif
 #define KDP_WRITER_POLL_MS 15
 #define KDP_WRITER_IDLE_POLL_MS 100
 #define KDP_WRITER_IDLE_POLLS 64

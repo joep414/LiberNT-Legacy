@@ -15,7 +15,11 @@
 #include <debug.h>
 
 #define DBGCAP_TAG          'paCD'
+#if DBG
 #define DBGCAP_RING_SIZE    (1024 * 1024)
+#else
+#define DBGCAP_RING_SIZE    (64 * 1024)
+#endif
 #define DBGCAP_MAX_TEXT     512
 
 typedef struct _DBGCAP_CONTEXT
