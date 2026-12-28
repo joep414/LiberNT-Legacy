@@ -3599,6 +3599,61 @@ Exit:
     return Ret;
 }
 
+static BOOLEAN
+IntWallpaperFillsBitmap(
+    _In_ HDC hDC)
+{
+    PSURFACE psurf;
+    SIZEL sizl = { 0, 0 };
+    BOOLEAN Result;
+    PDC pdc;
+
+    if (gspv.hbmWallpaper == NULL || gspv.bBootScreenWallpaper ||
+        (gspv.WallpaperMode != wmFill && gspv.WallpaperMode != wmSpan))
+    {
+        return FALSE;
+    }
+
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return FALSE;
+    if (pdc->dctype == DCTYPE_MEMORY && pdc->dclevel.pSurface != NULL)
+        sizl = pdc->dclevel.pSurface->SurfObj.sizlBitmap;
+    DC_UnlockDc(pdc);
+    if (sizl.cx == 0 || sizl.cx != gspv.cxWallpaper || sizl.cy != gspv.cyWallpaper)
+        return FALSE;
+
+    psurf = SURFACE_ShareLockSurface(gspv.hbmWallpaper);
+    if (psurf == NULL)
+        return FALSE;
+    Result = psurf->SurfObj.iBitmapFormat >= BMF_16BPP && psurf->SurfObj.iBitmapFormat <= BMF_32BPP;
+    SURFACE_ShareUnlockSurface(psurf);
+    return Result;
+}
+
+BOOL FASTCALL
+IntCopyWallpaper(HDC hDC)
+{
+    HBITMAP hOldBitmap;
+    HDC hWallpaperDC;
+    BOOL Ret = FALSE;
+
+    if (!IntWallpaperFillsBitmap(hDC))
+        return FALSE;
+
+    hWallpaperDC = NtGdiCreateCompatibleDC(hDC);
+    if (hWallpaperDC == NULL)
+        return FALSE;
+    hOldBitmap = NtGdiSelectBitmap(hWallpaperDC, gspv.hbmWallpaper);
+    if (hOldBitmap != NULL)
+    {
+        Ret = NtGdiBitBlt(hDC, 0, 0, gspv.cxWallpaper, gspv.cyWallpaper, hWallpaperDC, 0, 0, SRCCOPY, CLR_INVALID, 0);
+        NtGdiSelectBitmap(hWallpaperDC, hOldBitmap);
+    }
+    NtGdiDeleteObjectApp(hWallpaperDC);
+    return Ret;
+}
+
 /*
  * NtUserPaintDesktop
  *

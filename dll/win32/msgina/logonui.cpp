@@ -13,9 +13,12 @@
 #include <math.h>
 extern "C" {
 #include <ndk/exfuncs.h>
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 }
 #include <shellframe.h>
+#include <libernt/wallpapercopy.h>
 #include "logonui.h"
+#include "softbackdrop.h"
 
 #define LOGONUI_TIMER_ANIMATION 1
 #define LOGONUI_TIMER_CLOCK     2
@@ -84,12 +87,15 @@ enum Option
 struct Backdrop
 {
     WCHAR Path[MAX_PATH];
+    FILETIME Written;
+    DWORD SizeHigh;
+    DWORD SizeLow;
     int Width;
     int Height;
     HBITMAP Sharp;
-    HBITMAP Soft;
     UINT32 *SharpBits;
-    UINT32 *SoftBits;
+    HBITMAP Kept;
+    SOFT_BACKDROP Blur;
 };
 
 class LogonScreen;
@@ -125,6 +131,8 @@ static const PowerChoice PowerChoices[] =
 };
 
 static Backdrop g_Backdrops[2];
+static const Backdrop *g_LockBackdrop;
+static BOOL g_BackdropsDone;
 static ULONG_PTR g_GdiplusToken;
 static WNDPROC g_EditProc;
 static HWND g_Cover;
@@ -144,6 +152,44 @@ CreateDib(int Width, int Height, UINT32 **Bits)
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
     return CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)Bits, NULL, 0);
+}
+
+static HBITMAP
+CreateScreenBitmap(int Width, int Height)
+{
+    HDC ScreenDc = GetDC(NULL);
+    HBITMAP Bitmap = NULL;
+
+    if (!ScreenDc)
+        return NULL;
+    if (GetDeviceCaps(ScreenDc, BITSPIXEL) * GetDeviceCaps(ScreenDc, PLANES) == 32)
+        Bitmap = CreateCompatibleBitmap(ScreenDc, Width, Height);
+    ReleaseDC(NULL, ScreenDc);
+    return Bitmap;
+}
+
+static BOOL
+CopyBitmap(HBITMAP To, HBITMAP From, int Width, int Height)
+{
+    HDC ToDc = CreateCompatibleDC(NULL), FromDc = CreateCompatibleDC(NULL);
+    BOOL Copied = FALSE;
+
+    if (ToDc && FromDc)
+    {
+        HGDIOBJ OldTo = SelectObject(ToDc, To), OldFrom = SelectObject(FromDc, From);
+
+        Copied = OldTo && OldFrom && BitBlt(ToDc, 0, 0, Width, Height, FromDc, 0, 0, SRCCOPY);
+        if (OldFrom)
+            SelectObject(FromDc, OldFrom);
+        if (OldTo)
+            SelectObject(ToDc, OldTo);
+        GdiFlush();
+    }
+    if (FromDc)
+        DeleteDC(FromDc);
+    if (ToDc)
+        DeleteDC(ToDc);
+    return Copied;
 }
 
 static LRESULT CALLBACK
@@ -248,7 +294,7 @@ LockScreenUsesWallpaper(PGINA_CONTEXT Context)
 }
 
 static void
-PaintWallpaper(HDC Dc, UINT32 *Bits, int Width, int Height, PCWSTR Path)
+PaintGradient(UINT32 *Bits, int Width, int Height)
 {
     int x, y;
 
@@ -259,7 +305,12 @@ PaintWallpaper(HDC Dc, UINT32 *Bits, int Width, int Height, PCWSTR Path)
         for (x = 0; x < Width; x++)
             Bits[y * Width + x] = (r << 16) | (g << 8) | b;
     }
+}
 
+static void
+PaintWallpaper(UINT32 *Bits, int Width, int Height, PCWSTR Path)
+{
+    PaintGradient(Bits, Width, Height);
     if (!Path[0])
         return;
 
@@ -271,129 +322,40 @@ PaintWallpaper(HDC Dc, UINT32 *Bits, int Width, int Height, PCWSTR Path)
 
     Gdiplus::REAL Scale = max((Gdiplus::REAL)Width / ImageWidth, (Gdiplus::REAL)Height / ImageHeight);
     Gdiplus::REAL SourceWidth = Width / Scale, SourceHeight = Height / Scale;
-    Gdiplus::Graphics Graphics(Dc);
+    Gdiplus::Bitmap Target(Width, Height, Width * sizeof(UINT32), PixelFormat32bppRGB, (BYTE *)Bits);
+    Gdiplus::Graphics Graphics(&Target);
+    Gdiplus::ImageAttributes Attributes;
 
+    Attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
     Graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
     Graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
     Graphics.DrawImage(&Image, Gdiplus::RectF(0, 0, (Gdiplus::REAL)Width, (Gdiplus::REAL)Height),
                        (ImageWidth - SourceWidth) / 2, (ImageHeight - SourceHeight) / 2, SourceWidth, SourceHeight,
-                       Gdiplus::UnitPixel);
+                       Gdiplus::UnitPixel, &Attributes);
 }
 
-static void
-BoxBlur(int *Channel, int *Scratch, int Width, int Height, int Radius)
+static BOOL
+CopyDesktopWallpaper(HBITMAP Bitmap, PCWSTR Path)
 {
-    int x, y, i, Sum, Count;
+    WCHAR Shown[MAX_PATH];
+    BOOL Copied = FALSE;
+    HGDIOBJ Old;
+    HDC Dc;
 
-    for (y = 0; y < Height; y++)
+    if (!Path[0] || !SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Shown), Shown, 0) || _wcsicmp(Shown, Path))
+        return FALSE;
+
+    Dc = CreateCompatibleDC(NULL);
+    if (!Dc)
+        return FALSE;
+    Old = SelectObject(Dc, Bitmap);
+    if (Old)
     {
-        for (x = 0; x < Width; x++)
-        {
-            Sum = 0;
-            Count = 0;
-            for (i = -Radius; i <= Radius; i++)
-            {
-                if (x + i >= 0 && x + i < Width)
-                {
-                    Sum += Channel[y * Width + x + i];
-                    Count++;
-                }
-            }
-            Scratch[y * Width + x] = Sum / Count;
-        }
+        Copied = NtUserCallOneParam((DWORD_PTR)Dc, WALLPAPER_COPY_ROUTINE) != 0;
+        SelectObject(Dc, Old);
     }
-    for (y = 0; y < Height; y++)
-    {
-        for (x = 0; x < Width; x++)
-        {
-            Sum = 0;
-            Count = 0;
-            for (i = -Radius; i <= Radius; i++)
-            {
-                if (y + i >= 0 && y + i < Height)
-                {
-                    Sum += Scratch[(y + i) * Width + x];
-                    Count++;
-                }
-            }
-            Channel[y * Width + x] = Sum / Count;
-        }
-    }
-}
-
-static void
-SoftenWallpaper(const UINT32 *Source, UINT32 *Target, int Width, int Height)
-{
-    const int Factor = 12;
-    int SmallWidth = max(2, Width / Factor), SmallHeight = max(2, Height / Factor);
-    SIZE_T Count = (SIZE_T)SmallWidth * SmallHeight;
-    int *Channels = (int *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Count * 4 * sizeof(int));
-    int *Scratch, *Plane[3];
-    int x, y, c, Pass;
-
-    if (!Channels)
-    {
-        CopyMemory(Target, Source, (SIZE_T)Width * Height * sizeof(UINT32));
-        return;
-    }
-    for (c = 0; c < 3; c++)
-        Plane[c] = Channels + c * Count;
-    Scratch = Channels + 3 * Count;
-
-    for (y = 0; y < SmallHeight; y++)
-    {
-        for (x = 0; x < SmallWidth; x++)
-        {
-            int Sum[3] = {0, 0, 0}, Samples = 0, sx, sy;
-
-            for (sy = y * Height / SmallHeight; sy < (y + 1) * Height / SmallHeight; sy += 2)
-            {
-                for (sx = x * Width / SmallWidth; sx < (x + 1) * Width / SmallWidth; sx += 2)
-                {
-                    UINT32 Pixel = Source[sy * Width + sx];
-
-                    Sum[0] += (Pixel >> 16) & 0xFF;
-                    Sum[1] += (Pixel >> 8) & 0xFF;
-                    Sum[2] += Pixel & 0xFF;
-                    Samples++;
-                }
-            }
-            for (c = 0; c < 3; c++)
-                Plane[c][y * SmallWidth + x] = Samples ? Sum[c] / Samples : 0;
-        }
-    }
-    for (Pass = 0; Pass < 3; Pass++)
-    {
-        for (c = 0; c < 3; c++)
-            BoxBlur(Plane[c], Scratch, SmallWidth, SmallHeight, 2);
-    }
-
-    for (y = 0; y < Height; y++)
-    {
-        float fy = ((float)y + 0.5f) * SmallHeight / Height - 0.5f;
-        int y0 = max(0, min(SmallHeight - 1, (int)fy)), y1 = min(SmallHeight - 1, y0 + 1);
-        float wy = max(0.0f, min(1.0f, fy - y0));
-
-        for (x = 0; x < Width; x++)
-        {
-            float fx = ((float)x + 0.5f) * SmallWidth / Width - 0.5f;
-            int x0 = max(0, min(SmallWidth - 1, (int)fx)), x1 = min(SmallWidth - 1, x0 + 1);
-            float wx = max(0.0f, min(1.0f, fx - x0));
-            UINT32 Pixel = 0;
-
-            for (c = 0; c < 3; c++)
-            {
-                float Top = Plane[c][y0 * SmallWidth + x0] * (1 - wx) + Plane[c][y0 * SmallWidth + x1] * wx;
-                float Bottom = Plane[c][y1 * SmallWidth + x0] * (1 - wx) + Plane[c][y1 * SmallWidth + x1] * wx;
-                int Value = (int)((Top * (1 - wy) + Bottom * wy) * 0.58f);
-
-                Pixel |= (UINT32)min(255, max(0, Value)) << (16 - 8 * c);
-            }
-            Target[y * Width + x] = Pixel;
-        }
-    }
-
-    HeapFree(GetProcessHeap(), 0, Channels);
+    DeleteDC(Dc);
+    return Copied;
 }
 
 static void
@@ -417,44 +379,146 @@ ShadeLockScreen(UINT32 *Bits, int Width, int Height)
     }
 }
 
-static Backdrop *
-LoadBackdrop(PGINA_CONTEXT Context, BOOL User, int Width, int Height)
+static BOOL
+BackdropCurrent(const Backdrop *Entry, PCWSTR Path, const WIN32_FILE_ATTRIBUTE_DATA *File, int Width, int Height,
+                BOOL NeedSharp)
 {
+    if (!Entry->Blur.Pixels || _wcsicmp(Entry->Path, Path) ||
+        Entry->Written.dwLowDateTime != File->ftLastWriteTime.dwLowDateTime ||
+        Entry->Written.dwHighDateTime != File->ftLastWriteTime.dwHighDateTime ||
+        Entry->SizeHigh != File->nFileSizeHigh || Entry->SizeLow != File->nFileSizeLow)
+    {
+        return FALSE;
+    }
+    return !NeedSharp || ((Entry->Sharp || Entry->Kept) && Entry->Width == Width && Entry->Height == Height);
+}
+
+static void
+ReleaseSharp(Backdrop *Entry)
+{
+    if (Entry->Sharp)
+        DeleteObject(Entry->Sharp);
+    Entry->Sharp = NULL;
+    Entry->SharpBits = NULL;
+}
+
+static void
+ReleaseBackdrop(Backdrop *Entry)
+{
+    ReleaseSharp(Entry);
+    if (Entry->Kept)
+        DeleteObject(Entry->Kept);
+    Entry->Kept = NULL;
+}
+
+static void
+StoreSharp(Backdrop *Entry)
+{
+    if (!Entry->Sharp)
+        return;
+    if (!Entry->Kept)
+    {
+        Entry->Kept = CreateScreenBitmap(Entry->Width, Entry->Height);
+        if (!Entry->Kept)
+            return;
+        if (!CopyBitmap(Entry->Kept, Entry->Sharp, Entry->Width, Entry->Height))
+        {
+            DeleteObject(Entry->Kept);
+            Entry->Kept = NULL;
+            return;
+        }
+    }
+    ReleaseSharp(Entry);
+}
+
+static BOOL
+RestoreSharp(Backdrop *Entry)
+{
+    if (Entry->Sharp)
+        return TRUE;
+    if (!Entry->Kept)
+        return FALSE;
+    Entry->Sharp = CreateDib(Entry->Width, Entry->Height, &Entry->SharpBits);
+    if (Entry->Sharp && CopyBitmap(Entry->Sharp, Entry->Kept, Entry->Width, Entry->Height))
+        return TRUE;
+    ReleaseSharp(Entry);
+    return FALSE;
+}
+
+static const Backdrop *
+BackdropToKeep(LOGONUI_MODE Mode)
+{
+    return Mode == LogonUiSignIn ? NULL : g_LockBackdrop;
+}
+
+static void
+ReleaseBackdrops(const Backdrop *Keep)
+{
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        if (&g_Backdrops[i] == Keep)
+            StoreSharp(&g_Backdrops[i]);
+        else
+            ReleaseBackdrop(&g_Backdrops[i]);
+    }
+}
+
+static BOOL
+BackdropsDone(LOGONUI_MODE Mode, INT Result)
+{
+    if (Mode == LogonUiSignIn)
+        return Result == WLX_SAS_ACTION_LOGON;
+    if (Mode == LogonUiUnlock)
+        return Result == WLX_SAS_ACTION_UNLOCK_WKSTA;
+    return Mode == LogonUiOptions && Result != WLX_SAS_ACTION_LOCK_WKSTA;
+}
+
+static Backdrop *
+LoadBackdrop(PGINA_CONTEXT Context, BOOL User, int Width, int Height, BOOL NeedSharp)
+{
+    WIN32_FILE_ATTRIBUTE_DATA File = {};
     Backdrop *Entry;
     WCHAR Path[MAX_PATH];
-    HDC Dc;
-    HGDIOBJ Old;
+    BOOL Lock = User && NeedSharp;
 
     User = User && LockScreenUsesWallpaper(Context);
     Entry = &g_Backdrops[User ? 1 : 0];
+    if (Lock)
+        g_LockBackdrop = Entry;
 
     WallpaperPath(Context, User, Path);
-    if (Entry->Sharp && Entry->Width == Width && Entry->Height == Height && !_wcsicmp(Entry->Path, Path))
+    if (Path[0] && !GetFileAttributesExW(Path, GetFileExInfoStandard, &File))
+        ZeroMemory(&File, sizeof(File));
+    if (BackdropCurrent(Entry, Path, &File, Width, Height, NeedSharp) && (!NeedSharp || RestoreSharp(Entry)))
         return Entry;
 
-    if (Entry->Sharp)
-        DeleteObject(Entry->Sharp);
-    if (Entry->Soft)
-        DeleteObject(Entry->Soft);
-    ZeroMemory(Entry, sizeof(*Entry));
+    ReleaseBackdrop(Entry);
+    if (!BackdropCurrent(Entry, Path, &File, Width, Height, FALSE))
+    {
+        SoftBackdropFree(&Entry->Blur);
+        ZeroMemory(Entry, sizeof(*Entry));
+    }
 
     Entry->Sharp = CreateDib(Width, Height, &Entry->SharpBits);
-    Entry->Soft = CreateDib(Width, Height, &Entry->SoftBits);
-    if (!Entry->Sharp || !Entry->Soft)
+    if (!Entry->Sharp)
         return NULL;
 
-    Dc = CreateCompatibleDC(NULL);
-    Old = SelectObject(Dc, Entry->Sharp);
-    PaintWallpaper(Dc, Entry->SharpBits, Width, Height, Path);
-    SelectObject(Dc, Old);
-    DeleteDC(Dc);
-    GdiFlush();
-
-    SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
-    ShadeLockScreen(Entry->SharpBits, Width, Height);
+    if (!CopyDesktopWallpaper(Entry->Sharp, Path))
+        PaintWallpaper(Entry->SharpBits, Width, Height, Path);
+    if (!Entry->Blur.Pixels)
+        SoftBackdropCreate(&Entry->Blur, Entry->SharpBits, Width, Height);
     StringCchCopyW(Entry->Path, _countof(Entry->Path), Path);
+    Entry->Written = File.ftLastWriteTime;
+    Entry->SizeHigh = File.nFileSizeHigh;
+    Entry->SizeLow = File.nFileSizeLow;
     Entry->Width = Width;
     Entry->Height = Height;
+    if (NeedSharp)
+        ShadeLockScreen(Entry->SharpBits, Width, Height);
+    else
+        ReleaseSharp(Entry);
     return Entry;
 }
 
@@ -466,8 +530,7 @@ CaptureBackdrop(Backdrop *Entry, int Width, int Height)
 
     ZeroMemory(Entry, sizeof(*Entry));
     Entry->Sharp = CreateDib(Width, Height, &Entry->SharpBits);
-    Entry->Soft = CreateDib(Width, Height, &Entry->SoftBits);
-    if (!Entry->Sharp || !Entry->Soft)
+    if (!Entry->Sharp)
         return FALSE;
 
     ScreenDc = GetDC(NULL);
@@ -479,40 +542,27 @@ CaptureBackdrop(Backdrop *Entry, int Width, int Height)
     ReleaseDC(NULL, ScreenDc);
     GdiFlush();
 
-    SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
-    Entry->Width = Width;
-    Entry->Height = Height;
+    SoftBackdropCreate(&Entry->Blur, Entry->SharpBits, Width, Height);
+    ReleaseSharp(Entry);
     return TRUE;
 }
 
 static BOOL
-StretchBackdrop(Backdrop *Entry, const Backdrop *From, int Width, int Height)
+AnimationBuffers(int Width, int Height, BOOL NeedBefore, HBITMAP *Layer, UINT32 **LayerBits, HBITMAP *Before,
+                 UINT32 **BeforeBits)
 {
-    HDC Source, Target;
-    HGDIOBJ OldSource, OldTarget;
-
-    ZeroMemory(Entry, sizeof(*Entry));
-    Entry->Sharp = CreateDib(Width, Height, &Entry->SharpBits);
-    Entry->Soft = CreateDib(Width, Height, &Entry->SoftBits);
-    if (!Entry->Sharp || !Entry->Soft)
-        return FALSE;
-
-    Source = CreateCompatibleDC(NULL);
-    Target = CreateCompatibleDC(NULL);
-    OldSource = SelectObject(Source, From->Sharp);
-    OldTarget = SelectObject(Target, Entry->Sharp);
-    SetStretchBltMode(Target, HALFTONE);
-    StretchBlt(Target, 0, 0, Width, Height, Source, 0, 0, From->Width, From->Height, SRCCOPY);
-    SelectObject(Target, OldTarget);
-    SelectObject(Source, OldSource);
-    DeleteDC(Target);
-    DeleteDC(Source);
-    GdiFlush();
-
-    SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
-    Entry->Width = Width;
-    Entry->Height = Height;
-    return TRUE;
+    *Before = NULL;
+    *LayerBits = *BeforeBits = NULL;
+    *Layer = CreateDib(Width, Height, LayerBits);
+    if (*Layer && NeedBefore)
+        *Before = CreateDib(Width, Height, BeforeBits);
+    if (*Layer && (*Before || !NeedBefore))
+        return TRUE;
+    if (*Layer)
+        DeleteObject(*Layer);
+    *Layer = NULL;
+    *LayerBits = *BeforeBits = NULL;
+    return FALSE;
 }
 
 static void
@@ -868,7 +918,7 @@ public:
         if (Mode == LogonUiPower)
             Wall = CaptureBackdrop(&Captured, Width, Height) ? &Captured : NULL;
         else
-            Wall = LoadBackdrop(Context, Locked(), Width, Height);
+            Wall = LoadBackdrop(Context, Locked(), Width, Height, NeedSharp());
         if (!Wall)
             return FALSE;
 
@@ -878,12 +928,9 @@ public:
         BackdropDc = CreateCompatibleDC(ScreenDc);
         ReleaseDC(NULL, ScreenDc);
         FrameBitmap = CreateDib(Width, Height, &FrameBits);
-        LayerBitmap = CreateDib(Width, Height, &LayerBits);
-        BeforeBitmap = CreateDib(Width, Height, &BeforeBits);
-        if (!FrameDc || !LayerDc || !BackdropDc || !FrameBitmap || !LayerBitmap)
+        if (!FrameDc || !LayerDc || !BackdropDc || !FrameBitmap)
             return FALSE;
         OldFrame = SelectObject(FrameDc, FrameBitmap);
-        OldLayer = SelectObject(LayerDc, LayerBitmap);
 
         ClockFont = MakeFont(L"Selawik Light", 132);
         DateFont = MakeFont(L"Selawik Semilight", 32);
@@ -943,8 +990,11 @@ public:
         SetTimer(Window, LOGONUI_TIMER_CLOCK, LOGONUI_CLOCK_MS, NULL);
         Layout(0);
         if ((Mode == LogonUiSignIn || Mode == LogonUiUnlock) && g_LockWindow && IsWindowVisible(g_LockWindow))
-            Start(Anim::Dismiss, 340);
-        else if (Current != Page::Lock)
+        {
+            if (StartBuffers(FALSE))
+                Start(Anim::Dismiss, 340);
+        }
+        else if (Current != Page::Lock && StartBuffers(TRUE))
         {
             SaveScreen();
             Start(Anim::Enter, 300);
@@ -954,10 +1004,9 @@ public:
         g_LogonUiShown = TRUE;
         LogonUiRemoveCover();
         if (Current == Page::Lock)
-        {
             g_LockWindow = Window;
+        if (Animation == Anim::None)
             ShowFields(TRUE);
-        }
         if (Pending)
             PostMessageW(Window, WM_LOGONUI_DONE, 0, (LPARAM)Pending);
         return TRUE;
@@ -984,19 +1033,13 @@ public:
             SelectObject(FrameDc, OldFrame);
             DeleteDC(FrameDc);
         }
+        EndBuffers();
         if (LayerDc)
-        {
-            SelectObject(LayerDc, OldLayer);
             DeleteDC(LayerDc);
-        }
         if (BackdropDc)
             DeleteDC(BackdropDc);
         if (FrameBitmap)
             DeleteObject(FrameBitmap);
-        if (LayerBitmap)
-            DeleteObject(LayerBitmap);
-        if (BeforeBitmap)
-            DeleteObject(BeforeBitmap);
         HFONT Fonts[] = {ClockFont, DateFont, NameFont, BodyFont, SmallFont, OptionFont};
         for (HFONT Font : Fonts)
         {
@@ -1007,40 +1050,49 @@ public:
             DeleteObject(FieldBrush);
         HeapFree(GetProcessHeap(), 0, LegalCaption);
         HeapFree(GetProcessHeap(), 0, LegalText);
-        if (Captured.Sharp)
-            DeleteObject(Captured.Sharp);
-        if (Captured.Soft)
-            DeleteObject(Captured.Soft);
+        SoftBackdropFree(&Captured.Blur);
+    }
+
+    BOOL NeedSharp() const
+    {
+        return Mode == LogonUiNotice || Mode == LogonUiLockedNotice || g_LockWindow != NULL;
+    }
+
+    BOOL StartBuffers(BOOL NeedBefore)
+    {
+        EndBuffers();
+        if (!AnimationBuffers(Width, Height, NeedBefore, &LayerBitmap, &LayerBits, &BeforeBitmap, &BeforeBits))
+            return FALSE;
+        OldLayer = SelectObject(LayerDc, LayerBitmap);
+        return TRUE;
+    }
+
+    void EndBuffers()
+    {
+        if (LayerBitmap)
+        {
+            SelectObject(LayerDc, OldLayer);
+            DeleteObject(LayerBitmap);
+        }
+        if (BeforeBitmap)
+            DeleteObject(BeforeBitmap);
+        LayerBitmap = BeforeBitmap = NULL;
+        LayerBits = BeforeBits = NULL;
     }
 
     BOOL Resize()
     {
         int NewWidth = GetSystemMetrics(SM_CXSCREEN), NewHeight = GetSystemMetrics(SM_CYSCREEN);
-        UINT32 *NewFrameBits = NULL, *NewLayerBits = NULL, *NewBeforeBits = NULL;
-        HBITMAP NewFrame, NewLayer, NewBefore;
-        Backdrop NewCaptured = {};
+        UINT32 *NewFrameBits = NULL;
+        HBITMAP NewFrame;
         Anim Running = Animation;
 
         if (NewWidth <= 0 || NewHeight <= 0 || (NewWidth == Width && NewHeight == Height))
             return TRUE;
         ASSERT(FrameDc && LayerDc && BackdropDc && Wall);
         NewFrame = CreateDib(NewWidth, NewHeight, &NewFrameBits);
-        NewLayer = CreateDib(NewWidth, NewHeight, &NewLayerBits);
-        NewBefore = CreateDib(NewWidth, NewHeight, &NewBeforeBits);
-        if (NewFrame && NewLayer && NewBefore && Mode == LogonUiPower &&
-            !StretchBackdrop(&NewCaptured, &Captured, NewWidth, NewHeight))
-        {
-            DeleteObject(NewCaptured.Sharp);
-            DeleteObject(NewCaptured.Soft);
-            NewCaptured = {};
-        }
-        if (!NewFrame || !NewLayer || !NewBefore || (Mode == LogonUiPower && !NewCaptured.Sharp))
-        {
-            DeleteObject(NewFrame);
-            DeleteObject(NewLayer);
-            DeleteObject(NewBefore);
+        if (!NewFrame)
             return FALSE;
-        }
 
         if (Running != Anim::None)
         {
@@ -1049,36 +1101,21 @@ public:
             if (!Busy)
                 KillTimer(Window, LOGONUI_TIMER_ANIMATION);
         }
-        if (Mode == LogonUiPower)
+        EndBuffers();
+        if (Mode != LogonUiPower)
         {
-            DeleteObject(Captured.Sharp);
-            DeleteObject(Captured.Soft);
-            Captured = NewCaptured;
-            Wall = &Captured;
-        }
-        else
-        {
-            Wall = LoadBackdrop(Context, Locked(), NewWidth, NewHeight);
+            Wall = LoadBackdrop(Context, Locked(), NewWidth, NewHeight, NeedSharp());
             if (!Wall)
             {
                 DeleteObject(NewFrame);
-                DeleteObject(NewLayer);
-                DeleteObject(NewBefore);
                 return FALSE;
             }
         }
 
         SelectObject(FrameDc, NewFrame);
-        SelectObject(LayerDc, NewLayer);
         DeleteObject(FrameBitmap);
-        DeleteObject(LayerBitmap);
-        DeleteObject(BeforeBitmap);
         FrameBitmap = NewFrame;
-        LayerBitmap = NewLayer;
-        BeforeBitmap = NewBefore;
         FrameBits = NewFrameBits;
-        LayerBits = NewLayerBits;
-        BeforeBits = NewBeforeBits;
         Width = NewWidth;
         Height = NewHeight;
         Scale = max(0.6f, min(2.0f, Height / 1080.0f));
@@ -1126,6 +1163,8 @@ public:
 
     void Start(Anim Kind, DWORD Length)
     {
+        if (Kind != Anim::Enter && Kind != Anim::Dismiss)
+            EndBuffers();
         Animation = Kind;
         AnimationStart = GetTickCount64();
         AnimationLength = Length;
@@ -1151,6 +1190,8 @@ public:
             if (Finished == Anim::Shake || Animation == Anim::Shake)
                 Layout(Animation == Anim::Shake ? ShakeOffset() : 0);
         }
+        if (Animation == Anim::None)
+            EndBuffers();
         if (Animation == Anim::None && !Busy)
             KillTimer(Window, LOGONUI_TIMER_ANIMATION);
         InvalidateRect(Window, NULL, FALSE);
@@ -1317,7 +1358,9 @@ public:
 
     void SwitchPage(Page Next)
     {
-        if (BeforeBitmap)
+        BOOL Animate = StartBuffers(TRUE);
+
+        if (Animate)
         {
             GdiFlush();
             CopyMemory(BeforeBits, FrameBits, (SIZE_T)Width * Height * sizeof(UINT32));
@@ -1327,7 +1370,18 @@ public:
         Hover = HitNone;
         Focus = 0;
         Layout(0);
-        Start(Anim::Enter, 260);
+        if (Animate)
+        {
+            Start(Anim::Enter, 260);
+            return;
+        }
+        Animation = Anim::None;
+        Progress = 1.0f;
+        if (!Busy)
+            KillTimer(Window, LOGONUI_TIMER_ANIMATION);
+        ShowFields(FALSE);
+        ShowFields(TRUE);
+        InvalidateRect(Window, NULL, FALSE);
     }
 
     void SetMessage(UINT Id, PCWSTR Argument)
@@ -1615,6 +1669,7 @@ public:
         if (Welcome)
             Busy = TRUE;
         Animation = Anim::None;
+        EndBuffers();
         Layout(0);
         Render();
         GdiFlush();
@@ -2197,6 +2252,15 @@ public:
             OffsetRect(&OptionRows[i], 0, Shift);
     }
 
+    void DrawBlur()
+    {
+        GdiFlush();
+        if (Wall->Blur.Pixels)
+            SoftBackdropDraw(&Wall->Blur, FrameBits, Width, Height);
+        else
+            PaintGradient(FrameBits, Width, Height);
+    }
+
     void CopyBackdrop(HDC Target, HBITMAP Source)
     {
         HGDIOBJ Old = SelectObject(BackdropDc, Source);
@@ -2211,11 +2275,12 @@ public:
         int Shift = 0;
         BYTE Alpha = 255;
 
+        ASSERT(Wall->Sharp || (!Sharp && Animation != Anim::Dismiss));
         if (Animation == Anim::Dismiss)
         {
             int Offset = (int)(EaseInOut(Progress) * Height);
 
-            CopyBackdrop(FrameDc, Wall->Soft);
+            DrawBlur();
             DrawContent(FrameDc, 0);
             CopyBackdrop(LayerDc, Wall->Sharp);
             DrawLock(LayerDc, 0);
@@ -2228,7 +2293,10 @@ public:
             return;
         }
 
-        CopyBackdrop(FrameDc, Sharp ? Wall->Sharp : Wall->Soft);
+        if (Sharp)
+            CopyBackdrop(FrameDc, Wall->Sharp);
+        else
+            DrawBlur();
         if (Animation == Anim::Enter)
         {
             float Eased = EaseOut(Progress);
@@ -2244,11 +2312,8 @@ public:
 
         BitBlt(LayerDc, 0, 0, Width, Height, FrameDc, 0, 0, SRCCOPY);
         DrawContent(LayerDc, Shift);
-        if (Animation == Anim::Enter && BeforeBitmap)
-        {
-            GdiFlush();
-            CopyMemory(FrameBits, BeforeBits, (SIZE_T)Width * Height * sizeof(UINT32));
-        }
+        GdiFlush();
+        CopyMemory(FrameBits, BeforeBits, (SIZE_T)Width * Height * sizeof(UINT32));
         BLENDFUNCTION Blend = {AC_SRC_OVER, 0, Alpha, 0};
         GdiAlphaBlend(FrameDc, 0, 0, Width, Height, LayerDc, 0, 0, Width, Height, Blend);
     }
@@ -2504,6 +2569,9 @@ LogonUiRun(
         return WLX_SAS_ACTION_NONE;
     }
 
+    if (Mode == LogonUiNotice || Mode == LogonUiSignIn)
+        ReleaseBackdrop(&g_Backdrops[1]);
+
     if (Mode == LogonUiSignIn && pgContext->bAutoAdminLogon && !HasLegalNotice())
     {
         Failed = (LogonJob *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(LogonJob));
@@ -2523,6 +2591,7 @@ LogonUiRun(
             {
                 SecureZeroMemory(Failed, sizeof(*Failed));
                 HeapFree(GetProcessHeap(), 0, Failed);
+                ReleaseBackdrops(NULL);
                 return WLX_SAS_ACTION_LOGON;
             }
         }
@@ -2539,6 +2608,8 @@ LogonUiRun(
         return WLX_SAS_ACTION_NONE;
     }
     Screen->Pending = Failed;
+    if (Mode == LogonUiNotice || Mode == LogonUiLockedNotice)
+        g_BackdropsDone = FALSE;
     Result = pgContext->pWlxFuncs->WlxDialogBoxParam(pgContext->hWlx,
                                                      pgContext->hDllInstance,
                                                      MAKEINTRESOURCEW(IDD_LOGONUI),
@@ -2546,6 +2617,11 @@ LogonUiRun(
                                                      LogonUiDialogProc,
                                                      (LPARAM)Screen);
     delete Screen;
+
+    if (BackdropsDone(Mode, Result))
+        g_BackdropsDone = TRUE;
+    if (g_BackdropsDone && !g_LockWindow)
+        ReleaseBackdrops(BackdropToKeep(Mode));
 
     if ((Mode == LogonUiNotice || Mode == LogonUiLockedNotice) &&
         (Result == WLX_SAS_ACTION_SHUTDOWN_POWER_OFF || Result == WLX_SAS_ACTION_SHUTDOWN_REBOOT))

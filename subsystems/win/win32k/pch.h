@@ -104,6 +104,7 @@ extern "C" {
 #include <include/ntgdihdl.h>
 #include <include/ntgdibad.h>
 #include <libernt/driverstretch.h>
+#include <libernt/wallpapercopy.h>
 
 #ifndef __cplusplus
 #include <include/ntusrtyp.h>
