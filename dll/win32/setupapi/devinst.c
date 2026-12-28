@@ -1532,64 +1532,6 @@ HKEY WINAPI SetupDiCreateDevRegKeyA(
     return key;
 }
 
-/***********************************************************************
- *              SetupDiRemoveDevice (SETUPAPI.@)
- */
-BOOL WINAPI
-SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
-{
-    struct DeviceInfoSet *Set = (struct DeviceInfoSet *)DeviceInfoSet;
-    struct DeviceInfo *Device;
-    PLIST_ENTRY ListEntry;
-    CONFIGRET cr;
-    PNP_VETO_TYPE VetoType;
-    WCHAR VetoName[MAX_PATH];
-
-    if (!Set || DeviceInfoSet == INVALID_HANDLE_VALUE || Set->magic != SETUP_DEVICE_INFO_SET_MAGIC)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    if (!DeviceInfoData || DeviceInfoData->cbSize != sizeof(*DeviceInfoData) || !DeviceInfoData->Reserved)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Device = (struct DeviceInfo *)DeviceInfoData->Reserved;
-    if (Device->set != Set || !Device->dnDevInst)
-    {
-        SetLastError(ERROR_NO_SUCH_DEVINST);
-        return FALSE;
-    }
-    if (!pSetupIsUserAdmin())
-    {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-
-    cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
-                                       ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr == CR_REMOVE_VETOED)
-        Device->InstallParams.Flags |= DI_NEEDREBOOT;
-    else if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    cr = CM_Uninstall_DevNode_Ex(Device->dnDevInst, 0, Set->hMachine);
-    if (cr != CR_SUCCESS)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    for (ListEntry = Device->InterfaceListHead.Flink; ListEntry != &Device->InterfaceListHead; ListEntry = ListEntry->Flink)
-        CONTAINING_RECORD(ListEntry, struct DeviceInterface, ListEntry)->Flags |= SPINT_REMOVED;
-    Device->dnDevInst = 0;
-    DeviceInfoData->DevInst = 0;
-    SetLastError(ERROR_SUCCESS);
-    return TRUE;
-}
-
 static HKEY
 OpenHardwareProfileKey(
     IN HKEY HKLM,
@@ -1657,6 +1599,11 @@ HKEY WINAPI SetupDiCreateDevRegKeyW(
     }
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
+    if (!deviceInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
+        return INVALID_HANDLE_VALUE;
+    }
 
         if (Scope == DICS_FLAG_GLOBAL)
             RootKey = set->HKLM;
@@ -6968,7 +6915,7 @@ SetupDiChangeState(
         case DICS_DISABLE:
         {
             if (PropChange->Scope == DICS_FLAG_GLOBAL)
-                return SETUPAPI_ChangeGlobalState(deviceInfo->dnDevInst, PropChange->StateChange, set->hMachine);
+                return SETUPAPI_ChangeGlobalState(set, deviceInfo, PropChange->StateChange);
 
             hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
             if (hRootKey == INVALID_HANDLE_VALUE)
@@ -8185,7 +8132,7 @@ cleanup:
 
 HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegCreateKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &enumKey, NULL);
@@ -8195,7 +8142,10 @@ HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDe
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8366,7 +8316,7 @@ cleanup:
 
 HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegOpenKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, READ_CONTROL, &enumKey);
@@ -8376,7 +8326,10 @@ HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesi
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8503,6 +8456,11 @@ HKEY WINAPI SetupDiOpenDevRegKey(
     if (devInfo->set != set)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
         return INVALID_HANDLE_VALUE;
     }
     if (devInfo->Phantom)
@@ -8639,6 +8597,11 @@ BOOL WINAPI SetupDiDeleteDevRegKey(
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
     if (devInfo->Phantom)
     {

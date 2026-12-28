@@ -226,10 +226,10 @@ ExpSystemErrorHandler(
 
 static
 BOOLEAN
-ExpThreadFailsCriticalErrors(VOID)
+ExpThreadModeHidesHardErrors(VOID)
 {
-    PTEB Teb = PsGetCurrentThread()->Tcb.Teb;
-    ULONG Mode = 0;
+    PTEB Teb = PsGetCurrentThreadTeb();
+    ULONG Mode;
 
     PAGED_CODE();
 
@@ -238,14 +238,14 @@ ExpThreadFailsCriticalErrors(VOID)
         return FALSE;
     }
 
-    /* TODO: a WoW64 thread keeps its mode in its 32-bit TEB, which is not read */
     _SEH2_TRY
     {
+        ProbeForRead(&Teb->HardErrorMode, sizeof(ULONG), sizeof(ULONG));
         Mode = Teb->HardErrorMode;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Mode = 0;
+        _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
 
@@ -271,6 +271,7 @@ ExpRaiseHardError(
     PETHREAD Thread = PsGetCurrentThread();
     HARDERROR_MSG Message;
     SIZE_T BufferLength = sizeof(Message);
+    ULONG Flags = ALPC_MSGFLG_SYNC_REQUEST;
     PVOID ErrorPort;
     NTSTATUS Status;
 
@@ -301,9 +302,9 @@ ExpRaiseHardError(
      * as its own to deal with, unless the error says it overrides that.
      */
     if (Thread->HardErrorsAreDisabled ||
-        (!(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE) &&
-         (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) ||
-          ExpThreadFailsCriticalErrors())))
+        (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) &&
+         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)) ||
+        ExpThreadModeHidesHardErrors())
     {
         *Response = ResponseReturnToCaller;
         return STATUS_SUCCESS;
@@ -370,8 +371,13 @@ ExpRaiseHardError(
                       NumberOfParameters * sizeof(ULONG_PTR));
     }
 
+    if (ExGetPreviousMode() != KernelMode)
+    {
+        Flags |= ALPC_MSGFLG_WAIT_USER_MODE;
+    }
+
     Status = LpcSendWaitReceivePort(ErrorPort,
-                                    ALPC_MSGFLG_SYNC_REQUEST,
+                                    Flags,
                                     &Message.h,
                                     &Message.h,
                                     &BufferLength,

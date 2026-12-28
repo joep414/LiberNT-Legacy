@@ -19,10 +19,15 @@ START_TEST(ClaimBlocks)
     ok_int(IopResDbClaimBlocks(IopCandidateOrdinary, IopClaimBootSetting), TRUE);
     ok_int(IopResDbClaimBlocks(IopCandidateOrdinary, IopClaimHalReport), TRUE);
 
-    /* A firmware setting is refused only by a resource another device was given */
+    /* A firmware setting is refused by what another device was given or describes in its own firmware */
     ok_int(IopResDbClaimBlocks(IopCandidateBootSetting, IopClaimAssigned), TRUE);
-    ok_int(IopResDbClaimBlocks(IopCandidateBootSetting, IopClaimBootSetting), FALSE);
+    ok_int(IopResDbClaimBlocks(IopCandidateBootSetting, IopClaimBootSetting), TRUE);
     ok_int(IopResDbClaimBlocks(IopCandidateBootSetting, IopClaimHalReport), FALSE);
+
+    /* A shared bus window and a setting with a single placement may overlap another firmware setting */
+    ok_int(IopResDbClaimBlocks(IopCandidateOverlappingBootSetting, IopClaimAssigned), TRUE);
+    ok_int(IopResDbClaimBlocks(IopCandidateOverlappingBootSetting, IopClaimBootSetting), FALSE);
+    ok_int(IopResDbClaimBlocks(IopCandidateOverlappingBootSetting, IopClaimHalReport), FALSE);
 
     /* A fixed legacy range shares what motherboard resources reserve through firmware */
     ok_int(IopResDbClaimBlocks(IopCandidateFixedLegacy, IopClaimAssigned), TRUE);

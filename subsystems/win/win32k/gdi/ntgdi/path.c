@@ -2712,6 +2712,7 @@ NtGdiFillPath(HDC  hDC)
     PDC_ATTR pdcattr;
     PDC dc;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {
@@ -3074,6 +3075,7 @@ NtGdiStrokeAndFillPath(HDC hDC)
 
     TRACE("Enter %s\n", __FUNCTION__);
 
+    IntCompositionMergeFrame(hDC);
     if (!(pDc = DC_LockDc(hDC)))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -3140,6 +3142,7 @@ NtGdiStrokePath(HDC hDC)
 
     TRACE("Enter %s\n", __FUNCTION__);
 
+    IntCompositionMergeFrame(hDC);
     if (!(pDc = DC_LockDc(hDC)))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);

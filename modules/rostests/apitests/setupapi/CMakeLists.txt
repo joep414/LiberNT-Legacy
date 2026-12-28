@@ -27,6 +27,7 @@ list(APPEND SOURCE
     DriverFilesNeedReboot.c
     DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
+    DriverLoadProblem.c
     DriverPackageIncludes.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
@@ -61,6 +62,7 @@ list(APPEND SOURCE
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
+    ProfileDisable.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
     UsbCyclePort.c
@@ -91,5 +93,5 @@ list(APPEND SOURCE
 add_executable(setupapi_apitest ${SOURCE})
 target_link_libraries(setupapi_apitest ${PSEH_LIB})
 set_module_type(setupapi_apitest win32cui)
-add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 wintrust msvcrt kernel32)
+add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 wintrust msvcrt kernel32 ntdll)
 add_rostests_file(TARGET setupapi_apitest)

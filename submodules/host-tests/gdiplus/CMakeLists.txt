@@ -30,3 +30,10 @@ host_c_test(NAME gdiplus.blend_bitmap SOURCE t_blend_bitmap.c SOURCES "${bitmap}
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/gdiplus "${CMAKE_CURRENT_BINARY_DIR}"
     DEFINES _WINSOCK2API_ _WINSOCKAPI_
     OPTIONS -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bitmap_read.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/gdiplus/image.c
+    BLOCKS "            hdc = CreateCompatibleDC(NULL)" "            GdipBitmapUnlockBits(*bitmap, &lockeddata)")
+add_executable(gdiplus_bitmap_read t_bitmap_read.c ${CMAKE_CURRENT_BINARY_DIR}/bitmap_read.h)
+target_include_directories(gdiplus_bitmap_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME gdiplus.bitmap_read COMMAND gdiplus_bitmap_read)

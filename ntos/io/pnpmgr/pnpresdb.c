@@ -393,10 +393,13 @@ IopResDbCheck(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_N
         ClaimKind = entry->Claimant == &IopResDbHalReport ? IopClaimHalReport :
                     entry->Claimant == &IopResDbBootClaim ? IopClaimBootSetting : IopClaimAssigned;
         if (!IopResDbClaimBlocks(Kind, ClaimKind))
+        {
             continue;
+        }
         if (IopResDbConflict(Candidate, CandidateOwner, &entry->Desc, entry->Owner))
         {
-            if (Kind == IopCandidateBootSetting && (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge))
+            if ((Kind == IopCandidateBootSetting || Kind == IopCandidateOverlappingBootSetting) &&
+                (Candidate->Type == CmResourceTypeMemory || Candidate->Type == CmResourceTypeMemoryLarge))
             {
                 Report = TRUE;
                 Other = entry->Desc;
@@ -449,9 +452,13 @@ IopResDbCheckLegacyDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _I
 
 /* Windows 11 gives a device the boot configuration its firmware describes even where the HAL reports the same range */
 BOOLEAN
-IopResDbCheckBootDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant)
+IopResDbCheckBootDescriptor(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate, _In_opt_ PDEVICE_NODE CandidateOwner, _In_opt_ PVOID Claimant, _In_ BOOLEAN AllowBootConflict)
 {
-    return IopResDbCheck(Candidate, CandidateOwner, Claimant, IopCandidateBootSetting, NULL);
+    /* A shared bus window may contain another boot setting */
+    IOP_CANDIDATE_KIND Kind = AllowBootConflict || Candidate->ShareDisposition == CmResourceShareShared ?
+                              IopCandidateOverlappingBootSetting : IopCandidateBootSetting;
+
+    return IopResDbCheck(Candidate, CandidateOwner, Claimant, Kind, NULL);
 }
 
 static

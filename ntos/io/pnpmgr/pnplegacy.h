@@ -39,6 +39,7 @@ typedef enum _IOP_CANDIDATE_KIND
 {
     IopCandidateOrdinary = 0,
     IopCandidateBootSetting,
+    IopCandidateOverlappingBootSetting,
     IopCandidateFixedLegacy
 } IOP_CANDIDATE_KIND;
 
@@ -58,6 +59,9 @@ IopResDbClaimBlocks(
     switch (Candidate)
     {
         case IopCandidateBootSetting:
+            return Claim != IopClaimHalReport;
+
+        case IopCandidateOverlappingBootSetting:
             return Claim == IopClaimAssigned;
 
         case IopCandidateFixedLegacy:

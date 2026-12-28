@@ -70,6 +70,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    ItemizeOverride.c
     ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
@@ -120,6 +121,7 @@ list(APPEND PCH_SKIP_SOURCE
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringTabs.c
     testlist.c)
 
 add_executable(gdi32_apitest
