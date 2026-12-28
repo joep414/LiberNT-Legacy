@@ -1800,6 +1800,12 @@ HRESULT CDECL wined3d_output_set_display_mode(struct wined3d_output *output,
         if (ChangeDisplaySettingsExW(output->device_name, &new_mode, NULL, CDS_TEST, NULL) != DISP_CHANGE_SUCCESSFUL)
             new_mode.dmBitsPerPel = format->byte_count * CHAR_BIT;
     }
+    /* pixelformat_for_depth() reports a 24 bpp mode in this format too */
+    else if (mode->format_id == WINED3DFMT_B8G8R8X8_UNORM
+            && ChangeDisplaySettingsExW(output->device_name, &new_mode, NULL, CDS_TEST, NULL) != DISP_CHANGE_SUCCESSFUL)
+    {
+        new_mode.dmBitsPerPel = 24;
+    }
 #endif
     new_mode.dmDisplayFrequency = mode->refresh_rate;
     if (mode->refresh_rate)

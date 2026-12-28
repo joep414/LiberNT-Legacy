@@ -79,7 +79,9 @@ int main(void)
     TestMode("a 15 bpp mode already set is not set again", WINED3DFMT_B5G5R5X1_UNORM, DEPTH(15) | DEPTH(16), 15, 15, 1, 0);
     TestMode("8 bpp is asked for as it is", WINED3DFMT_P8_UINT, ~0u, 16, 8, 0, 1);
     TestMode("24 bpp is asked for as it is", WINED3DFMT_B8G8R8_UNORM, ~0u, 16, 24, 0, 1);
-    TestMode("32 bpp is asked for as it is", WINED3DFMT_B8G8R8X8_UNORM, ~0u, 16, 32, 0, 1);
+    TestMode("32 bpp is asked for as 32 bpp", WINED3DFMT_B8G8R8X8_UNORM, ~0u, 16, 32, 1, 1);
+    TestMode("a display without 32 bpp gets 24 bpp", WINED3DFMT_B8G8R8X8_UNORM, DEPTH(8) | DEPTH(24), 8, 24, 1, 1);
+    TestMode("a 24 bpp mode already set is not set again", WINED3DFMT_B8G8R8X8_UNORM, DEPTH(8) | DEPTH(24), 24, 24, 1, 0);
 
     Supported = DEPTH(32);
     Current = 32;
