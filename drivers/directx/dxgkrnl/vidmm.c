@@ -16500,7 +16500,7 @@ DxgkpVidMmRecoverAllocationOwned(
             Allocation->PhysicalAddress = MmGetPhysicalAddress(Allocation->SystemMemory);
         return Status;
     }
-    if (Allocation->PersistentCpuMapping)
+    if (Allocation->PersistentCpuMapping || Allocation->KeptPicture)
         return STATUS_SUCCESS;
 
     CleanupStatus = DxgkpVidMmUnmapUserMappings(Allocation, FALSE);
@@ -16554,6 +16554,8 @@ DxgkpVidMmPrepareForIdle(
         }
         if (InterlockedCompareExchange(&Allocation->SubmissionResidencyPinCount, 0, 0) != (LONG)ScanoutPins)
             FirstFailure = STATUS_DEVICE_BUSY;
+        else if (Allocation->KeptPicture && PreserveScanout)
+            FirstFailure = STATUS_DEVICE_BUSY;
         else if (ScanoutPins == 0 && Allocation->Resident && Adapter->Segments != NULL && Allocation->SegmentId >= 1 && Allocation->SegmentId <= Adapter->SegmentCount && !VidMmSegmentIsAperture(&ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1]) && InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) != 0)
             FirstFailure = STATUS_DEVICE_BUSY;
         KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
@@ -16573,6 +16575,8 @@ DxgkpVidMmPrepareForIdle(
             /* The DAC still owns these exact placements until StopDevice
              * succeeds. Other residency pins continue to reject stop above. */
             if (PreserveScanout && DxgkPresentGetScanoutPinCount(Adapter, Allocation) != 0)
+                continue;
+            if (Allocation->KeptPicture)
                 continue;
             Status = DxgkpVidMmLockResidencyForExternalOperation(Allocation);
             if (!NT_SUCCESS(Status))
@@ -19692,6 +19696,64 @@ DxgkVidMmQuerySegmentUsage(
         Usage->FreeBytes = Information.CommitLimit - Information.BytesCommitted;
 
     return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+DxgkpVidMmSegmentKeepsPictures(
+    _In_ PDXGKRNL_SEGMENT Segment)
+{
+    return !VidMmSegmentIsAperture(Segment) &&
+           VidMmSegmentIsCpuVisible(Segment) &&
+           Segment->Flags.PopulatedFromSystemMemory &&
+           Segment->Flags.CacheCoherent;
+}
+
+BOOLEAN
+DxgkVidMmHasRoomForPicture(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ SIZE_T Bytes)
+{
+    D3DKMT_QUERYSTATISTICS_MEMORY_USAGE Usage;
+    PDXGKRNL_SEGMENT Segment;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Bytes != 0);
+
+    for (Index = 0; Index < Adapter->SegmentCount; ++Index)
+    {
+        Segment = DxgkpVidMmSegmentFromStatisticsIndex(Adapter, Index);
+        if (Segment == NULL || !DxgkpVidMmSegmentKeepsPictures(Segment))
+            continue;
+        if (NT_SUCCESS(DxgkVidMmQuerySegmentUsage(Adapter, Index, &Usage)) &&
+            Usage.FreeBytes >= Bytes &&
+            Usage.FreeBytes - Bytes >= Usage.AllocatedBytes + Bytes)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+BOOLEAN
+DxgkVidMmKeepPicture(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_SEGMENT Segment;
+
+    PAGED_CODE();
+    ASSERT(Allocation != NULL);
+
+    (VOID)KeWaitForSingleObject(&Allocation->ResidencyLock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(!Allocation->KeptPicture);
+    if (Allocation->Resident && Allocation->SegmentId != 0)
+    {
+        Segment = DxgkpVidMmSegmentFromStatisticsIndex(Allocation->Adapter, Allocation->SegmentId - 1);
+        Allocation->KeptPicture = Segment != NULL && DxgkpVidMmSegmentKeepsPictures(Segment);
+    }
+    KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+    return Allocation->KeptPicture;
 }
 
 NTSTATUS

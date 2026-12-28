@@ -6809,11 +6809,13 @@ DxgkpCreateGdiSurface(
     UINT ResourcePrivateDataSize = 0;
     PVOID CpuAddress = NULL;
     ULONGLONG RequiredBytes;
+    BOOLEAN Picture;
     NTSTATUS Status;
 
     if (Adapter == NULL || (Device != NULL && Device->Adapter != Adapter) ||
         Create == NULL ||
-        Create->StructSize != sizeof(*Create) || Create->Flags != 0 ||
+        Create->StructSize != sizeof(*Create) ||
+        (Create->Flags != 0 && (Create->Flags != DXGK_REDIRECTION_SURFACE_PICTURE || Device != NULL)) ||
         Create->Width == 0 || Create->Height == 0 ||
         Create->Format != DWM_DX_FORMAT_B8G8R8A8_UNORM ||
         Create->Width > MAXULONG / sizeof(ULONG))
@@ -6825,6 +6827,8 @@ DxgkpCreateGdiSurface(
     if (RequiredBytes > MAXULONG)
         return STATUS_INTEGER_OVERFLOW;
 
+    Picture = Create->Flags == DXGK_REDIRECTION_SURFACE_PICTURE;
+    ASSERT(!Picture || SurfaceType == D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE);
     Create->Pitch = 0;
     Create->AllocationBytes = 0;
     Create->AllocationHandle = 0;
@@ -6834,8 +6838,8 @@ DxgkpCreateGdiSurface(
 
     if (Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsDisplayOnlyDriver ||
-        !DxgkAdapterHasUserModeDriver(Adapter) ||
-        Adapter->MiniportContext->IsBasicDisplayFallback ||
+        (!Picture && (!DxgkAdapterHasUserModeDriver(Adapter) ||
+                      Adapter->MiniportContext->IsBasicDisplayFallback)) ||
         DXGK_CB_FULL(Adapter, DxgkDdiGetStandardAllocationDriverData) == NULL)
     {
         return STATUS_NOT_SUPPORTED;
@@ -6919,6 +6923,11 @@ DxgkpCreateGdiSurface(
     AllocInfo.pPrivateDriverData = AllocationPrivateData;
     AllocInfo.PrivateDriverDataSize = AllocationPrivateDataSize;
     AllocInfo.Size = (SIZE_T)SurfaceData.Pitch * SurfaceData.Height;
+    if (Picture && !DxgkVidMmHasRoomForPicture(Adapter, AllocInfo.Size))
+    {
+        Status = STATUS_GRAPHICS_NO_VIDEO_MEMORY;
+        goto Cleanup;
+    }
 
     RtlZeroMemory(&CreateFlags, sizeof(CreateFlags));
     CreateFlags.Resource = 1;
@@ -6948,7 +6957,15 @@ DxgkpCreateGdiSurface(
      * Normal residency policy still applies after publication; do not
      * introduce an unconditional eviction before the first producer access.
      */
-    if (!Allocation->Resident && Allocation->SupportedWriteSegmentSet != 0)
+    if (Picture)
+    {
+        if (!DxgkVidMmKeepPicture(Allocation))
+        {
+            Status = STATUS_GRAPHICS_NO_VIDEO_MEMORY;
+            goto Cleanup;
+        }
+    }
+    else if (!Allocation->Resident && Allocation->SupportedWriteSegmentSet != 0)
     {
         Status = DxgkVidMmMakeResident(Allocation, Adapter);
         if (!NT_SUCCESS(Status))
@@ -6963,7 +6980,7 @@ DxgkpCreateGdiSurface(
     RuntimeInfo.Pitch = SurfaceData.Pitch;
     RuntimeInfo.Format = Create->Format;
     Resource = DxgkVidMmCreateResourceWrapper(
-        Adapter, Device, MiniportResourceHandle, 0, TRUE,
+        Adapter, Device, MiniportResourceHandle, 0, !Picture,
         &RuntimeInfo, sizeof(RuntimeInfo),
         ResourcePrivateData, ResourcePrivateDataSize);
     if (Resource == NULL)
@@ -7033,6 +7050,9 @@ DxgkCreateRedirectionSurface(
 {
     NTSTATUS Status;
 
+    if (Create != NULL && Create->Flags == DXGK_REDIRECTION_SURFACE_PICTURE)
+        return DxgkpCreateGdiSurface(Adapter, Device, Create, D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE);
+
     /* CDD paints directly into its shared bitmap for the bitmap's lifetime.
      * Ask the miniport for the OS CPU-visible texture contract; TEXTURE is
      * explicitly GPU-only and cannot supply that permanent CPU mapping.
@@ -7077,8 +7097,7 @@ DxgkDestroyRedirectionSurface(
 
     if (Adapter == NULL || Destroy == NULL ||
         Destroy->StructSize != sizeof(*Destroy) || Destroy->Flags != 0 ||
-        Destroy->AllocationHandle == 0 || Destroy->ResourceHandle == 0 ||
-        Destroy->GlobalShare == 0)
+        Destroy->AllocationHandle == 0 || Destroy->ResourceHandle == 0)
     {
         return STATUS_INVALID_PARAMETER;
     }

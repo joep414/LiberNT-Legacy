@@ -11,3 +11,5 @@ host_c_test(NAME cdd.present_moves SOURCE t_present_moves.c COMPONENT win32k
             INCLUDES ${CDD_HOST_INCLUDES} ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/cdd)
 host_c_test(NAME cdd.redirection_placement SOURCE t_redirection_placement.c COMPONENT win32k
             INCLUDES ${CDD_HOST_INCLUDES} ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/cdd)
+host_c_test(NAME cdd.device_bitmap SOURCE t_device_bitmap.c COMPONENT win32k
+            INCLUDES ${CDD_HOST_INCLUDES} ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/cdd)

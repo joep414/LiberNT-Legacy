@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Canonical Display Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     WDDM redirection bitmap allocation and lifetime
+ * PURPOSE:     WDDM redirection and device bitmap allocation and lifetime
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
  */
 
@@ -15,8 +15,7 @@ RcddDestroyRedirectionAllocation(
    DXGK_REDIRECTION_SURFACE_DESTROY Destroy;
    ULONG BytesReturned;
 
-   if (Create->AllocationHandle == 0 || Create->ResourceHandle == 0 ||
-       Create->GlobalShare == 0)
+   if (Create->AllocationHandle == 0 || Create->ResourceHandle == 0)
    {
       return;
    }
@@ -195,4 +194,78 @@ RcddDeleteDeviceBitmapEx(
       EngDeleteSemaphore(Pdev->RedirectionLock);
       EngFreeMem(Pdev);
    }
+}
+
+HBITMAP APIENTRY
+RcddCreateDeviceBitmap(
+   IN DHPDEV dhpdev,
+   IN SIZEL sizl,
+   IN ULONG iFormat)
+{
+   PRCDD_PDEV ppdev = (PRCDD_PDEV)dhpdev;
+   PRCDD_BITMAP Bitmap;
+   DXGK_REDIRECTION_SURFACE_CREATE Create;
+   HBITMAP hBitmap = NULL;
+   ULONG BytesReturned;
+
+   if (ppdev == NULL || ppdev->DxgkAdapter != NULL || iFormat != BMF_32BPP ||
+       sizl.cx <= 0 || sizl.cy <= 0 ||
+       (ULONG)sizl.cx < ppdev->ScreenWidth || (ULONG)sizl.cy < ppdev->ScreenHeight)
+   {
+      return NULL;
+   }
+
+   RtlZeroMemory(&Create, sizeof(Create));
+   Create.StructSize = sizeof(Create);
+   Create.Flags = DXGK_REDIRECTION_SURFACE_PICTURE;
+   Create.Width = (ULONG)sizl.cx;
+   Create.Height = (ULONG)sizl.cy;
+   Create.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+   if (EngDeviceIoControl(ppdev->hDriver,
+                          IOCTL_VIDEO_DXGK_CREATE_REDIRECTION_SURFACE,
+                          &Create, sizeof(Create),
+                          &Create, sizeof(Create),
+                          &BytesReturned) != 0)
+   {
+      return NULL;
+   }
+
+   Bitmap = EngAllocMem(FL_ZERO_MEMORY, sizeof(*Bitmap), ALLOC_TAG);
+   if (Bitmap != NULL && BytesReturned >= sizeof(Create) && Create.CpuAddress != 0 &&
+       Create.Pitch >= (ULONGLONG)Create.Width * sizeof(ULONG) &&
+       Create.AllocationBytes >= (ULONGLONG)Create.Pitch * Create.Height)
+   {
+      Bitmap->Pdev = ppdev;
+      InitializeListHead(&Bitmap->ListEntry);
+      Bitmap->AllocationHandle = Create.AllocationHandle;
+      Bitmap->ResourceHandle = Create.ResourceHandle;
+      Bitmap->GlobalShare = Create.GlobalShare;
+      Bitmap->Pitch = Create.Pitch;
+      Bitmap->Width = Create.Width;
+      Bitmap->Height = Create.Height;
+      RtlZeroMemory((PVOID)(ULONG_PTR)Create.CpuAddress,
+                    (SIZE_T)Create.Pitch * Create.Height);
+
+      hBitmap = EngCreateDeviceBitmap((DHSURF)Bitmap, sizl, iFormat);
+      if (hBitmap != NULL &&
+          EngModifySurface((HSURF)hBitmap, ppdev->hDevEng, 0, 0, (DHSURF)Bitmap,
+                           (PVOID)(ULONG_PTR)Create.CpuAddress, (LONG)Create.Pitch, NULL))
+      {
+         return hBitmap;
+      }
+   }
+
+   if (hBitmap != NULL)
+      EngDeleteSurface((HSURF)hBitmap);
+   RcddDestroyRedirectionAllocation(ppdev, &Create);
+   if (Bitmap != NULL)
+      EngFreeMem(Bitmap);
+   return NULL;
+}
+
+VOID APIENTRY
+RcddDeleteDeviceBitmap(
+   IN DHSURF dhsurf)
+{
+   RcddDeleteDeviceBitmapEx(dhsurf);
 }

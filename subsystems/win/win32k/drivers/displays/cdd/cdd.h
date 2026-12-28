@@ -215,6 +215,16 @@ VOID APIENTRY
 RcddDeleteDeviceBitmapEx(
    IN OUT DHSURF dhsurf);
 
+HBITMAP APIENTRY
+RcddCreateDeviceBitmap(
+   IN DHPDEV dhpdev,
+   IN SIZEL sizl,
+   IN ULONG iFormat);
+
+VOID APIENTRY
+RcddDeleteDeviceBitmap(
+   IN DHSURF dhsurf);
+
 /* ---- screen.c : modes + assert-mode ------------------------------------- */
 
 BOOL APIENTRY

@@ -352,6 +352,12 @@ DEVBMP_psurfAcquireBits(
     if (ppdev == NULL)
         return psurf;
 
+    if (psurf->SurfObj.iType == STYPE_BITMAP && !(psurf->flags & HOOK_FLAGS))
+    {
+        ASSERT(psurf->SurfObj.pvScan0 != NULL);
+        return psurf;
+    }
+
     psurfBits = SURFACE_AllocSurface(STYPE_BITMAP,
                                      psurf->SurfObj.sizlBitmap.cx,
                                      psurf->SurfObj.sizlBitmap.cy,

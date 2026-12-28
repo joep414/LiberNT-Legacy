@@ -81,6 +81,8 @@ static const DRVFN gaRcddDriverFunctions[] =
    {INDEX_DrvAlphaBlend, (PFN)RcddAlphaBlend},
    {INDEX_DrvTransparentBlt, (PFN)RcddTransparentBlt},
    {INDEX_DrvGradientFill, (PFN)RcddGradientFill},
+   {INDEX_DrvCreateDeviceBitmap, (PFN)RcddCreateDeviceBitmap},
+   {INDEX_DrvDeleteDeviceBitmap, (PFN)RcddDeleteDeviceBitmap},
    {INDEX_DrvCreateDeviceBitmapEx, (PFN)RcddCreateDeviceBitmapEx},
    {INDEX_DrvDeleteDeviceBitmapEx, (PFN)RcddDeleteDeviceBitmapEx},
    {INDEX_DrvSynchronizeRedirectionBitmaps, (PFN)RcddSynchronizeRedirectionBitmaps},

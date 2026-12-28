@@ -419,6 +419,7 @@ typedef struct _DXGKVMM_ALLOCATION
     BOOLEAN             CpuVisible;
     BOOLEAN             Cached;
     BOOLEAN             PersistentCpuMapping;
+    BOOLEAN             KeptPicture;
     BOOLEAN             ExplicitResidencyNotification;
 
     /* Miniport-declared capture buffer; required by GetCaptureAddress. */
@@ -905,6 +906,15 @@ NTSTATUS
 DxgkVidMmQuerySegmentSizes(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ D3DKMT_SEGMENTGROUPSIZEINFO *Info);
+
+BOOLEAN
+DxgkVidMmHasRoomForPicture(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ SIZE_T Bytes);
+
+BOOLEAN
+DxgkVidMmKeepPicture(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation);
 
 /*
  * D3DKMTQueryStatistics support.  SegmentIndex is the zero-based index the
