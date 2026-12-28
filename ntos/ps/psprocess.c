@@ -676,6 +676,7 @@ PspAllocateUserStack(
 
     if (Reserve == 0) return STATUS_INVALID_PARAMETER;
     if (Commit == 0) Commit = PAGE_SIZE;
+    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
     if (Commit + Guard > Reserve) Reserve = ROUND_TO_PAGES(Commit + Guard);
 
     Status = ZwAllocateVirtualMemory(ProcessHandle,
