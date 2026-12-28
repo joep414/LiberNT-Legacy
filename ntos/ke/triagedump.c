@@ -44,13 +44,13 @@ KiFillTriageHeader(
     Header->MajorVersion = NtBuildNumber >> 28;
     Header->MinorVersion = NtBuildNumber & 0xFFFF;
     Header->DirectoryTableBase = KPROCESS_DTB0(Thread->ApcState.Process);
-    Header->PfnDataBase = (ULONG64)(ULONG_PTR)MmPfnDatabase;
-    Header->PsLoadedModuleList = (ULONG64)(ULONG_PTR)&PsLoadedModuleList;
-    Header->PsActiveProcessHead = (ULONG64)(ULONG_PTR)&PsActiveProcessHead;
+    Header->PfnDataBase = (ULONG64)(LONG64)(LONG_PTR)MmPfnDatabase;
+    Header->PsLoadedModuleList = (ULONG64)(LONG64)(LONG_PTR)&PsLoadedModuleList;
+    Header->PsActiveProcessHead = (ULONG64)(LONG64)(LONG_PTR)&PsActiveProcessHead;
     Header->MachineImageType = IMAGE_FILE_MACHINE_NATIVE;
     Header->NumberProcessors = KeProcessorCount;
     Header->BugCheckCode = BugCheckCode;
-    Header->KdDebuggerDataBlock = (ULONG64)(ULONG_PTR)&KdDebuggerDataBlock;
+    Header->KdDebuggerDataBlock = (ULONG64)(LONG64)(LONG_PTR)&KdDebuggerDataBlock;
 
     C_ASSERT(sizeof(CONTEXT) <= sizeof(Header->ContextRecord));
     RtlCopyMemory(Header->ContextRecord, Context, sizeof(*Context));

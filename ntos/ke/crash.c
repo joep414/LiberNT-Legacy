@@ -1629,9 +1629,9 @@ KeInitializeCrashDumpHeader(
 
     Header->DirectoryTableBase =
         KPROCESS_DTB0(&PsGetCurrentProcess()->Pcb);
-    Header->PfnDataBase = (ULONG64)(ULONG_PTR)MmPfnDatabase;
-    Header->PsLoadedModuleList = (ULONG64)(ULONG_PTR)&PsLoadedModuleList;
-    Header->PsActiveProcessHead = (ULONG64)(ULONG_PTR)&PsActiveProcessHead;
+    Header->PfnDataBase = (ULONG64)(LONG64)(LONG_PTR)MmPfnDatabase;
+    Header->PsLoadedModuleList = (ULONG64)(LONG64)(LONG_PTR)&PsLoadedModuleList;
+    Header->PsActiveProcessHead = (ULONG64)(LONG64)(LONG_PTR)&PsActiveProcessHead;
     /*
      * A dump reader names the machine by the image type, not by the
      * architecture code the version interfaces use, so the two are mapped.
@@ -1662,7 +1662,7 @@ KeInitializeCrashDumpHeader(
     Header->BugCheckParameter3 = KiBugCheckData[3];
     Header->BugCheckParameter4 = KiBugCheckData[4];
 
-    Header->KdDebuggerDataBlock = (ULONG64)(ULONG_PTR)&KdDebuggerDataBlock;
+    Header->KdDebuggerDataBlock = (ULONG64)(LONG64)(LONG_PTR)&KdDebuggerDataBlock;
 
     Capacity = (DUMP_PHYSICAL_MEMORY_BLOCK_SIZE64 -
                 FIELD_OFFSET(DUMP_PHYSICAL_MEMORY_DESCRIPTOR64, Run)) / sizeof(DUMP_PHYSICAL_MEMORY_RUN64);

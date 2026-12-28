@@ -114,7 +114,7 @@ CheckDebuggerData(
     ok_eq_ulong(Data->Header.Size, Triage->DebuggerDataSize);
     RtlPcToFileHeader((PVOID)(ULONG_PTR)Header->PsLoadedModuleList, &KernelBase);
     ok(KernelBase != NULL, "The module list is in no module\n");
-    ok_eq_ulonglong(Data->KernBase, (ULONG64)(ULONG_PTR)KernelBase);
+    ok_eq_ulonglong(Data->KernBase, (ULONG64)(LONG64)(LONG_PTR)KernelBase);
     ok(RtlEqualMemory(&Data->PsLoadedModuleList, &Header->PsLoadedModuleList, sizeof(ULONG64)), "Another module list\n");
     ok(RtlEqualMemory(&Data->PsActiveProcessHead, &Header->PsActiveProcessHead, sizeof(ULONG64)), "Another process list\n");
     ok_eq_ulonglong(Data->MmPageSize, (ULONG64)PAGE_SIZE);
@@ -163,7 +163,7 @@ CheckDrivers(
             PIMAGE_NT_HEADERS Headers = RtlImageNtHeader(Entry->DllBase);
 
             ok_eq_wstr(String->Buffer, L"ntoskrnl.exe");
-            ok_eq_ulonglong((ULONG64)(ULONG_PTR)Entry->DllBase, Data->KernBase);
+            ok_eq_ulonglong((ULONG64)(LONG64)(LONG_PTR)Entry->DllBase, Data->KernBase);
             ok_eq_hex(Driver->TimeDateStamp, Headers->FileHeader.TimeDateStamp);
         }
     }

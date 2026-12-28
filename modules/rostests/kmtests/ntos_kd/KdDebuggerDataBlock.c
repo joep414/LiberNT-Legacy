@@ -203,7 +203,7 @@ START_TEST(KdDebuggerDataBlock)
             ok(RtlEqualMemory(&Data->PsActiveProcessHead, &Header->PsActiveProcessHead, sizeof(ULONG64)), "Wrong process list\n");
             RtlPcToFileHeader((PVOID)(ULONG_PTR)Address, &Base);
             ok(Base != NULL, "Debugger data at %I64x outside the kernel\n", Address);
-            ok_eq_ulonglong(Data->KernBase, (ULONG64)(ULONG_PTR)Base);
+            ok_eq_ulonglong(Data->KernBase, (ULONG64)(LONG64)(LONG_PTR)Base);
 #ifdef _M_AMD64
             CheckLayout(Data, Triage);
 #endif
