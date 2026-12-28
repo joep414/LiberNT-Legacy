@@ -191,7 +191,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     ULONG Information = 0;
 
     ULONG LastEntry = 0;
@@ -207,7 +207,7 @@ Return Value:
     BOOLEAN ReturnNextEntry = FALSE;
     BOOLEAN ReturnSingleEntry;
     BOOLEAN Found;
-    BOOLEAN DoCcbUpdate = FALSE;
+    BOOLEAN _SEH2_VOLATILE DoCcbUpdate = FALSE;
 
     PCHAR UserBuffer;
     ULONG BytesRemainingInBuffer;

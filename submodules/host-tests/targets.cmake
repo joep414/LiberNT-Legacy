@@ -29,6 +29,12 @@ if(NOT HOST_TEST_CXX_COMPILER)
     find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} NO_CMAKE_FIND_ROOT_PATH)
 endif()
 
+# Tests of what clang makes of a source take the clang of the target build
+set(HOST_TEST_CLANG_ARGS "")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    set(HOST_TEST_CLANG_ARGS "-DHOST_TEST_CLANG:FILEPATH=${CMAKE_C_COMPILER}")
+endif()
+
 include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
 set(HOST_TEST_COMPONENT_ARGS "")
 foreach(Component IN LISTS HOSTWDK_COMPONENTS)
@@ -51,6 +57,7 @@ add_custom_target(host_tests_build
             -DBUILD_TESTING:BOOL=ON
             -DREACTOS_BINARY_DIR:PATH=${REACTOS_BINARY_DIR}
             -DHOSTWDK_TARGET_NTDDI:STRING=${REACTOS_TARGET_NTDDI}
+            ${HOST_TEST_CLANG_ARGS}
             ${HOST_TEST_COMPONENT_ARGS}
     COMMAND ${CMAKE_COMMAND} --build ${HOST_TEST_BUILD_DIR} --parallel ${HOST_TEST_JOBS}
     USES_TERMINAL VERBATIM)

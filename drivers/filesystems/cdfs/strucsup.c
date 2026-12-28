@@ -470,7 +470,7 @@ Return Value:
     PATH_ENTRY PathEntry;
     PCD_MCB_ENTRY McbEntry;
 
-    BOOLEAN UnlockVcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnlockVcb = FALSE;
 
     PAGED_CODE();
 
@@ -1943,7 +1943,7 @@ Return Value:
 {
     PVCB Vcb = StartingFcb->Vcb;
     PFCB CurrentFcb = StartingFcb;
-    BOOLEAN AcquiredCurrentFcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE AcquiredCurrentFcb = FALSE;
     PFCB ParentFcb;
 
     PAGED_CODE();

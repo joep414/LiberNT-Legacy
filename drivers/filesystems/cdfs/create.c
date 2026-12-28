@@ -165,16 +165,16 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation( Irp );
 
     PFILE_OBJECT FileObject;
 
     COMPOUND_PATH_ENTRY CompoundPathEntry = {{0}};/* ReactOS Change: GCC "missing braces around initializer" */
-    BOOLEAN CleanupCompoundPathEntry = FALSE;
+    BOOLEAN _SEH2_VOLATILE CleanupCompoundPathEntry = FALSE;
 
     FILE_ENUM_CONTEXT FileContext = {0};
-    BOOLEAN CleanupFileContext = FALSE;
+    BOOLEAN _SEH2_VOLATILE CleanupFileContext = FALSE;
     BOOLEAN FoundEntry;
 
     PVCB Vcb;
@@ -1527,7 +1527,7 @@ Return Value:
 {
     NTSTATUS Status = STATUS_ACCESS_DENIED;
 
-    BOOLEAN UnlockVcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnlockVcb = FALSE;
     BOOLEAN Found;
 
     ULONG StreamOffset;
@@ -1536,10 +1536,10 @@ Return Value:
     TYPE_OF_OPEN TypeOfOpen;
 
     FILE_ENUM_CONTEXT FileContext;
-    BOOLEAN CleanupFileContext = FALSE;
+    BOOLEAN _SEH2_VOLATILE CleanupFileContext = FALSE;
 
     COMPOUND_PATH_ENTRY CompoundPathEntry = {{0}};/* ReactOS Change: GCC "missing braces around initializer" */
-    BOOLEAN CleanupCompoundPathEntry = FALSE;
+    BOOLEAN _SEH2_VOLATILE CleanupCompoundPathEntry = FALSE;
 
     FILE_ID FileId;
     FILE_ID ParentFileId;
@@ -2150,11 +2150,11 @@ Return Value:
     ULONG CcbFlags = 0;
     FILE_ID FileId;
 
-    BOOLEAN UnlockVcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnlockVcb = FALSE;
     BOOLEAN FcbExisted;
 
     PFCB NextFcb;
-    PFCB ParentFcb = NULL;
+    PFCB _SEH2_VOLATILE ParentFcb = NULL;
 
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -2428,11 +2428,11 @@ Return Value:
     ULONG CcbFlags = 0;
     FILE_ID FileId;
 
-    BOOLEAN UnlockVcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnlockVcb = FALSE;
     BOOLEAN FcbExisted;
 
     PFCB NextFcb;
-    PFCB ParentFcb = NULL;
+    PFCB _SEH2_VOLATILE ParentFcb = NULL;
 
     NTSTATUS Status = STATUS_SUCCESS;
 

@@ -622,7 +622,7 @@ Return Value:
 
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation( Irp );
     PDEVICE_OBJECT DeviceObjectWeTalkTo = IrpSp->Parameters.MountVolume.DeviceObject;
-    PVPB Vpb = IrpSp->Parameters.MountVolume.Vpb;
+    PVPB _SEH2_VOLATILE Vpb = IrpSp->Parameters.MountVolume.Vpb;
 
     PFILE_OBJECT FileObjectToNotify = NULL;
 
@@ -1304,7 +1304,7 @@ Return Value:
     PFILE_OBJECT FileObjectToNotify = NULL;
 
     BOOLEAN ReturnError;
-    BOOLEAN ReleaseVcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE ReleaseVcb = FALSE;
 
     IO_STATUS_BLOCK Iosb;
 
