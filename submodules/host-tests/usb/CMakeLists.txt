@@ -40,6 +40,7 @@ host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPON
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_split_short SOURCE t_usbport_split_short.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_split_pages SOURCE t_usbport_split_pages.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
 
 # xHCI miniport start/stop unwind host regression test: compiles the real
