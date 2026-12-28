@@ -163,14 +163,10 @@ __SEH3$_InvokeEmbeddedFilterFromRegistration:
     /* We return to this label with a cleaned up stack */
 __SEH3$_InvokeEmbeddedFilterReturnClang:
 
-    /* Restore the registration frame pointer */
+    /* Drop the registration frame pointer. The frame keeps the non-volatiles of the
+       registration: that is where the __except block resumes, and the filter used
+       them for itself. */
     pop ecx
-
-    /* Save the non-volatiles back in the registration frame */
-    mov [ecx + SEH3_REGISTRATION_FRAME_Ebx], ebx
-    mov [ecx + SEH3_REGISTRATION_FRAME_Esi], esi
-    mov [ecx + SEH3_REGISTRATION_FRAME_Edi], edi
-    mov [ecx + SEH3_REGISTRATION_FRAME_Ebp], ebp
 
     /* Restore the current non-volatiles */
     pop edi

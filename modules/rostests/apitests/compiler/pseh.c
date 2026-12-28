@@ -2566,6 +2566,72 @@ DEFINE_TEST(test_finally_status)
     return released_resources == 0;
 }
 
+static ULONG_PTR retry_raises;
+
+static DECLSPEC_NOINLINE ULONG_PTR retry_value(ULONG_PTR value)
+{
+    return value + retry_raises;
+}
+
+static DECLSPEC_NOINLINE int retry_expected(DWORD code)
+{
+    return code == 0xE00DEAD3;
+}
+
+/* Holds the pointer over a call, so an inlined copy takes a register the handler counts on */
+static inline int retry_filter(EXCEPTION_POINTERS *pointers)
+{
+    if (!retry_expected(pointers->ExceptionRecord->ExceptionCode))
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    return pointers->ExceptionRecord->NumberParameters == 1 && pointers->ContextRecord != NULL;
+}
+
+static DECLSPEC_NOINLINE int retry_operation(ULONG_PTR a, ULONG_PTR b)
+{
+    if (retry_raises++ == 0)
+        RaiseException(0xE00DEAD3, 0, 1, &a);
+
+    return a == 0x1000 && b == 0x2000 ? 0 : -1;
+}
+
+/* cdfs CdFsdDispatch pattern: the filter reads the exception record, the handler asks for a retry */
+static DECLSPEC_NOINLINE int retry_after_filter(ULONG_PTR *seen)
+{
+    ULONG_PTR a = retry_value(0x1000);
+    ULONG_PTR b = retry_value(0x2000);
+    int status;
+
+    do
+    {
+        _SEH2_TRY
+        {
+            status = retry_operation(a, b);
+        }
+        _SEH2_EXCEPT(retry_filter(_SEH2_GetExceptionInformation()))
+        {
+            seen[0] = a;
+            seen[1] = b;
+            status = 1;
+        }
+        _SEH2_END;
+    } while (status == 1);
+
+    return status;
+}
+
+/* A handler and what follows it see the registers of their function, not those its filter left */
+DEFINE_TEST(test_retry_after_filter)
+{
+    ULONG_PTR seen[2] = { 0, 0 };
+    int status;
+
+    retry_raises = 0;
+    status = retry_after_filter(seen);
+
+    return status == 0 && retry_raises == 2 && seen[0] == 0x1000 && seen[1] == 0x2000;
+}
+
 DEFINE_TEST(test_finally_goto)
 {
     volatile int val = 0;
@@ -3344,6 +3410,7 @@ START_TEST(pseh)
 		USE_TEST(test_unvolatile_4),
 		USE_TEST(test_finally_goto),
 		USE_TEST(test_finally_status),
+		USE_TEST(test_retry_after_filter),
 		USE_TEST(test_nested_exception),
 		USE_TEST(test_PSEH3_bug),
 		USE_TEST(test_PSEH3_bug2),
