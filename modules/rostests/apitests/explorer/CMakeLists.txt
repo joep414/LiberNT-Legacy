@@ -19,6 +19,7 @@ list(APPEND SOURCE
     RoundShapes.c
     RunOnce.c
     SecondaryClockPanel.c
+    SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
     StartButton.c
@@ -32,6 +33,7 @@ list(APPEND SOURCE
     TrayChevron.c
     TrayNotify.c
     TrayPanelFullScreen.c
+    UninstallLink.c
     VolumeOsd.c
     ZoomedWorkArea.c
     testlist.c)

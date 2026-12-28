@@ -1449,6 +1449,7 @@ co_IntSetParent(PWND Wnd, PWND WndNewParent)
    IntLinkHwnd(Wnd,
                ((0 == (Wnd->ExStyle & WS_EX_TOPMOST) &&
                UserIsDesktopWindow(WndNewParent)) ? HWND_TOP : HWND_TOPMOST));
+   IntCompositionOnParentChange(Wnd);
 
    if ( WndNewParent == co_GetDesktopWindow(Wnd) &&
        !(Wnd->style & WS_CLIPSIBLINGS) )

@@ -27,6 +27,7 @@ extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewGroupOrder(void);
 extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
@@ -60,7 +61,9 @@ extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogFont(void);
+extern void func_TaskDialogLink(void);
 extern void func_TaskDialogTitle(void);
+extern void func_TrackbarRangeThumb(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
@@ -101,6 +104,7 @@ const struct test winetest_testlist[] =
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewGroupOrder", func_ListViewGroupOrder },
     { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
@@ -134,7 +138,9 @@ const struct test winetest_testlist[] =
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
     { "TaskDialogFont", func_TaskDialogFont },
+    { "TaskDialogLink", func_TaskDialogLink },
     { "TaskDialogTitle", func_TaskDialogTitle },
+    { "TrackbarRangeThumb", func_TrackbarRangeThumb },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },

@@ -45,6 +45,7 @@ host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c 
 host_c_test(NAME usb.usbport_split_short SOURCE t_usbport_split_short.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_split_pages SOURCE t_usbport_split_pages.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
+host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
 # xHCI miniport start/stop unwind host regression test: compiles the real
 # miniport translation unit against a kernel shim and drives StartController

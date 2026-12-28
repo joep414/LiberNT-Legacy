@@ -45,6 +45,7 @@ extern void func_RunOnceEntries(void);
 extern void func_RunOnceLogon(void);
 extern void func_RunOnceSetup(void);
 extern void func_SecondaryClockPanel(void);
+extern void func_SecondaryTaskbarFullScreen(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_ShowDesktopHotkey(void);
@@ -54,6 +55,7 @@ extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_StartSearchPrefix(void);
+extern void func_StartUninstall(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
@@ -67,6 +69,7 @@ extern void func_TrayNotifyRegistry(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
+extern void func_UninstallMatch(void);
 extern void func_VolumeOsd(void);
 extern void func_ZoomedWorkArea(void);
 
@@ -115,6 +118,7 @@ const struct test winetest_testlist[] =
     { "RunOnceLogon", func_RunOnceLogon },
     { "RunOnceSetup", func_RunOnceSetup },
     { "SecondaryClockPanel", func_SecondaryClockPanel },
+    { "SecondaryTaskbarFullScreen", func_SecondaryTaskbarFullScreen },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },
@@ -124,6 +128,7 @@ const struct test winetest_testlist[] =
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
     { "StartSearchPrefix", func_StartSearchPrefix },
+    { "StartUninstall", func_StartUninstall },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
     { "TaskIconScale", func_TaskIconScale },
@@ -137,6 +142,7 @@ const struct test winetest_testlist[] =
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
+    { "UninstallMatch", func_UninstallMatch },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
     { "AutostartUser", func_AutostartUser },

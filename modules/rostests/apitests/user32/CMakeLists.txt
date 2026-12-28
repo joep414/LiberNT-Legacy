@@ -16,6 +16,7 @@ list(APPEND SOURCE
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedInputLanguage.c
     AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
@@ -32,6 +33,7 @@ list(APPEND SOURCE
     CharFuncs.c
     ClassicHiDpi.c
     ClipCursor.c
+    ClipCursorForeground.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
@@ -102,6 +104,7 @@ list(APPEND SOURCE
     MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    FocusInputLanguage.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
@@ -125,6 +128,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveExposedPaint.c
     MoveSizeCapture.c
@@ -156,6 +160,7 @@ list(APPEND SOURCE
     IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
+    JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
     LargeMessageBuffers.c
@@ -286,6 +291,7 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitMessage.c
     WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
