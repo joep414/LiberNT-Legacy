@@ -68,6 +68,7 @@ option(HOST_TEST_MRVLWIFI "Build native Marvell Wi-Fi miniport tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
+option(HOST_TEST_GDIPLUS "Build native GDI+ tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_MSTSC "Build native Remote Desktop client tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
@@ -488,6 +489,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_TASKMGR_USERS)
     add_subdirectory(taskmgr/session)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_GDIPLUS)
+    add_subdirectory(gdiplus)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)

@@ -40,6 +40,7 @@
 #include "gdiplus_private.h"
 #ifdef __LIBERNT__
 #include "coverage.h"
+#include "scaler.h"
 #endif
 #include "wine/debug.h"
 #include "wine/list.h"
@@ -536,6 +537,7 @@ static GpStatus get_clip_hrgn(GpGraphics *graphics, HRGN *hrgn)
 
 #ifdef __LIBERNT__
 #define BLEND_BITMAP_KEEP_PIXELS (512 * 1024)
+#define BLEND_BITMAP_SMALL_PIXELS (64 * 1024)
 
 BOOL WINAPI IsThreadDesktopComposited(void);
 
@@ -965,19 +967,48 @@ static void blend_32bppARGB(UINT width, UINT height, BYTE *dst_bits,
 }
 
 #ifdef __LIBERNT__
+static void blend_32bppPARGB(UINT width, UINT height, BYTE *dst_bits,
+    INT dst_stride, const BYTE *src_bits, INT src_stride)
+{
+    UINT x, y;
+
+    for (y = 0; y < height; y++)
+    {
+        const BYTE *src = src_bits + (LONG_PTR)y * src_stride;
+        BYTE *dst = dst_bits + (LONG_PTR)y * dst_stride;
+
+        for (x = 0; x < width; x++, src += 4, dst += 4)
+        {
+            BYTE rest = 255 - src[3];
+
+            dst[0] = src[0] + rest;
+            dst[1] = src[1] + rest;
+            dst[2] = src[2] + rest;
+            dst[3] = 255;
+        }
+    }
+}
+#endif
+
+#ifdef __LIBERNT__
 static BOOL acquire_blend_bitmap(GpGraphics *graphics, INT width, INT height)
 {
+    LONGLONG most = max(4 * (LONGLONG)width * height, BLEND_BITMAP_SMALL_PIXELS);
     BITMAPINFO info;
 
     assert(width > 0 && height > 0);
-    if (graphics->blend_bitmap && graphics->blend_width >= width && graphics->blend_height >= height)
+    if (graphics->blend_bitmap && graphics->blend_width >= width && graphics->blend_height >= height &&
+        (LONGLONG)graphics->blend_width * graphics->blend_height <= most)
     {
         GdiFlush();
         return TRUE;
     }
 
-    width = max(width, graphics->blend_width);
-    height = max(height, graphics->blend_height);
+    if ((LONGLONG)max(width, graphics->blend_width) * max(height, graphics->blend_height) <= most)
+    {
+        width = max(width, graphics->blend_width);
+        height = max(height, graphics->blend_height);
+    }
     if (graphics->blend_bitmap)
         DeleteObject(graphics->blend_bitmap);
     graphics->blend_bitmap = NULL;
@@ -1032,7 +1063,12 @@ static GpStatus alpha_blend_hdc_pixels(GpGraphics *graphics, INT dst_x, INT dst_
     if (graphics->hdc &&
          GetDeviceCaps(graphics->hdc, TECHNOLOGY) == DT_RASPRINTER &&
          GetDeviceCaps(graphics->hdc, SHADEBLENDCAPS) == SB_NONE)
-        blend_32bppARGB(src_width, src_height, graphics->blend_bits, stride, src, src_stride);
+    {
+        if (fmt & PixelFormatPAlpha)
+            blend_32bppPARGB(src_width, src_height, graphics->blend_bits, stride, src, src_stride);
+        else
+            blend_32bppARGB(src_width, src_height, graphics->blend_bits, stride, src, src_stride);
+    }
     else if (fmt & PixelFormatPAlpha)
     {
         for (y = 0; y < src_height; y++)
@@ -1681,6 +1717,192 @@ static BOOL get_bitmap_sample_row(const struct bitmap_sample *sample, INT y,
     *sample_x = floor((DOUBLE)point.X * 65536.0 + 0.5) / 65536.0;
     *sample_y = floor((DOUBLE)point.Y * 65536.0 + 0.5) / 65536.0;
     return TRUE;
+}
+
+struct upright_draw
+{
+    GpGraphics *graphics;
+    GpBitmap *bitmap;
+    HRGN region;
+    INT left, top, width;
+};
+
+static BOOL has_color_adjustment(const GpImageAttributes *attributes, ColorAdjustType type)
+{
+    return attributes->colorkeys[type].enabled || attributes->colormatrices[type].enabled ||
+           attributes->colorremaptables[type].enabled || attributes->gamma_enabled[type];
+}
+
+static const BYTE *get_first_byte(const BYTE *bits, INT stride, INT height)
+{
+    return stride < 0 ? bits + (LONG_PTR)stride * (height - 1) : bits;
+}
+
+static BOOL shares_pixels(GpGraphics *graphics, const GpBitmap *bitmap)
+{
+    const BYTE *source, *start;
+    SIZE_T size;
+
+    if (graphics->image == &bitmap->image)
+        return TRUE;
+    if (!bitmap->bits)
+        return FALSE;
+
+    if (graphics->image)
+    {
+        const GpBitmap *target = (const GpBitmap *)graphics->image;
+
+        if (graphics->image->type != ImageTypeBitmap || !target->bits)
+            return FALSE;
+        start = get_first_byte(target->bits, target->stride, target->height);
+        size = (SIZE_T)abs(target->stride) * target->height;
+    }
+    else
+    {
+        DIBSECTION dib;
+
+        if (!graphics->dib_bitmap || GetObjectType(graphics->dib_bitmap) != OBJ_BITMAP ||
+            GetObjectW(graphics->dib_bitmap, sizeof(dib), &dib) != sizeof(dib) || !dib.dsBm.bmBits)
+            return FALSE;
+        start = dib.dsBm.bmBits;
+        size = (SIZE_T)dib.dsBm.bmWidthBytes * dib.dsBm.bmHeight;
+    }
+
+    source = get_first_byte(bitmap->bits, bitmap->stride, bitmap->height);
+    return source < start + size && start < source + (SIZE_T)abs(bitmap->stride) * bitmap->height;
+}
+
+static BOOL can_scale_upright(const GpPointF *points,
+    const GpImageAttributes *attributes, InterpolationMode mode)
+{
+    if (mode == InterpolationModeNearestNeighbor)
+        return FALSE;
+    if (points[0].Y != points[1].Y || points[0].X != points[2].X ||
+        !(points[1].X > points[0].X) || !(points[2].Y > points[0].Y))
+        return FALSE;
+    if (attributes->wrap != WrapModeTileFlipXY &&
+        (attributes->wrap != WrapModeClamp || (attributes->outside_color >> 24)))
+        return FALSE;
+    return !has_color_adjustment(attributes, ColorAdjustTypeBitmap) &&
+           !has_color_adjustment(attributes, ColorAdjustTypeDefault);
+}
+
+static GpStatus read_upright_rows(void *context, INT x, INT y, INT width, INT rows, ARGB *pixels)
+{
+    struct upright_draw *draw = context;
+    GpRect area = {x, y, width, rows};
+    BitmapData data;
+    GpStatus stat;
+
+    data.Width = width;
+    data.Height = rows;
+    data.Stride = width * sizeof(ARGB);
+    data.PixelFormat = PixelFormat32bppARGB;
+    data.Scan0 = pixels;
+    data.Reserved = 0;
+    stat = GdipBitmapLockBits(draw->bitmap, &area, ImageLockModeRead | ImageLockModeUserInputBuf,
+        PixelFormat32bppARGB, &data);
+    if (stat == Ok)
+        stat = GdipBitmapUnlockBits(draw->bitmap, &data);
+    return stat;
+}
+
+static GpStatus write_upright_rows(void *context, INT first_row, INT rows, const ARGB *pixels, INT stride)
+{
+    struct upright_draw *draw = context;
+
+    return alpha_blend_pixels_hrgn(draw->graphics, draw->left, draw->top + first_row, (const BYTE *)pixels,
+        draw->width, rows, stride, draw->region, PixelFormat32bppPARGB);
+}
+
+static GpStatus get_upright_region(GpGraphics *graphics, const RECT *area, HRGN *region)
+{
+    HRGN clip = NULL;
+    GpStatus stat;
+
+    *region = CreateRectRgnIndirect(area);
+    if (!*region)
+        return OutOfMemory;
+    stat = get_clip_hrgn(graphics, &clip);
+    if (stat == Ok && clip && CombineRgn(*region, *region, clip, RGN_AND) == ERROR)
+        stat = GenericError;
+    if (clip)
+        DeleteObject(clip);
+    return stat;
+}
+
+static BOOL find_upright_area(const struct bitmap_sample *sampling, RECT *area)
+{
+    DOUBLE sample_x, sample_y;
+    INT y, bottom;
+    RECT last;
+
+    for (y = sampling->bounds.top; y < sampling->bounds.bottom; y++)
+        if (get_bitmap_sample_row(sampling, y, area, &sample_x, &sample_y))
+            break;
+    if (y == sampling->bounds.bottom)
+        return FALSE;
+    for (bottom = sampling->bounds.bottom; bottom > y + 1; bottom--)
+        if (get_bitmap_sample_row(sampling, bottom - 1, &last, &sample_x, &sample_y))
+            break;
+    area->bottom = bottom;
+    return TRUE;
+}
+
+static GpStatus draw_upright_area(GpGraphics *graphics, GpBitmap *bitmap, const RECT *area, REAL offset,
+    const GpPointF *points, const GpRectF *source, const GpImageAttributes *attributes, InterpolationMode mode)
+{
+    struct scale_request request;
+    struct upright_draw draw = {graphics, bitmap};
+    enum scale_tier tier = SCALE_TIER_INTEGER;
+    GpStatus stat;
+
+    request.x.step = (DOUBLE)source->Width / ((DOUBLE)points[1].X - points[0].X);
+    request.x.center = source->X + (area->left + (DOUBLE)offset - points[0].X) * request.x.step - offset;
+    request.x.dst_count = area->right - area->left;
+    request.x.src_size = bitmap->width;
+    request.y.step = (DOUBLE)source->Height / ((DOUBLE)points[2].Y - points[0].Y);
+    request.y.center = source->Y + (area->top + (DOUBLE)offset - points[0].Y) * request.y.step - offset;
+    request.y.dst_count = area->bottom - area->top;
+    request.y.src_size = bitmap->height;
+    request.mode = mode;
+    request.flip = attributes->wrap == WrapModeTileFlipXY;
+
+    draw.left = area->left;
+    draw.top = area->top;
+    draw.width = request.x.dst_count;
+
+#if defined(_M_IX86) || defined(_M_AMD64)
+    if (IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE))
+        tier = SCALE_TIER_SSE2;
+#endif
+
+    stat = gdi_transform_acquire(graphics);
+    if (stat != Ok)
+        return stat;
+    if (shares_pixels(graphics, bitmap))
+        stat = NotImplemented;
+    else if (graphics->compmode == CompositingModeSourceCopy)
+        stat = get_upright_region(graphics, area, &draw.region);
+    if (stat == Ok)
+        stat = scale_picture(&request, tier, read_upright_rows, write_upright_rows, &draw);
+    if (draw.region)
+        DeleteObject(draw.region);
+    gdi_transform_release(graphics);
+    return stat;
+}
+
+static GpStatus draw_upright_bitmap(GpGraphics *graphics, GpBitmap *bitmap, const struct bitmap_sample *sampling,
+    const GpPointF *points, const GpRectF *source, const GpImageAttributes *attributes, InterpolationMode mode)
+{
+    RECT area;
+
+    if (!can_scale_upright(points, attributes, mode))
+        return NotImplemented;
+    if (!find_upright_area(sampling, &area))
+        return Ok;
+
+    return draw_upright_area(graphics, bitmap, &area, sampling->offset, points, source, attributes, mode);
 }
 
 #endif
@@ -4831,6 +5053,14 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                 {
                     sampling.points[i].X = floorf((ptf[i].X + coverage_offset) * 256.0f + 0.5f) / 256.0f - coverage_offset;
                     sampling.points[i].Y = floorf((ptf[i].Y + coverage_offset) * 256.0f + 0.5f) / 256.0f - coverage_offset;
+                }
+                {
+                    GpRectF source = {srcx, srcy, srcwidth, srcheight};
+
+                    stat = draw_upright_bitmap(graphics, bitmap, &sampling, ptf, &source,
+                        imageAttributes, interpolation);
+                    if (stat != NotImplemented)
+                        return stat;
                 }
                 for (y = dst_area.top; y < dst_area.bottom; y++)
                 {

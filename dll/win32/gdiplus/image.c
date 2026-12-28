@@ -1107,6 +1107,30 @@ GpStatus convert_pixels(INT width, INT height,
     return NotImplemented;
 }
 
+#ifdef __LIBERNT__
+static GpStatus read_unaligned_pixels(const GpBitmap *bitmap, const GpRect *area,
+    PixelFormat format, const BitmapData *data)
+{
+    INT bits = PIXELFORMATBPP(bitmap->format), size = PIXELFORMATBPP(format) / 8;
+    INT skip = area->X % (8 / bits), y;
+    const BYTE *source = bitmap->bits + (LONG_PTR)bitmap->stride * area->Y + (area->X - skip) * bits / 8;
+    BYTE *row = malloc((SIZE_T)(area->Width + skip) * size);
+    GpStatus stat = Ok;
+
+    if (!row)
+        return OutOfMemory;
+    for (y = 0; y < area->Height && stat == Ok; y++)
+    {
+        stat = convert_pixels(area->Width + skip, 1, 0, row, format, bitmap->image.palette,
+            0, source + (LONG_PTR)y * bitmap->stride, bitmap->format, bitmap->image.palette);
+        if (stat == Ok)
+            memcpy((BYTE *)data->Scan0 + (LONG_PTR)y * data->Stride, row + skip * size, (SIZE_T)area->Width * size);
+    }
+    free(row);
+    return stat;
+}
+#endif
+
 /* This function returns a pointer to an array of pixels that represents the
  * bitmap. The *entire* bitmap is locked according to the lock mode specified by
  * flags.  It is correct behavior that a user who calls this function with write
@@ -1223,6 +1247,12 @@ GpStatus WINGDIPAPI GdipBitmapLockBits(GpBitmap* bitmap, GDIPCONST GpRect* rect,
     {
         static BOOL fixme = FALSE;
 
+#ifdef __LIBERNT__
+        if ((PIXELFORMATBPP(bitmap->format) * act_rect.X) % 8 != 0 && bitspp >= 8)
+            stat = read_unaligned_pixels(bitmap, &act_rect, format, lockeddata);
+        else
+        {
+#endif
         if (!fixme && (PIXELFORMATBPP(bitmap->format) * act_rect.X) % 8 != 0)
         {
             FIXME("Cannot copy rows that don't start at a whole byte.\n");
@@ -1234,6 +1264,9 @@ GpStatus WINGDIPAPI GdipBitmapLockBits(GpBitmap* bitmap, GDIPCONST GpRect* rect,
             bitmap->stride,
             bitmap->bits + bitmap->stride * act_rect.Y + PIXELFORMATBPP(bitmap->format) * act_rect.X / 8,
             bitmap->format, bitmap->image.palette);
+#ifdef __LIBERNT__
+        }
+#endif
 
         if (stat != Ok)
         {

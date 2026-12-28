@@ -25,6 +25,7 @@ list(APPEND SOURCE
     pathiterator.c
     pen.c
     region.c
+    scaler.c
     stringformat.c
     stroke.c)
 

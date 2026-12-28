@@ -12,6 +12,7 @@ extern void func_FontFamilyLookup(void);
 extern void func_FontFamilyName(void);
 extern void func_PenPixels(void);
 extern void func_PenUnit(void);
+extern void func_ScalePixels(void);
 extern void func_SourceCopyLines(void);
 extern void func_WidenPath(void);
 
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "FontFamilyName", func_FontFamilyName },
     { "PenPixels", func_PenPixels },
     { "PenUnit", func_PenUnit },
+    { "ScalePixels", func_ScalePixels },
     { "SourceCopyLines", func_SourceCopyLines },
     { "WidenPath", func_WidenPath },
     { 0, 0 }
