@@ -3,7 +3,9 @@ spec2def(mfplat.dll mfplat.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     buffer.c
     main.c
+    marshal.c
     mediatype.c
+    platform.c
     queue.c
     sample.c)
 

@@ -2625,18 +2625,24 @@ static HRESULT WINAPI legacy_buffer_GetMaxLength(IMediaBuffer *iface, DWORD *len
 static HRESULT WINAPI legacy_buffer_GetBufferAndLength(IMediaBuffer *iface, BYTE **data, DWORD *len)
 {
     struct legacy_buffer *buffer = legacy_buffer_from_IMediaBuffer(iface);
+    BYTE *locked;
     HRESULT hr;
 
     TRACE("%p, data %p, len %p.\n", buffer, data, len);
 
-    if ((*data = InterlockedCompareExchangePointer(&buffer->locked_data, NULL, NULL)))
-        return IMFMediaBuffer_GetCurrentLength(buffer->media_buffer, len);
+    /* Either pointer may be missing. The buffer is only locked for its data. */
+    if (data)
+    {
+        if (!(locked = InterlockedCompareExchangePointer(&buffer->locked_data, NULL, NULL)))
+        {
+            if (FAILED(hr = IMFMediaBuffer_Lock(buffer->media_buffer, &locked, NULL, NULL)))
+                return hr;
+            InterlockedExchangePointer(&buffer->locked_data, locked);
+        }
+        *data = locked;
+    }
 
-    if (FAILED(hr = IMFMediaBuffer_Lock(buffer->media_buffer, data, NULL, NULL)))
-        return hr;
-    InterlockedExchangePointer(&buffer->locked_data, *data);
-
-    return IMFMediaBuffer_GetCurrentLength(buffer->media_buffer, len);
+    return len ? IMFMediaBuffer_GetCurrentLength(buffer->media_buffer, len) : S_OK;
 }
 
 static const IMediaBufferVtbl legacy_buffer_vtbl =

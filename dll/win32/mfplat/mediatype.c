@@ -33,6 +33,10 @@
 #include "wmcodecdsp.h"
 #include "wmsdkidl.h"
 
+#ifdef __LIBERNT__
+#include "marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 DEFINE_GUID(GUID_NULL,0,0,0,0,0,0,0,0,0,0,0);
@@ -166,6 +170,11 @@ static HRESULT WINAPI mediatype_QueryInterface(IMFMediaType *iface, REFIID riid,
     GUID major = { 0 };
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     attributes_GetGUID(&media_type->attributes, &MF_MT_MAJOR_TYPE, &major);
 
@@ -646,8 +655,7 @@ static HRESULT WINAPI mediatype_GetRepresentation(IMFMediaType *iface, GUID guid
     if (IsEqualGUID(&guid, &AM_MEDIA_TYPE_REPRESENTATION))
         return MFCreateAMMediaTypeFromMFMediaType(iface, GUID_NULL, (AM_MEDIA_TYPE **)representation);
 
-    if (IsEqualGUID(&guid, &FORMAT_WaveFormatEx)
-            || IsEqualGUID(&guid, &FORMAT_VideoInfo)
+    if (IsEqualGUID(&guid, &FORMAT_VideoInfo)
             || IsEqualGUID(&guid, &FORMAT_VideoInfo2)
             || IsEqualGUID(&guid, &FORMAT_MFVideoFormat))
         return MFCreateAMMediaTypeFromMFMediaType(iface, guid, (AM_MEDIA_TYPE **)representation);
@@ -1560,6 +1568,11 @@ static HRESULT WINAPI stream_descriptor_QueryInterface(IMFStreamDescriptor *ifac
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
 
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
+
     if (IsEqualIID(riid, &IID_IMFStreamDescriptor) ||
             IsEqualIID(riid, &IID_IMFAttributes) ||
             IsEqualIID(riid, &IID_IUnknown))
@@ -2165,6 +2178,11 @@ HRESULT WINAPI MFCreateStreamDescriptor(DWORD identifier, DWORD count,
 static HRESULT WINAPI presentation_descriptor_QueryInterface(IMFPresentationDescriptor *iface, REFIID riid, void **out)
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFPresentationDescriptor) ||
             IsEqualIID(riid, &IID_IMFAttributes) ||
@@ -4270,6 +4288,37 @@ HRESULT WINAPI MFInitMediaTypeFromMPEG2VideoInfo(IMFMediaType *media_type, const
     return hr;
 }
 
+#ifdef __LIBERNT__
+/* The format and its block come from the media type as they are, for formats that have no attributes of their own. */
+static HRESULT init_am_media_type_generic_format(AM_MEDIA_TYPE *am_type, IMFMediaType *media_type)
+{
+    UINT32 independent = TRUE;
+    HRESULT hr;
+
+    IMFMediaType_GetUINT32(media_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, &independent);
+    am_type->bTemporalCompression = !independent;
+
+    if (FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &am_type->formattype)))
+    {
+        am_type->formattype = GUID_NULL;
+        return S_OK;
+    }
+
+    if (FAILED(hr = IMFMediaType_GetAllocatedBlob(media_type, &MF_MT_USER_DATA, &am_type->pbFormat,
+            (UINT32 *)&am_type->cbFormat)))
+        return hr;
+    return S_OK;
+}
+
+static BOOL is_wave_format_subtype(const GUID *subtype)
+{
+    GUID base = MFAudioFormat_Base;
+
+    base.Data1 = subtype->Data1;
+    return IsEqualGUID(&base, subtype);
+}
+#endif
+
 static HRESULT init_am_media_type_audio_format(AM_MEDIA_TYPE *am_type, IMFMediaType *media_type)
 {
     HRESULT hr;
@@ -4278,6 +4327,11 @@ static HRESULT init_am_media_type_audio_format(AM_MEDIA_TYPE *am_type, IMFMediaT
             || IsEqualGUID(&am_type->formattype, &FORMAT_VideoInfo2)
             || IsEqualGUID(&am_type->formattype, &FORMAT_MFVideoFormat))
         return E_INVALIDARG;
+
+#ifdef __LIBERNT__
+    if (IsEqualGUID(&am_type->formattype, &GUID_NULL) && !is_wave_format_subtype(&am_type->subtype))
+        return init_am_media_type_generic_format(am_type, media_type);
+#endif
 
     if (IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx)
             || IsEqualGUID(&am_type->formattype, &GUID_NULL))
@@ -4299,8 +4353,12 @@ static HRESULT init_am_media_type_audio_format(AM_MEDIA_TYPE *am_type, IMFMediaT
     }
     else
     {
+#ifdef __LIBERNT__
+        return init_am_media_type_generic_format(am_type, media_type);
+#else
         WARN("Unknown format %s\n", debugstr_mf_guid(&am_type->formattype));
         am_type->formattype = GUID_NULL;
+#endif
     }
 
     return S_OK;
@@ -4471,6 +4529,14 @@ static HRESULT init_am_media_type_video_format(AM_MEDIA_TYPE *am_type, IMFMediaT
             am_type->formattype = FORMAT_VideoInfo;
     }
 
+#ifdef __LIBERNT__
+    if (!IsEqualGUID(&am_type->formattype, &FORMAT_VideoInfo)
+            && !IsEqualGUID(&am_type->formattype, &FORMAT_VideoInfo2)
+            && !IsEqualGUID(&am_type->formattype, &FORMAT_MPEGVideo)
+            && !IsEqualGUID(&am_type->formattype, &FORMAT_MPEG2Video))
+        return init_am_media_type_generic_format(am_type, media_type);
+#endif
+
     am_type->cbFormat = get_am_media_type_video_format_size(&am_type->formattype, &am_type->subtype, media_type);
     if (!(am_type->pbFormat = CoTaskMemAlloc(am_type->cbFormat)))
         return E_OUTOFMEMORY;
@@ -4573,11 +4639,23 @@ HRESULT WINAPI MFInitAMMediaTypeFromMFMediaType(IMFMediaType *media_type, GUID f
         hr = init_am_media_type_audio_format(am_type, media_type);
     else if (IsEqualGUID(&am_type->majortype, &MFMediaType_Video))
         hr = init_am_media_type_video_format(am_type, media_type);
+#ifdef __LIBERNT__
+    else if (IsEqualGUID(&format, &FORMAT_MFVideoFormat))
+        hr = MFCreateMFVideoFormatFromMFMediaType(media_type, (MFVIDEOFORMAT **)&am_type->pbFormat,
+                (UINT32 *)&am_type->cbFormat);
+    else if (IsEqualGUID(&format, &FORMAT_WaveFormatEx)
+            || IsEqualGUID(&format, &FORMAT_VideoInfo)
+            || IsEqualGUID(&format, &FORMAT_VideoInfo2))
+        hr = E_INVALIDARG;
+    else
+        hr = init_am_media_type_generic_format(am_type, media_type);
+#else
     else
     {
         FIXME("Not implemented!\n");
         hr = E_NOTIMPL;
     }
+#endif
 
 done:
     if (FAILED(hr))
@@ -4588,6 +4666,15 @@ done:
     }
 
     return hr;
+}
+
+static BOOL is_am_video_format(const GUID *format)
+{
+    return IsEqualGUID(format, &FORMAT_VideoInfo)
+            || IsEqualGUID(format, &FORMAT_VideoInfo2)
+            || IsEqualGUID(format, &FORMAT_MPEGVideo)
+            || IsEqualGUID(format, &FORMAT_MPEG2Video)
+            || IsEqualGUID(format, &FORMAT_MFVideoFormat);
 }
 
 /***********************************************************************
@@ -4601,20 +4688,21 @@ HRESULT WINAPI MFInitMediaTypeFromAMMediaType(IMFMediaType *media_type, const AM
 
     IMFMediaType_DeleteAllItems(media_type);
 
-    if (IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx) && !IsEqualGUID(&am_type->majortype, &MEDIATYPE_Video)
-            && am_type->pbFormat && am_type->cbFormat >= sizeof(WAVEFORMATEX))
-        hr = MFInitMediaTypeFromWaveFormatEx(media_type, (WAVEFORMATEX *)am_type->pbFormat, am_type->cbFormat);
-    else if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Video))
+    if (IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx))
+    {
+        if (!am_type->pbFormat)
+            hr = E_POINTER;
+        else if (am_type->cbFormat < sizeof(WAVEFORMATEX))
+            hr = E_INVALIDARG;
+        else
+            hr = MFInitMediaTypeFromWaveFormatEx(media_type, (WAVEFORMATEX *)am_type->pbFormat, am_type->cbFormat);
+    }
+    else if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Video) && is_am_video_format(&am_type->formattype))
     {
         const GUID *subtype = get_mf_subtype_for_am_subtype(&am_type->subtype);
 
-        if (am_type->cbFormat && !am_type->pbFormat)
+        if (!am_type->pbFormat)
             hr = E_INVALIDARG;
-        else if (IsEqualGUID(&am_type->formattype, &GUID_NULL))
-        {
-            mediatype_set_guid(media_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video, &hr);
-            mediatype_set_guid(media_type, &MF_MT_SUBTYPE, &am_type->subtype, &hr);
-        }
         else if (IsEqualGUID(&am_type->formattype, &FORMAT_VideoInfo)
                 && am_type->cbFormat >= sizeof(VIDEOINFOHEADER))
             hr = MFInitMediaTypeFromVideoInfoHeader(media_type, (VIDEOINFOHEADER *)am_type->pbFormat, am_type->cbFormat, subtype);
@@ -4631,31 +4719,15 @@ HRESULT WINAPI MFInitMediaTypeFromAMMediaType(IMFMediaType *media_type, const AM
                 && am_type->cbFormat >= sizeof(MFVIDEOFORMAT))
             hr = MFInitMediaTypeFromMFVideoFormat(media_type, (MFVIDEOFORMAT *)am_type->pbFormat, am_type->cbFormat);
         else
-        {
-            FIXME("Unsupported format type %s / size %ld.\n", debugstr_guid(&am_type->formattype), am_type->cbFormat);
-            return E_NOTIMPL;
-        }
-    }
-    else if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Audio))
-    {
-        if (am_type->cbFormat && !am_type->pbFormat)
             hr = E_INVALIDARG;
-        else if (IsEqualGUID(&am_type->formattype, &GUID_NULL))
-        {
-            mediatype_set_guid(media_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio, &hr);
-            mediatype_set_guid(media_type, &MF_MT_SUBTYPE, &am_type->subtype, &hr);
-            mediatype_set_uint32(media_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1, &hr);
-        }
-        else
-        {
-            FIXME("Unsupported format type %s / size %ld.\n", debugstr_guid(&am_type->formattype), am_type->cbFormat);
-            return E_NOTIMPL;
-        }
     }
     else
     {
+        /* Nobody knows this format. The type keeps its id and the format block as it is. */
         mediatype_set_guid(media_type, &MF_MT_MAJOR_TYPE, &am_type->majortype, &hr);
         mediatype_set_guid(media_type, &MF_MT_SUBTYPE, &am_type->subtype, &hr);
+        if (am_type->pbFormat && am_type->cbFormat)
+            mediatype_set_blob(media_type, &MF_MT_USER_DATA, am_type->pbFormat, am_type->cbFormat, &hr);
     }
 
     mediatype_set_guid(media_type, &MF_MT_AM_FORMAT_TYPE, &am_type->formattype, &hr);
@@ -4676,7 +4748,10 @@ HRESULT WINAPI MFInitMediaTypeFromAMMediaType(IMFMediaType *media_type, const AM
 HRESULT WINAPI MFCreateMediaTypeFromRepresentation(GUID guid_representation, void *representation,
         IMFMediaType **media_type)
 {
+    BOOL audio, no_format, known_format = FALSE;
     const AM_MEDIA_TYPE *am_type = representation;
+    IMFMediaType *object;
+    AM_MEDIA_TYPE type;
     HRESULT hr;
 
     TRACE("%s, %p, %p\n", debugstr_guid(&guid_representation), representation, media_type);
@@ -4686,20 +4761,55 @@ HRESULT WINAPI MFCreateMediaTypeFromRepresentation(GUID guid_representation, voi
     if (!representation || !media_type)
         return E_INVALIDARG;
 
-    if (FAILED(hr = MFCreateMediaType(media_type)))
-        return hr;
-    if (FAILED(hr = MFInitMediaTypeFromAMMediaType(*media_type, am_type)))
+    audio = IsEqualGUID(&am_type->majortype, &MEDIATYPE_Audio);
+    no_format = IsEqualGUID(&am_type->formattype, &GUID_NULL) || IsEqualGUID(&am_type->formattype, &FORMAT_None);
+
+    if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Video))
     {
-        IMFMediaType_Release(*media_type);
+        if (!no_format && !is_am_video_format(&am_type->formattype))
+            return E_INVALIDARG;
+        known_format = TRUE;
+    }
+    else if (audio)
+    {
+        if (IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx) && !am_type->cbFormat)
+        {
+            type = *am_type;
+            type.formattype = GUID_NULL;
+            am_type = &type;
+            no_format = TRUE;
+        }
+        known_format = no_format || IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx);
+    }
+
+    if (FAILED(hr = MFCreateMediaType(&object)))
+        return hr;
+    if (FAILED(hr = MFInitMediaTypeFromAMMediaType(object, am_type)))
+    {
+        IMFMediaType_Release(object);
         *media_type = NULL;
         return hr;
     }
 
-    if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Audio) || IsEqualGUID(&am_type->majortype, &MEDIATYPE_Video))
-        IMFMediaType_DeleteItem(*media_type, &MF_MT_AM_FORMAT_TYPE);
-    if (IsEqualGUID(&am_type->majortype, &MEDIATYPE_Audio) && IsEqualGUID(&am_type->formattype, &FORMAT_WaveFormatEx)
-            && !((WAVEFORMATEX *)am_type->pbFormat)->wFormatTag)
-        hr = IMFMediaType_SetGUID(*media_type, &MF_MT_SUBTYPE, &am_type->subtype);
+    if (known_format)
+    {
+        /* The format is described by the other attributes. */
+        IMFMediaType_DeleteItem(object, &MF_MT_AM_FORMAT_TYPE);
+        if (no_format)
+            IMFMediaType_DeleteItem(object, &MF_MT_USER_DATA);
+        if (audio && !no_format && !((WAVEFORMATEX *)am_type->pbFormat)->wFormatTag)
+            mediatype_set_guid(object, &MF_MT_SUBTYPE, &am_type->subtype, &hr);
+    }
+    else if (!no_format)
+    {
+        /* These are always there, also when they say nothing. */
+        mediatype_set_blob(object, &MF_MT_USER_DATA, am_type->pbFormat ? am_type->pbFormat : (const BYTE *)"",
+                am_type->pbFormat ? am_type->cbFormat : 0, &hr);
+        mediatype_set_uint32(object, &MF_MT_ALL_SAMPLES_INDEPENDENT, !am_type->bTemporalCompression, &hr);
+        mediatype_set_uint32(object, &MF_MT_FIXED_SIZE_SAMPLES, !!am_type->bFixedSizeSamples, &hr);
+        mediatype_set_uint32(object, &MF_MT_SAMPLE_SIZE, am_type->lSampleSize, &hr);
+    }
 
+    *media_type = object;
     return hr;
 }

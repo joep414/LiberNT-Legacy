@@ -53,6 +53,10 @@
 #include "bcrypt.h"
 #include "pathcch.h"
 
+#ifdef __LIBERNT__
+#include "marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 struct local_handler
@@ -2373,6 +2377,11 @@ static HRESULT WINAPI mfattributes_QueryInterface(IMFAttributes *iface, REFIID r
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
 
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
+
     if (IsEqualIID(riid, &IID_IMFAttributes) ||
             IsEqualGUID(riid, &IID_IUnknown))
     {
@@ -3936,6 +3945,11 @@ static HRESULT WINAPI bytestream_QueryInterface(IMFByteStream *iface, REFIID rii
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
 
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
+
     if (IsEqualIID(riid, &IID_IMFByteStream) ||
             IsEqualIID(riid, &IID_IUnknown))
     {
@@ -4855,6 +4869,11 @@ static HRESULT WINAPI bytestream_wrapper_QueryInterface(IMFByteStream *iface, RE
     struct bytestream_wrapper *wrapper = impl_wrapper_from_IMFByteStream(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFByteStream) ||
             IsEqualIID(riid, &IID_IUnknown))
@@ -6719,6 +6738,11 @@ static HRESULT WINAPI source_resolver_QueryInterface(IMFSourceResolver *iface, R
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
 
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, obj);
+#endif
+
     if (IsEqualIID(riid, &IID_IMFSourceResolver) ||
             IsEqualIID(riid, &IID_IUnknown))
     {
@@ -7152,6 +7176,11 @@ static HRESULT WINAPI mfmediaevent_QueryInterface(IMFMediaEvent *iface, REFIID r
     struct media_event *event = impl_from_IMFMediaEvent(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if(IsEqualGUID(riid, &IID_IUnknown) ||
        IsEqualGUID(riid, &IID_IMFAttributes) ||
@@ -7972,6 +8001,11 @@ static void collection_clear(struct collection *collection)
 static HRESULT WINAPI collection_QueryInterface(IMFCollection *iface, REFIID riid, void **out)
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFCollection) ||
             IsEqualIID(riid, &IID_IUnknown))

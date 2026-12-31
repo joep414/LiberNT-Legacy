@@ -1,21 +1,20 @@
 @ stub FormatTagFromWfx
-@ stub MFCreateGuid
+@ stdcall MFCreateGuid(ptr)
 @ stub MFGetIoPortHandle
 @ stub MFGetPlatformVersion
-@ stub MFGetRandomNumber
+@ stdcall MFGetRandomNumber(ptr long)
 @ stdcall MFGetSupportedSchemes(ptr) mf.MFGetSupportedSchemes
 @ stub MFIsFeatureEnabled
 @ stub MFIsQueueThread
 @ stub MFPlatformBigEndian
-@ stub MFPlatformLittleEndian
+@ stdcall MFPlatformLittleEndian()
 @ stub ValidateWaveFormat
-@ stub CopyPropVariant
+@ stdcall CopyPropVariant(ptr ptr long)
 @ stub CreatePropVariant
 @ stdcall CreatePropertyStore(ptr)
-@ stub DestroyPropVariant
+@ stdcall DestroyPropVariant(ptr)
 @ stub GetAMSubtypeFromD3DFormat
 @ stub GetD3DFormatFromMFSubtype
-@ stub LFGetGlobalPool
 @ stdcall MFAddPeriodicCallback(ptr ptr ptr) rtworkq.RtwqAddPeriodicCallback
 @ stdcall MFAllocateSerialWorkQueue(long ptr) rtworkq.RtwqAllocateSerialWorkQueue
 @ stdcall MFAllocateWorkQueue(ptr)
@@ -99,14 +98,14 @@
 @ stub MFGetAdaptersAddresses
 @ stdcall MFGetAttributesAsBlob(ptr ptr long)
 @ stdcall MFGetAttributesAsBlobSize(ptr ptr)
-@ stub MFGetConfigurationDWORD
+@ stdcall MFGetConfigurationDWORD(ptr wstr ptr)
 @ stub MFGetConfigurationPolicy
-@ stub MFGetConfigurationStore
+@ stdcall MFGetConfigurationStore(ptr wstr long ptr)
 @ stub MFGetConfigurationString
 @ stub MFGetMFTMerit
 @ stub MFGetNumericNameFromSockaddr
 @ stdcall MFGetPlaneSize(long long long ptr)
-@ stub MFGetPlatform
+@ stdcall MFGetPlatform()
 @ stdcall MFGetPluginControl(ptr)
 @ stub MFGetPrivateWorkqueues
 @ stub MFGetSockaddrFromNumericName
