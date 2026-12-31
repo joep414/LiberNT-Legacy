@@ -261,6 +261,10 @@
             <SHIM NAME="VMHorizonSetup">
                 <DLLFILE>aclayers.dll</DLLFILE>
             </SHIM>
+            <SHIM NAME="WRPMitigation">
+                <DLLFILE>aclayers.dll</DLLFILE>
+                <DESCRIPTION>Let setup programs believe that they replaced a protected system file</DESCRIPTION>
+            </SHIM>
             <SHIM NAME="MsysDecoy" RUNTIME_PLATFORM="AMD64">
                 <DLLFILE>acgenral.dll</DLLFILE>
                 <DESCRIPTION>Shim RtlGetCurrentDirectory_U so msys2 can recognize it</DESCRIPTION>
@@ -298,109 +302,130 @@
             <SHIM_REF NAME="Win95VersionLie" />
             <SHIM_REF NAME="ForceDXSetupSuccess" />
             <SHIM_REF NAME="IgnoreLoadLibrary" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN98">
             <SHIM_REF NAME="Win98VersionLie" />
             <SHIM_REF NAME="ForceDXSetupSuccess" />
             <SHIM_REF NAME="IgnoreLoadLibrary" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="NT4SP5">
             <SHIM_REF NAME="WinNT4SP5VersionLie" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN2000">
             <SHIM_REF NAME="Win2000VersionLie" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN2000SP1">
             <SHIM_REF NAME="Win2000SP1VersionLie" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN2000SP2">
             <SHIM_REF NAME="Win2000SP2VersionLie" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN2000SP3">
             <SHIM_REF NAME="Win2000SP3VersionLie" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINXP">
             <SHIM_REF NAME="WinXPVersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINXPSP1">
             <SHIM_REF NAME="WinXPSP1VersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINXPSP2">
             <SHIM_REF NAME="WinXPSP2VersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINXPSP3">
             <SHIM_REF NAME="WinXPSP3VersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV03RTM">
             <SHIM_REF NAME="Win2k3RTMVersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV03SP1">
             <SHIM_REF NAME="Win2k3SP1VersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV03SP2">
             <SHIM_REF NAME="Win2k3SP2VersionLie" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="VISTARTM">
             <SHIM_REF NAME="VistaRTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="VISTASP1">
             <SHIM_REF NAME="VistaSP1VersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="VISTASP2">
             <SHIM_REF NAME="VistaSP2VersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV08">
             <SHIM_REF NAME="VistaRTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV08SP1">
             <SHIM_REF NAME="VistaSP1VersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV08SP2">
             <SHIM_REF NAME="VistaSP2VersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="600" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN7RTM">
             <SHIM_REF NAME="Win7RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="601" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN7SP1">
@@ -408,18 +433,21 @@
             <SHIM_REF NAME="Win7SP1VersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="601" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN8RTM">
             <SHIM_REF NAME="Win8RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="602" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN81RTM">
             <SHIM_REF NAME="Win81RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="603" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WIN10RTM">
@@ -427,6 +455,7 @@
             <SHIM_REF NAME="Win10RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="1000" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV16RTM">
@@ -434,6 +463,7 @@
             <SHIM_REF NAME="Win2k16RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="1000" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
         <LAYER NAME="WINSRV19RTM">
@@ -441,6 +471,7 @@
             <SHIM_REF NAME="Win2k19RTMVersionLie" />
             <DATA NAME="SHIMVERSIONNT" DATA_DWORD="1000" />
             <SHIM_REF NAME="GlobalMemoryStatus2GB" />
+            <SHIM_REF NAME="WRPMitigation" />
             <!-- TODO: Add more fixes! -->
         </LAYER>
 
@@ -476,6 +507,9 @@
         <LAYER NAME="VMHorizonSetup">
             <!-- ProductId: {7051C96D-AA61-4D83-AF37-646E82D616ED} -->
             <SHIM_REF NAME="VMHorizonSetup" />
+        </LAYER>
+        <LAYER NAME="WRPMitigation">
+            <SHIM_REF NAME="WRPMitigation" />
         </LAYER>
 
         <!-- 'Flag' layers -->

@@ -12,6 +12,7 @@ extern void func_ignorefreelib(void);
 extern void func_ignoreloadlib(void);
 extern void func_layer_hooks(void);
 extern void func_versionlie(void);
+extern void func_wrpmitigation(void);
 
 const struct test winetest_testlist[] =
 {
@@ -24,5 +25,6 @@ const struct test winetest_testlist[] =
     { "ignoreloadlib", func_ignoreloadlib },
     { "layer_hooks", func_layer_hooks },
     { "versionlie", func_versionlie },
+    { "wrpmitigation", func_wrpmitigation },
     { 0, 0 }
 };
