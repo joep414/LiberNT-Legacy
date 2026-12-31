@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     LiberNT Image Mastering API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Type library and class registration of version 2
+ */
+
+#pragma makedep regtypelib
+
+#include "imapi2.idl"

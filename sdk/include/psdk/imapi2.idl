@@ -1,0 +1,158 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Image Mastering API version 2: drive list and drive interfaces
+ * COPYRIGHT:   Copyright 2026 LiberNT Team
+ */
+
+import "oaidl.idl";
+import "ocidl.idl";
+
+[
+    object,
+    dual,
+    nonextensible,
+    uuid(27354130-7f64-5b0f-8f00-5d77afbe261e),
+    pointer_default(unique)
+]
+interface IDiscMaster2 : IDispatch
+{
+    [propget, id(DISPID_NEWENUM), hidden, restricted]
+    HRESULT _NewEnum([out, retval] IEnumVARIANT **ppunk);
+
+    [propget, id(DISPID_VALUE)]
+    HRESULT Item([in] LONG index, [out, retval] BSTR *value);
+
+    [propget, id(1)]
+    HRESULT Count([out, retval] LONG *value);
+
+    [propget, id(2)]
+    HRESULT IsSupportedEnvironment([out, retval] VARIANT_BOOL *value);
+}
+
+cpp_quote("#define DISPID_DDISCMASTER2EVENTS_DEVICEADDED   0x100")
+cpp_quote("#define DISPID_DDISCMASTER2EVENTS_DEVICEREMOVED 0x101")
+
+[
+    object,
+    oleautomation,
+    nonextensible,
+    uuid(27354131-7f64-5b0f-8f00-5d77afbe261e),
+    pointer_default(unique)
+]
+interface DDiscMaster2Events : IDispatch
+{
+    [id(0x100)]
+    HRESULT NotifyDeviceAdded([in] IDispatch *object, [in] BSTR uniqueId);
+
+    [id(0x101)]
+    HRESULT NotifyDeviceRemoved([in] IDispatch *object, [in] BSTR uniqueId);
+}
+
+[
+    object,
+    dual,
+    uuid(27354133-7f64-5b0f-8f00-5d77afbe261e),
+    pointer_default(unique)
+]
+interface IDiscRecorder2 : IDispatch
+{
+    [id(0x100)]
+    HRESULT EjectMedia();
+
+    [id(0x101)]
+    HRESULT CloseTray();
+
+    [id(0x102)]
+    HRESULT AcquireExclusiveAccess([in] VARIANT_BOOL force, [in] BSTR clientName);
+
+    [id(0x103)]
+    HRESULT ReleaseExclusiveAccess();
+
+    [id(0x104)]
+    HRESULT DisableMcn();
+
+    [id(0x105)]
+    HRESULT EnableMcn();
+
+    [id(0x106)]
+    HRESULT InitializeDiscRecorder([in] BSTR recorderUniqueId);
+
+    [propget, id(DISPID_VALUE)]
+    HRESULT ActiveDiscRecorder([out, retval] BSTR *value);
+
+    [propget, id(0x201)]
+    HRESULT VendorId([out, retval] BSTR *value);
+
+    [propget, id(0x202)]
+    HRESULT ProductId([out, retval] BSTR *value);
+
+    [propget, id(0x203)]
+    HRESULT ProductRevision([out, retval] BSTR *value);
+
+    [propget, id(0x204)]
+    HRESULT VolumeName([out, retval] BSTR *value);
+
+    [propget, id(0x205)]
+    HRESULT VolumePathNames([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x206)]
+    HRESULT DeviceCanLoadMedia([out, retval] VARIANT_BOOL *value);
+
+    [propget, id(0x207)]
+    HRESULT LegacyDeviceNumber([out, retval] LONG *legacyDeviceNumber);
+
+    [propget, id(0x208)]
+    HRESULT SupportedFeaturePages([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x209)]
+    HRESULT CurrentFeaturePages([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x20a)]
+    HRESULT SupportedProfiles([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x20b)]
+    HRESULT CurrentProfiles([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x20c)]
+    HRESULT SupportedModePages([out, retval] SAFEARRAY(VARIANT) *value);
+
+    [propget, id(0x20d)]
+    HRESULT ExclusiveAccessOwner([out, retval] BSTR *value);
+}
+
+[
+    uuid(2735412f-7f64-5b0f-8f00-5d77afbe261e),
+    version(1.0),
+    helpstring("Microsoft IMAPI2 Base Functionality")
+]
+library IMAPI2
+{
+    importlib("stdole2.tlb");
+
+    [
+        helpstring("Microsoft IMAPI v2, Disc Master"),
+        threading(both),
+        progid("IMAPI2.MsftDiscMaster2.1"),
+        vi_progid("IMAPI2.MsftDiscMaster2"),
+        uuid(2735412e-7f64-5b0f-8f00-5d77afbe261e)
+    ]
+    coclass MsftDiscMaster2
+    {
+        [default] interface IDiscMaster2;
+        interface IConnectionPointContainer;
+        [default, source] interface DDiscMaster2Events;
+    }
+
+    [
+        helpstring("Microsoft IMAPI v2, CD DVD Device Object"),
+        threading(free),
+        progid("IMAPI2.MsftDiscRecorder2.1"),
+        vi_progid("IMAPI2.MsftDiscRecorder2"),
+        uuid(2735412d-7f64-5b0f-8f00-5d77afbe261e)
+    ]
+    coclass MsftDiscRecorder2
+    {
+        [default] interface IDiscRecorder2;
+    }
+}

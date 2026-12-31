@@ -57,6 +57,7 @@ list(APPEND IDL_SOURCES
 #    iedial.idl
 #    iextag.idl
     imapi.idl
+    imapi2.idl
 #    imguitil.idl
 #    immact.idl
 #    indexsrc.idl

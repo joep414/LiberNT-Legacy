@@ -173,6 +173,8 @@ set(COMPAT_RUNTIME_MODULES
     ifmon
     imaadp32.acm
     imagehlp
+    imapi
+    imapi2
     imm32
     inetcomm
     inetmib1

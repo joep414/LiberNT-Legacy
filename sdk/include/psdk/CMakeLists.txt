@@ -92,6 +92,7 @@ list(APPEND SOURCE
     icftypes.idl
     ieautomation.idl
     imapi.idl
+    imapi2.idl
     imnact.idl
     imnxport.idl
     indexsrv.idl

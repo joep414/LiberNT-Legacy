@@ -1,0 +1,16 @@
+/*
+ * PROJECT:     LiberNT Image Mastering API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Class registration
+ */
+
+#pragma makedep register
+
+[
+    helpstring("MSDiscMasterObj Class"),
+    threading(apartment),
+    progid("IMAPI.MSDiscMasterObj.1"),
+    vi_progid("IMAPI.MSDiscMasterObj"),
+    uuid(520cca63-51a5-11d3-9144-00104ba11c5e)
+]
+coclass MSDiscMasterObj { }

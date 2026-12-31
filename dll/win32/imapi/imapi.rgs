@@ -1,0 +1,21 @@
+HKCR
+{
+    NoRemove AppID
+    {
+        '{C49F2185-50A7-11D3-9144-00104BA11C5E}' = s 'Microsoft IMAPI'
+        {
+            val DllSurrogate = s ''
+        }
+        'IMAPI.DLL'
+        {
+            val AppID = s '{C49F2185-50A7-11D3-9144-00104BA11C5E}'
+        }
+    }
+    NoRemove CLSID
+    {
+        '{520CCA63-51A5-11D3-9144-00104BA11C5E}'
+        {
+            val AppID = s '{C49F2185-50A7-11D3-9144-00104BA11C5E}'
+        }
+    }
+}
