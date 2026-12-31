@@ -211,6 +211,7 @@ struct picture
     int64_t time;
     int has_time;
     int type;
+    int skipped;
 };
 
 struct time_mark
@@ -231,6 +232,7 @@ struct mpeg1video
     unsigned int width, height, mb_width, mb_height;
     uint8_t intra_matrix[64], non_intra_matrix[64];
     int have_sequence;
+    int skip;
     int closed_gop;
 
     struct picture pictures[3];
@@ -523,6 +525,7 @@ static void start_picture(struct mpeg1video *dec, uint64_t offset)
     }
 
     picture->type = type;
+    picture->skipped = type == PICTURE_B && dec->skip;
     take_time(dec, offset, picture);
     dec->current = picture;
     dec->picture_active = 1;
@@ -938,7 +941,7 @@ static int process_unit(struct mpeg1video *dec, size_t start, size_t end)
 
     if (code >= 0x01 && code <= 0xaf)
     {
-        if (dec->picture_active)
+        if (dec->picture_active && !dec->current->skipped)
             decode_slice(dec, code - 1);
         return 1;
     }
@@ -1011,6 +1014,11 @@ void mpeg1video_reset(struct mpeg1video *dec)
     dec->output = NULL;
 }
 
+void mpeg1video_set_skip(struct mpeg1video *dec, int skip)
+{
+    dec->skip = skip;
+}
+
 int mpeg1video_push(struct mpeg1video *dec, const uint8_t *data, size_t size, int has_time, int64_t time)
 {
     if (dec->pos)
@@ -1077,6 +1085,7 @@ const struct mpeg1video_frame *mpeg1video_next(struct mpeg1video *dec, int eos)
             dec->frame.time = picture->time;
             dec->frame.has_time = picture->has_time;
             dec->frame.type = picture->type;
+            dec->frame.skipped = picture->skipped;
             return &dec->frame;
         }
 

@@ -47,6 +47,10 @@ struct mpeg_video_codec
     REFERENCE_TIME next_time;
     BOOL discontinuity;
 
+    /* Frames before this time would reach the renderer late, and are skipped until it is reached. */
+    LONG64 earliest_time;
+    REFERENCE_TIME last_delivered;
+
     AM_MEDIA_TYPE output_mt;
     RGBQUAD palette[256];
     unsigned int palette_size;
@@ -77,6 +81,7 @@ static void mpeg_video_codec_destroy(struct strmbase_filter *iface)
     strmbase_sink_cleanup(&filter->sink);
     strmbase_filter_cleanup(&filter->filter);
 
+    FreeMediaType(&filter->output_mt);
     free(filter);
 }
 
@@ -155,6 +160,25 @@ static void set_palette(struct mpeg_video_codec *filter, const AM_MEDIA_TYPE *mt
             }
 }
 
+static void reset_quality(struct mpeg_video_codec *filter)
+{
+    InterlockedExchange64(&filter->earliest_time, MINLONGLONG);
+    filter->last_delivered = MINLONGLONG;
+}
+
+/* The renderer reports how late each frame was. Without skipping, the video would never catch up
+ * with the clock again. One frame in a while is shown in any case, so that a slow computer does not
+ * get a still picture. */
+static BOOL is_frame_late(struct mpeg_video_codec *filter, REFERENCE_TIME time)
+{
+    static const REFERENCE_TIME max_gap = 2500000;
+
+    if (time >= InterlockedCompareExchange64(&filter->earliest_time, 0, 0))
+        return FALSE;
+    return filter->last_delivered != MINLONGLONG && time >= filter->last_delivered
+            && time - filter->last_delivered < max_gap;
+}
+
 static HRESULT mpeg_video_codec_init_stream(struct strmbase_filter *iface)
 {
     struct mpeg_video_codec *filter = impl_from_strmbase_filter(iface);
@@ -166,7 +190,10 @@ static HRESULT mpeg_video_codec_init_stream(struct strmbase_filter *iface)
     if (!(filter->decoder = mpeg1video_create()))
         return E_OUTOFMEMORY;
 
-    if (FAILED(hr = CopyMediaType(&filter->output_mt, &filter->source.pin.mt)))
+    /* A format that was changed through a sample stays in use until the pin is disconnected,
+     * and the downstream filter does not ask for it again. */
+    if (IsEqualGUID(&filter->output_mt.majortype, &GUID_NULL)
+            && FAILED(hr = CopyMediaType(&filter->output_mt, &filter->source.pin.mt)))
     {
         mpeg1video_destroy(filter->decoder);
         filter->decoder = NULL;
@@ -177,6 +204,7 @@ static HRESULT mpeg_video_codec_init_stream(struct strmbase_filter *iface)
 
     filter->next_time = 0;
     filter->discontinuity = TRUE;
+    reset_quality(filter);
 
     if (FAILED(hr = IMemAllocator_Commit(filter->source.pAllocator)))
         ERR("Failed to commit allocator, hr %#lx.\n", hr);
@@ -198,8 +226,6 @@ static HRESULT mpeg_video_codec_cleanup_stream(struct strmbase_filter *iface)
             mpeg1video_destroy(filter->decoder);
             filter->decoder = NULL;
         }
-        FreeMediaType(&filter->output_mt);
-        memset(&filter->output_mt, 0, sizeof(filter->output_mt));
         free(filter->inverse_palette);
         filter->inverse_palette = NULL;
         LeaveCriticalSection(&filter->filter.stream_cs);
@@ -390,7 +416,7 @@ static HRESULT deliver_frame(struct mpeg_video_codec *filter, const struct mpeg1
 {
     REFERENCE_TIME start, stop;
     IMediaSample *sample;
-    BOOL format_changed = FALSE;
+    BOOL format_changed = FALSE, late;
     AM_MEDIA_TYPE *mt;
     LONG length;
     BYTE *ptr;
@@ -401,6 +427,16 @@ static HRESULT deliver_frame(struct mpeg_video_codec *filter, const struct mpeg1
     start = filter->next_time;
     stop = start;
     filter->next_time = start + frame_duration(filter);
+
+    /* Decoding of the next frames that nothing depends on can be skipped as well. */
+    late = is_frame_late(filter, start);
+    mpeg1video_set_skip(filter->decoder, late);
+    if (late || frame->skipped)
+    {
+        TRACE("Skipping late frame at %s.\n", debugstr_time(start));
+        return S_OK;
+    }
+    filter->last_delivered = start;
 
     if (FAILED(hr = IMemAllocator_GetBuffer(filter->source.pAllocator, &sample, &start, &stop, 0)))
         return hr;
@@ -554,6 +590,7 @@ static HRESULT mpeg_video_codec_sink_end_flush(struct strmbase_sink *pin)
     {
         mpeg1video_reset(filter->decoder);
         filter->discontinuity = TRUE;
+        reset_quality(filter);
     }
     LeaveCriticalSection(&filter->filter.stream_cs);
 
@@ -699,6 +736,14 @@ static HRESULT WINAPI mpeg_video_codec_source_DecideBufferSize(struct strmbase_s
     return IMemAllocator_SetProperties(allocator, props, &ret_props);
 }
 
+static void mpeg_video_codec_source_disconnect(struct strmbase_source *iface)
+{
+    struct mpeg_video_codec *filter = impl_from_strmbase_filter(iface->pin.filter);
+
+    FreeMediaType(&filter->output_mt);
+    memset(&filter->output_mt, 0, sizeof(filter->output_mt));
+}
+
 static const struct strmbase_source_ops source_ops =
 {
     .base.pin_query_accept = mpeg_video_codec_source_query_accept,
@@ -707,6 +752,7 @@ static const struct strmbase_source_ops source_ops =
     .pfnAttemptConnection = BaseOutputPinImpl_AttemptConnection,
     .pfnDecideAllocator = BaseOutputPinImpl_DecideAllocator,
     .pfnDecideBufferSize = mpeg_video_codec_source_DecideBufferSize,
+    .source_disconnect = mpeg_video_codec_source_disconnect,
 };
 
 static struct mpeg_video_codec *impl_from_sink_IQualityControl(IQualityControl *iface)
@@ -793,7 +839,11 @@ static HRESULT WINAPI source_quality_control_Notify(IQualityControl *iface, IBas
             filter, sender, q.Type == Famine ? "Famine" : "Flood", q.Proportion,
             debugstr_time(q.Late), debugstr_time(q.TimeStamp));
 
-    /* TODO: drop B pictures when the renderer reports late frames. */
+    /* Skip a bit more than what was missed, since skipping takes time too. */
+    if (q.Late > 0)
+        InterlockedExchange64(&filter->earliest_time, q.TimeStamp + 2 * q.Late);
+    else
+        InterlockedExchange64(&filter->earliest_time, MINLONGLONG);
     return S_OK;
 }
 

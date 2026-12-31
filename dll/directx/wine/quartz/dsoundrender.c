@@ -518,10 +518,19 @@ static HRESULT WINAPI dsound_render_sink_Receive(struct strmbase_sink *iface, IM
     if (FAILED(hr = configure_buffer(filter, sample)))
         return hr;
 
+    EnterCriticalSection(&filter->render_cs);
+
+    /* The filter may be stopping already, before its state changes. A sample
+     * queued now would only be released after the next start, and until then
+     * its allocator lacks a buffer, possibly the only one. */
+    if (filter->render_thread_shutdown)
+    {
+        LeaveCriticalSection(&filter->render_cs);
+        return VFW_E_WRONG_STATE;
+    }
+
     if (filter->filter.state == State_Paused)
         SetEvent(filter->state_event);
-
-    EnterCriticalSection(&filter->render_cs);
 
     if (!array_reserve((void **)&filter->queued_samples, &filter->queued_samples_capacity,
             filter->queued_sample_count + 1, sizeof(*filter->queued_samples)))

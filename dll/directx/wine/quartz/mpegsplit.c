@@ -18,6 +18,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 #define GOP_START_CODE      0x000001b8
 
 #define SCAN_SIZE (256 * 1024)
+#define MIN_AUDIO_FRAMES 5
 #define TAIL_SIZE (64 * 1024)
 #define VIDEO_CHUNK_SIZE 16384
 
@@ -508,6 +509,7 @@ static HRESULT parse_audio(struct splitter *filter, struct mpeg_splitter *mpeg)
     struct mpeg_stream *stream = &mpeg->streams[0];
     struct mpeg_audio_header next;
     BYTE buffer[10], *scan = NULL;
+    BOOL found = FALSE;
     HRESULT hr;
 
     if (FAILED(hr = splitter_read(filter, 0, min((LONGLONG)sizeof(buffer), end), buffer)))
@@ -533,32 +535,40 @@ static HRESULT parse_audio(struct splitter *filter, struct mpeg_splitter *mpeg)
     for (; offset + 4 <= scan_end; ++offset)
     {
         LONGLONG next_offset;
-        const BYTE *next_header;
+        unsigned int count;
 
         if (!parse_audio_header(scan + (offset - scan_start), &stream->audio))
             continue;
+
+        /* Other data can contain something that looks like a frame header. Like
+         * native, only trust a header that further frames follow. */
         next_offset = offset + stream->audio.frame_size;
-        if (next_offset + 4 > end)
-            break;
-        if (next_offset + 4 <= scan_end)
+        for (count = 1; count < MIN_AUDIO_FRAMES && next_offset + 4 <= end; ++count)
         {
-            next_header = scan + (next_offset - scan_start);
-        }
-        else
-        {
-            if (FAILED(hr = splitter_read(filter, next_offset, 4, buffer)))
+            const BYTE *next_header = buffer;
+
+            if (next_offset + 4 <= scan_end)
+            {
+                next_header = scan + (next_offset - scan_start);
+            }
+            else if (FAILED(hr = splitter_read(filter, next_offset, 4, buffer)))
             {
                 free(scan);
                 return hr;
             }
-            next_header = buffer;
+            if (!parse_audio_header(next_header, &next) || next.layer != stream->audio.layer
+                    || next.sample_rate != stream->audio.sample_rate)
+                break;
+            next_offset += next.frame_size;
         }
-        if (parse_audio_header(next_header, &next) && next.layer == stream->audio.layer
-                && next.sample_rate == stream->audio.sample_rate)
+        if (count == MIN_AUDIO_FRAMES)
+        {
+            found = TRUE;
             break;
+        }
     }
     free(scan);
-    if (offset + 4 > end || !stream->audio.bitrate)
+    if (!found)
         return VFW_E_INVALID_FILE_FORMAT;
 
     mpeg->stream_count = 1;

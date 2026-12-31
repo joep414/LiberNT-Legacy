@@ -840,6 +840,7 @@ struct testfilter
     IMemAllocator *wrapped_allocator;
     IMediaSample IMediaSample_iface;
     IMediaSample *wrapped_sample;
+    bool no_sample_type;
 };
 
 static inline struct testfilter *impl_from_strmbase_filter(struct strmbase_filter *iface)
@@ -1257,9 +1258,12 @@ static HRESULT WINAPI allocator_GetBuffer(IMemAllocator *iface, IMediaSample **s
 
     hr = IMemAllocator_GetBuffer(filter->wrapped_allocator, &filter->wrapped_sample, start_time, end_time, flags);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    init_dynamic_mt(&mt);
-    hr = IMediaSample_SetMediaType(filter->wrapped_sample, &mt);
-    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    if (!filter->no_sample_type)
+    {
+        init_dynamic_mt(&mt);
+        hr = IMediaSample_SetMediaType(filter->wrapped_sample, &mt);
+        ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    }
     *sample = &filter->IMediaSample_iface;
     return S_OK;
 }
@@ -1489,6 +1493,25 @@ static void test_source_allocator(IFilterGraph2 *graph, IMediaControl *control,
 
     hr = IMediaControl_Stop(control);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
+
+    /* The changed format outlives a stop, without being attached to a sample again. */
+    IMediaSample_Release(sample);
+    testsink->no_sample_type = true;
+
+    hr = IMediaControl_Pause(control);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    hr = IMemAllocator_Commit(sink_allocator);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    hr = IMemAllocator_GetBuffer(sink_allocator, &sample, NULL, NULL, 0);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    test_send_video(input, sample);
+    ok(testsink->got_sample >= 1, "Got %u calls to Receive().\n", testsink->got_sample);
+    testsink->got_sample = 0;
+    IMediaSample_Release(sample);
+
+    hr = IMediaControl_Stop(control);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    testsink->no_sample_type = false;
 
     IMemInputPin_Release(input);
     IMemAllocator_Release(sink_allocator);

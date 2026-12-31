@@ -2157,6 +2157,104 @@ static void test_no_acceptable_type(void)
     DeleteFileW(filename);
 }
 
+static void test_audio_detection(void)
+{
+    /* MPEG-1 layer 3, 128 kbps, 44100 Hz. */
+    static const BYTE frame_header[4] = {0xff, 0xfb, 0x90, 0x00};
+    static const struct
+    {
+        unsigned int frame_count;
+        DWORD data_size;
+        HRESULT hr;
+    }
+    tests[] =
+    {
+        {0, 1000, VFW_E_NO_ACCEPTABLE_TYPES},
+        {1, 100000, VFW_E_NO_ACCEPTABLE_TYPES},
+        {4, 100000, VFW_E_NO_ACCEPTABLE_TYPES},
+        {5, 100000, S_OK},
+        /* Larger than what is worth searching for a frame. */
+        {1, 600000, VFW_E_NO_ACCEPTABLE_TYPES},
+        {4, 600000, VFW_E_NO_ACCEPTABLE_TYPES},
+        {5, 600000, S_OK},
+        /* The file ends with the last frame. */
+        {1, 417, VFW_E_NO_ACCEPTABLE_TYPES},
+        {4, 4 * 417, VFW_E_NO_ACCEPTABLE_TYPES},
+        {5, 5 * 417, S_OK},
+    };
+    const DWORD header_size = 12 + 8 + sizeof(PCMWAVEFORMAT) + 8;
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        const DWORD size = header_size + tests[i].data_size;
+        IBaseFilter *reader, *splitter = create_mpeg_splitter();
+        WCHAR path[MAX_PATH], filename[MAX_PATH];
+        IFileSourceFilter *filesource;
+        IPin *source, *sink;
+        IFilterGraph2 *graph;
+        PCMWAVEFORMAT *format;
+        DWORD written;
+        HANDLE file;
+        HRESULT hr;
+        BYTE *data;
+
+        winetest_push_context("Test %u", i);
+
+        data = calloc(1, size);
+        memcpy(data, "RIFF", 4);
+        *(DWORD *)(data + 4) = size - 8;
+        memcpy(data + 8, "WAVEfmt ", 8);
+        *(DWORD *)(data + 16) = sizeof(*format);
+        format = (PCMWAVEFORMAT *)(data + 20);
+        format->wf.wFormatTag = WAVE_FORMAT_PCM;
+        format->wf.nChannels = 2;
+        format->wf.nSamplesPerSec = 44100;
+        format->wf.nAvgBytesPerSec = 176400;
+        format->wf.nBlockAlign = 4;
+        format->wBitsPerSample = 16;
+        memcpy(data + 20 + sizeof(*format), "data", 4);
+        *(DWORD *)(data + 24 + sizeof(*format)) = tests[i].data_size;
+        for (j = 0; j < tests[i].frame_count; ++j)
+            memcpy(data + header_size + j * 417, frame_header, sizeof(frame_header));
+
+        GetTempPathW(ARRAY_SIZE(path), path);
+        GetTempFileNameW(path, L"mpg", 0, filename);
+        file = CreateFileW(filename, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0);
+        ok(file != INVALID_HANDLE_VALUE, "Failed to create file, error %lu.\n", GetLastError());
+        WriteFile(file, data, size, &written, NULL);
+        ok(written == size, "Wrote %lu bytes.\n", written);
+        CloseHandle(file);
+        free(data);
+
+        CoCreateInstance(&CLSID_AsyncReader, NULL, CLSCTX_INPROC_SERVER,
+                &IID_IBaseFilter, (void **)&reader);
+        IBaseFilter_QueryInterface(reader, &IID_IFileSourceFilter, (void **)&filesource);
+        hr = IFileSourceFilter_Load(filesource, filename, NULL);
+        ok(hr == S_OK, "Got hr %#lx.\n", hr);
+
+        CoCreateInstance(&CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER,
+                &IID_IFilterGraph2, (void **)&graph);
+        IFilterGraph2_AddFilter(graph, reader, NULL);
+        IFilterGraph2_AddFilter(graph, splitter, NULL);
+        IBaseFilter_FindPin(splitter, L"Input", &sink);
+        IBaseFilter_FindPin(reader, L"Output", &source);
+
+        hr = IFilterGraph2_ConnectDirect(graph, source, sink, NULL);
+        ok(hr == tests[i].hr, "Got hr %#lx.\n", hr);
+
+        IPin_Release(source);
+        IPin_Release(sink);
+        IFilterGraph2_Release(graph);
+        IFileSourceFilter_Release(filesource);
+        IBaseFilter_Release(reader);
+        IBaseFilter_Release(splitter);
+        DeleteFileW(filename);
+
+        winetest_pop_context();
+    }
+}
+
 static void test_video_read_position(void)
 {
     IBaseFilter *filter = create_mpeg_splitter(), *reader;
@@ -2229,6 +2327,7 @@ START_TEST(mpegsplit)
     test_large_file();
     test_video_file();
     test_no_acceptable_type();
+    test_audio_detection();
     test_video_read_position();
 
     CoUninitialize();
