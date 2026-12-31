@@ -201,6 +201,8 @@ DeviceIoctlPassive(PDRIVE_INFO DriveInfo, PIRP Irp)
     break;
 
     case IOCTL_DISK_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY:
+    case IOCTL_STORAGE_CHECK_VERIFY2:
         INFO_(FLOPPY, "IOCTL_DISK_CHECK_VERIFY called\n");
         if (OutputLength != 0)
         {
