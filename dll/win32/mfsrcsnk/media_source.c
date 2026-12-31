@@ -24,6 +24,10 @@
 #include "wine/winedmo.h"
 #include "uuids.h"
 
+#ifdef __LIBERNT__
+#include "../mfplat/marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 #define DEFINE_MF_ASYNC_PARAMS(type)                                                               \
@@ -443,6 +447,10 @@ static HRESULT media_source_start(struct media_source *source, IMFPresentationDe
         GUID *format, PROPVARIANT *position)
 {
     BOOL starting = source->state == SOURCE_STOPPED, seeking = !starting && position->vt != VT_EMPTY;
+#ifdef __LIBERNT__
+    PROPVARIANT empty = {.vt = VT_EMPTY};
+    BOOL active = FALSE, ended = TRUE;
+#endif
     NTSTATUS status;
     DWORD i, count;
     HRESULT hr;
@@ -505,6 +513,25 @@ static HRESULT media_source_start(struct media_source *source, IMFPresentationDe
     source->state = SOURCE_RUNNING;
 
     queue_media_event_value(source->queue, seeking ? MESourceSeeked : MESourceStarted, position);
+
+#ifdef __LIBERNT__
+    /* A stream that goes on from its end reports it again, and so does the source. */
+    for (i = 0; i < source->stream_count; i++)
+    {
+        struct media_stream *stream = source->streams[i];
+
+        if (!stream->active)
+            continue;
+        active = TRUE;
+        if (stream->eos)
+            queue_media_event_value(stream->queue, MEEndOfStream, &empty);
+        else
+            ended = FALSE;
+    }
+    if (active && ended)
+        queue_media_event_value(source->queue, MEEndOfPresentation, &empty);
+#endif
+
     return hr;
 }
 
@@ -680,6 +707,11 @@ static HRESULT media_source_send_eos(struct media_source *source, struct media_s
         queue_media_event_value(stream->queue, MEEndOfStream, &empty);
         stream->eos = TRUE;
     }
+#ifdef __LIBERNT__
+    /* Another read at the end changes nothing, the end has been reported. */
+    else
+        return S_OK;
+#endif
 
     for (i = 0; i < source->stream_count; i++)
     {
@@ -747,6 +779,11 @@ static HRESULT WINAPI media_stream_QueryInterface(IMFMediaStream *iface, REFIID 
     struct media_stream *stream = media_stream_from_IMFMediaStream(iface);
 
     TRACE("stream %p, riid %s, out %p\n", stream, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IUnknown)
             || IsEqualIID(riid, &IID_IMFMediaEventGenerator)
@@ -1222,6 +1259,11 @@ static HRESULT WINAPI media_source_QueryInterface(IMFMediaSource *iface, REFIID 
 
     TRACE("source %p, riid %s, out %p\n", source, debugstr_guid(riid), out);
 
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
+
     if (IsEqualIID(riid, &IID_IUnknown)
             || IsEqualIID(riid, &IID_IMFMediaEventGenerator)
             || IsEqualIID(riid, &IID_IMFMediaSource))
@@ -1587,6 +1629,48 @@ static void mp4_media_type_init(IMFMediaType *media_type)
     }
 }
 
+/* Our MPEG streams carry the sequence header where the generic conversion puts user data. */
+static void mpeg_media_type_init(IMFMediaType *media_type)
+{
+    UINT32 size;
+    GUID subtype;
+    BYTE *data;
+
+    if (FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype)))
+        return;
+
+    if (IsEqualGUID(&subtype, &MFVideoFormat_MPG1))
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_MPEGVideo);
+    else if (IsEqualGUID(&subtype, &MFVideoFormat_MPEG2))
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_MPEG2Video);
+    else
+        return;
+
+    if (FAILED(IMFMediaType_GetAllocatedBlob(media_type, &MF_MT_USER_DATA, &data, &size)))
+        return;
+    if (SUCCEEDED(IMFMediaType_SetBlob(media_type, &MF_MT_MPEG_SEQUENCE_HEADER, data, size)))
+        IMFMediaType_DeleteItem(media_type, &MF_MT_USER_DATA);
+    CoTaskMemFree(data);
+}
+
+static BOOL media_source_is_asf(const struct media_source *source)
+{
+    return !wcscmp(source->mime_type, L"video/x-ms-asf") || !wcscmp(source->mime_type, L"audio/x-ms-wma")
+            || !wcscmp(source->mime_type, L"video/x-ms-wmv");
+}
+
+static void asf_media_type_init(struct media_source *source, UINT index, const GUID *major, IMFMediaType *media_type)
+{
+    UINT32 numerator, denominator;
+    UINT64 frame_time;
+
+    if (!IsEqualGUID(major, &MFMediaType_Video) || SUCCEEDED(IMFMediaType_GetItem(media_type, &MF_MT_FRAME_RATE, NULL)))
+        return;
+    if (SUCCEEDED(asf_get_stream_frame_time(source->stream, index, &frame_time))
+            && SUCCEEDED(MFAverageTimePerFrameToFrameRate(frame_time, &numerator, &denominator)))
+        IMFMediaType_SetUINT64(media_type, &MF_MT_FRAME_RATE, (UINT64)numerator << 32 | denominator);
+}
+
 static HRESULT get_stream_media_type(struct winedmo_demuxer demuxer, UINT index, GUID *major, IMFMediaType **media_type)
 {
     union winedmo_format *format;
@@ -1701,8 +1785,7 @@ static HRESULT normalize_mp4_language_code(struct media_source *source, WCHAR *b
 static void media_source_init_descriptors(struct media_source *source)
 {
     UINT i, last_audio = -1, last_video = -1, first_audio = -1, first_video = -1;
-    BOOL is_asf = !wcscmp(source->mime_type, L"video/x-ms-asf") || !wcscmp(source->mime_type, L"audio/x-ms-wma")
-            || !wcscmp(source->mime_type, L"video/x-ms-wmv");
+    BOOL is_asf = media_source_is_asf(source);
 
     TRACE("source %p\n", source);
 
@@ -1866,6 +1949,10 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
             continue;
         if (!wcscmp(source->mime_type, L"video/mp4"))
             mp4_media_type_init(media_type);
+        else if (media_source_is_asf(source))
+            asf_media_type_init(source, source->stream_map[i], &major, media_type);
+        else
+            mpeg_media_type_init(media_type);
         if (SUCCEEDED(hr = stream_descriptor_create(i + 1, media_type, &descriptor)))
         {
             if (SUCCEEDED(hr = media_stream_create(&source->IMFMediaSource_iface, descriptor, &source->streams[i])))
@@ -2133,6 +2220,32 @@ static const IClassFactoryVtbl asf_byte_stream_plugin_factory_vtbl =
 };
 
 IClassFactory asf_byte_stream_plugin_factory = {&asf_byte_stream_plugin_factory_vtbl};
+
+static HRESULT WINAPI mpeg2_byte_stream_plugin_factory_CreateInstance(IClassFactory *iface,
+        IUnknown *outer, REFIID riid, void **out)
+{
+    NTSTATUS status;
+
+    if ((status = winedmo_demuxer_check("video/mpeg")) || use_gst_byte_stream_handler())
+    {
+        static const GUID CLSID_GStreamerByteStreamHandler = {0x317df618,0x5e5a,0x468a,{0x9f,0x15,0xd8,0x27,0xa9,0xa0,0x81,0x62}};
+        if (status) WARN("Unsupported demuxer, status %#lx.\n", status);
+        return CoCreateInstance(&CLSID_GStreamerByteStreamHandler, outer, CLSCTX_INPROC_SERVER, riid, out);
+    }
+
+    return byte_stream_plugin_create(outer, riid, out);
+}
+
+static const IClassFactoryVtbl mpeg2_byte_stream_plugin_factory_vtbl =
+{
+    class_factory_QueryInterface,
+    class_factory_AddRef,
+    class_factory_Release,
+    mpeg2_byte_stream_plugin_factory_CreateInstance,
+    class_factory_LockServer,
+};
+
+IClassFactory mpeg2_byte_stream_plugin_factory = {&mpeg2_byte_stream_plugin_factory_vtbl};
 
 static HRESULT WINAPI avi_byte_stream_plugin_factory_CreateInstance(IClassFactory *iface,
         IUnknown *outer, REFIID riid, void **out)

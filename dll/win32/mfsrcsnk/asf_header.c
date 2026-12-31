@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Media Foundation sources and sinks
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     ASF header language list lookup
+ * PURPOSE:     ASF header lookups of what the demuxer does not report
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
@@ -24,12 +24,13 @@ static const GUID asf_header_extension_object = {0x5fbf03b5, 0xa92e, 0x11cf, {0x
 static const GUID asf_language_list_object = {0x7c4346a9, 0xefe0, 0x4bfc, {0xb2, 0x29, 0x39, 0x3e, 0xde, 0x41, 0x5c, 0x85}};
 static const GUID asf_extended_stream_properties_object = {0x14e6a5cb, 0xc672, 0x4332, {0x83, 0x99, 0xa9, 0x69, 0x52, 0x06, 0x5b, 0x5a}};
 
-struct asf_languages
+struct asf_stream_info
 {
     const BYTE *language_list;
     UINT64 language_list_size;
     UINT stream_number;
     INT language_index;
+    UINT64 frame_time;
 };
 
 static UINT16 asf_read_u16(const BYTE *data)
@@ -62,7 +63,7 @@ static BOOL asf_next_object(const BYTE *data, UINT64 size, UINT64 *offset, const
     return TRUE;
 }
 
-static void asf_parse_extension_objects(const BYTE *data, UINT64 size, struct asf_languages *languages)
+static void asf_parse_extension_objects(const BYTE *data, UINT64 size, struct asf_stream_info *info)
 {
     UINT64 offset = 0, object_size;
     const GUID *guid;
@@ -73,26 +74,28 @@ static void asf_parse_extension_objects(const BYTE *data, UINT64 size, struct as
 
         if (IsEqualGUID(guid, &asf_language_list_object) && object_size >= ASF_OBJECT_HEADER_SIZE + 2)
         {
-            languages->language_list = object + ASF_OBJECT_HEADER_SIZE;
-            languages->language_list_size = object_size - ASF_OBJECT_HEADER_SIZE;
+            info->language_list = object + ASF_OBJECT_HEADER_SIZE;
+            info->language_list_size = object_size - ASF_OBJECT_HEADER_SIZE;
         }
         else if (IsEqualGUID(guid, &asf_extended_stream_properties_object) && object_size >= ASF_OBJECT_HEADER_SIZE + 52
-                && asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 48) == languages->stream_number)
+                && asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 48) == info->stream_number)
         {
-            languages->language_index = asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 50);
+            info->language_index = asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 50);
+            if (object_size >= ASF_OBJECT_HEADER_SIZE + 60)
+                info->frame_time = asf_read_u64(object + ASF_OBJECT_HEADER_SIZE + 52);
         }
     }
 }
 
-static HRESULT asf_find_language(const BYTE *data, UINT64 size, UINT index, WCHAR *buffer, UINT buffer_size)
+static HRESULT asf_find_stream(const BYTE *data, UINT64 size, UINT index, struct asf_stream_info *info)
 {
-    struct asf_languages languages = {0};
-    UINT64 offset = ASF_HEADER_OBJECT_SIZE, object_size, entry;
-    UINT stream_index = 0, count, i, length;
+    UINT64 offset = ASF_HEADER_OBJECT_SIZE, object_size;
+    UINT stream_index = 0;
     const GUID *guid;
 
-    languages.stream_number = -1;
-    languages.language_index = -1;
+    memset(info, 0, sizeof(*info));
+    info->stream_number = -1;
+    info->language_index = -1;
 
     for (; asf_next_object(data, size, &offset, &guid, &object_size); offset += object_size)
     {
@@ -100,11 +103,11 @@ static HRESULT asf_find_language(const BYTE *data, UINT64 size, UINT index, WCHA
 
         if (IsEqualGUID(guid, &asf_stream_properties_object) && object_size >= ASF_OBJECT_HEADER_SIZE + 50
                 && stream_index++ == index)
-            languages.stream_number = asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 48) & 0x7f;
+            info->stream_number = asf_read_u16(object + ASF_OBJECT_HEADER_SIZE + 48) & 0x7f;
     }
 
     /* TODO: map streams declared only inside Extended Stream Properties objects */
-    if (languages.stream_number == -1)
+    if (info->stream_number == -1)
         return E_FAIL;
 
     offset = ASF_HEADER_OBJECT_SIZE;
@@ -112,26 +115,34 @@ static HRESULT asf_find_language(const BYTE *data, UINT64 size, UINT index, WCHA
     {
         if (IsEqualGUID(guid, &asf_header_extension_object) && object_size >= ASF_OBJECT_HEADER_SIZE + 22)
             asf_parse_extension_objects(data + offset + ASF_OBJECT_HEADER_SIZE + 22,
-                    object_size - ASF_OBJECT_HEADER_SIZE - 22, &languages);
+                    object_size - ASF_OBJECT_HEADER_SIZE - 22, info);
     }
 
-    if (!languages.language_list || languages.language_index == -1)
+    return S_OK;
+}
+
+static HRESULT asf_copy_language(const struct asf_stream_info *info, WCHAR *buffer, UINT buffer_size)
+{
+    UINT count, i, length;
+    UINT64 entry;
+
+    if (!info->language_list || info->language_index == -1)
         return E_FAIL;
 
-    count = asf_read_u16(languages.language_list);
-    if ((UINT)languages.language_index >= count)
+    count = asf_read_u16(info->language_list);
+    if ((UINT)info->language_index >= count)
         return E_FAIL;
 
     for (i = 0, entry = 2; i < count; i++)
     {
-        if (entry >= languages.language_list_size)
+        if (entry >= info->language_list_size)
             return E_FAIL;
-        length = languages.language_list[entry];
-        if (length > languages.language_list_size - entry - 1)
+        length = info->language_list[entry];
+        if (length > info->language_list_size - entry - 1)
             return E_FAIL;
-        if (i == (UINT)languages.language_index)
+        if (i == (UINT)info->language_index)
         {
-            const BYTE *string = languages.language_list + entry + 1;
+            const BYTE *string = info->language_list + entry + 1;
             UINT chars = length / sizeof(WCHAR), j;
 
             if (chars >= buffer_size)
@@ -147,50 +158,79 @@ static HRESULT asf_find_language(const BYTE *data, UINT64 size, UINT index, WCHA
     return E_FAIL;
 }
 
-HRESULT asf_get_stream_language(IMFByteStream *stream, UINT index, WCHAR *buffer, UINT buffer_size)
+/* The caller frees the header, and the stream keeps its position. */
+static HRESULT asf_read_header(IMFByteStream *stream, BYTE **header, UINT64 *header_size)
 {
-    BYTE header[ASF_HEADER_OBJECT_SIZE], *data;
+    BYTE start[ASF_HEADER_OBJECT_SIZE], *data = NULL;
     QWORD position;
     UINT64 size;
     ULONG read;
     HRESULT hr;
 
-    if (!buffer_size)
-        return E_INVALIDARG;
-
     if (FAILED(hr = IMFByteStream_GetCurrentPosition(stream, &position)))
         return hr;
 
-    if (FAILED(hr = IMFByteStream_SetCurrentPosition(stream, 0))
-            || FAILED(hr = IMFByteStream_Read(stream, header, sizeof(header), &read)))
+    if (SUCCEEDED(hr = IMFByteStream_SetCurrentPosition(stream, 0))
+            && SUCCEEDED(hr = IMFByteStream_Read(stream, start, sizeof(start), &read)))
     {
-        IMFByteStream_SetCurrentPosition(stream, position);
+        size = asf_read_u64(start + sizeof(GUID));
+        if (read != sizeof(start) || !IsEqualGUID((const GUID *)start, &asf_header_object)
+                || size < ASF_HEADER_OBJECT_SIZE || size > ASF_HEADER_MAX_SIZE)
+            hr = E_FAIL;
+        else if (!(data = malloc(size)))
+            hr = E_OUTOFMEMORY;
+        else
+        {
+            memcpy(data, start, sizeof(start));
+            hr = IMFByteStream_Read(stream, data + sizeof(start), size - sizeof(start), &read);
+            if (SUCCEEDED(hr) && read != size - sizeof(start))
+                hr = E_FAIL;
+        }
+    }
+    IMFByteStream_SetCurrentPosition(stream, position);
+
+    if (FAILED(hr))
+    {
+        free(data);
         return hr;
     }
+    *header = data;
+    *header_size = size;
+    return S_OK;
+}
 
-    size = asf_read_u64(header + sizeof(GUID));
-    if (read != sizeof(header) || !IsEqualGUID((const GUID *)header, &asf_header_object)
-            || size < ASF_HEADER_OBJECT_SIZE || size > ASF_HEADER_MAX_SIZE)
-    {
-        IMFByteStream_SetCurrentPosition(stream, position);
-        return E_FAIL;
-    }
+HRESULT asf_get_stream_language(IMFByteStream *stream, UINT index, WCHAR *buffer, UINT buffer_size)
+{
+    struct asf_stream_info info;
+    UINT64 size;
+    BYTE *data;
+    HRESULT hr;
 
-    if (!(data = malloc(size)))
-    {
-        IMFByteStream_SetCurrentPosition(stream, position);
-        return E_OUTOFMEMORY;
-    }
-
-    memcpy(data, header, sizeof(header));
-    hr = IMFByteStream_Read(stream, data + sizeof(header), size - sizeof(header), &read);
-    if (SUCCEEDED(hr) && read != size - sizeof(header))
-        hr = E_FAIL;
-    if (SUCCEEDED(hr))
-        hr = asf_find_language(data, size, index, buffer, buffer_size);
-
+    if (!buffer_size)
+        return E_INVALIDARG;
+    if (FAILED(hr = asf_read_header(stream, &data, &size)))
+        return hr;
+    if (SUCCEEDED(hr = asf_find_stream(data, size, index, &info)))
+        hr = asf_copy_language(&info, buffer, buffer_size);
     free(data);
-    IMFByteStream_SetCurrentPosition(stream, position);
+
     TRACE("index %u, hr %#lx, language %s\n", index, hr, SUCCEEDED(hr) ? debugstr_w(buffer) : "");
+    return hr;
+}
+
+HRESULT asf_get_stream_frame_time(IMFByteStream *stream, UINT index, UINT64 *frame_time)
+{
+    struct asf_stream_info info;
+    UINT64 size;
+    BYTE *data;
+    HRESULT hr;
+
+    if (FAILED(hr = asf_read_header(stream, &data, &size)))
+        return hr;
+    if (SUCCEEDED(hr = asf_find_stream(data, size, index, &info)))
+        hr = (*frame_time = info.frame_time) ? S_OK : E_FAIL;
+    free(data);
+
+    TRACE("index %u, hr %#lx, frame time %s\n", index, hr, wine_dbgstr_longlong(SUCCEEDED(hr) ? *frame_time : 0));
     return hr;
 }

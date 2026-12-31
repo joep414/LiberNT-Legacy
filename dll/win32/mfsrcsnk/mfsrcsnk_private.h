@@ -33,6 +33,7 @@ extern IClassFactory *mpeg4_sink_class_factory;
 HRESULT mpeg4_sink_create(IMFByteStream *bytestream, IMFMediaType *video_type, IMFMediaType *audio_type,
         IMFMediaSink **out);
 HRESULT asf_get_stream_language(IMFByteStream *stream, UINT index, WCHAR *buffer, UINT buffer_size);
+HRESULT asf_get_stream_frame_time(IMFByteStream *stream, UINT index, UINT64 *frame_time);
 
 static inline HRESULT WINAPI class_factory_QueryInterface(IClassFactory *iface, REFIID riid, void **out)
 {

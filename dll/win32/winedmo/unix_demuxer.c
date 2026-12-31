@@ -47,6 +47,9 @@ struct demuxer
 
     AVPacket *last_packet; /* last read packet */
     struct stream *last_stream; /* last read packet stream */
+
+    BOOL broadcast; /* MPEG program or transport stream */
+    INT64 start_time; /* time of the first packet, in user time */
 };
 
 static struct demuxer *get_demuxer( struct winedmo_demuxer demuxer )
@@ -64,6 +67,14 @@ static INT64 get_stream_time( const AVStream *stream, INT64 time )
 {
     if (stream->time_base.num && stream->time_base.den) return get_user_time( time, stream->time_base );
     return get_user_time( time, AV_TIME_BASE_Q );
+}
+
+/* The clock of a program or transport stream may start anywhere. */
+static INT64 get_sample_time( const struct demuxer *demuxer, const AVStream *stream, INT64 time )
+{
+    INT64 user_time = get_stream_time( stream, time );
+    if (time == AV_NOPTS_VALUE) return user_time;
+    return user_time - demuxer->start_time;
 }
 
 static INT64 get_context_duration( const AVFormatContext *ctx )
@@ -194,6 +205,9 @@ NTSTATUS demuxer_create( void *arg )
 
     if (params->duration == AV_NOPTS_VALUE) params->duration = get_context_duration( demuxer->ctx );
 
+    if ((demuxer->broadcast = !!(format->flags & AVFMT_TS_DISCONT)) && demuxer->ctx->start_time != AV_NOPTS_VALUE)
+        demuxer->start_time = get_user_time( demuxer->ctx->start_time, AV_TIME_BASE_Q );
+
     if (!(demuxer->streams = calloc( demuxer->ctx->nb_streams, sizeof(*demuxer->streams) ))) goto failed;
     if (demuxer_create_streams( demuxer )) goto failed;
 
@@ -320,8 +334,8 @@ NTSTATUS demuxer_read( void *arg )
     }
 
     stream = demuxer->ctx->streams[packet->stream_index];
-    sample->pts = get_stream_time( stream, packet->pts );
-    sample->dts = get_stream_time( stream, packet->dts );
+    sample->pts = get_sample_time( demuxer, stream, packet->pts );
+    sample->dts = get_sample_time( demuxer, stream, packet->dts );
     sample->duration = get_stream_time( stream, packet->duration );
     if (packet->flags & AV_PKT_FLAG_KEY) sample->flags |= SAMPLE_FLAG_SYNC_POINT;
     memcpy( (void *)(UINT_PTR)sample->data, packet->data, packet->size );
@@ -336,12 +350,17 @@ NTSTATUS demuxer_seek( void *arg )
 {
     struct demuxer_seek_params *params = arg;
     struct demuxer *demuxer = get_demuxer( params->demuxer );
-    int64_t timestamp = params->timestamp * AV_TIME_BASE / 10000000;
+    int64_t timestamp = (params->timestamp + demuxer->start_time) * AV_TIME_BASE / 10000000;
     int i, ret;
 
     TRACE( "demuxer %p, timestamp 0x%s\n", demuxer, wine_dbgstr_longlong( params->timestamp ) );
 
-    if ((ret = avformat_seek_file( demuxer->ctx, -1, 0, timestamp, timestamp, 0 )) < 0)
+    /* These streams are searched by the times in them, which skips the pictures before the first match. */
+    if (demuxer->broadcast && params->timestamp <= 0)
+        ret = avformat_seek_file( demuxer->ctx, -1, 0, 0, 0, AVSEEK_FLAG_BYTE );
+    else
+        ret = avformat_seek_file( demuxer->ctx, -1, min( timestamp, 0 ), timestamp, timestamp, 0 );
+    if (ret < 0)
     {
         ERR( "Failed to seek demuxer %p, error %s.\n", demuxer, debugstr_averr(ret) );
         return STATUS_UNSUCCESSFUL;

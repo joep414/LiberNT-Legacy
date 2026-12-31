@@ -217,6 +217,7 @@ set(COMPAT_RUNTIME_MODULES
     mfh264enc
     mfmediaengine
     mfmp4srcsnk
+    mfmpeg2srcsnk
     mfplat
     mfplay
     mfps

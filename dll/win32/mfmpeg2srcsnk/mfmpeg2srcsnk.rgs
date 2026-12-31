@@ -1,0 +1,63 @@
+HKLM
+{
+    NoRemove 'Software'
+    {
+        NoRemove 'Microsoft'
+        {
+            NoRemove 'Windows Media Foundation'
+            {
+                NoRemove 'ByteStreamHandlers'
+                {
+                    '.m2t'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.m2ts'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.mod'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.mp2v'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.mpeg'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.mpg'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.mts'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.tod'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.ts'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.tts'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    '.vob'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                    'video/mpeg'
+                    {
+                        val '{40871c59-ab40-471f-8dc3-1f259d862479}' = s 'MPEG2 Byte Stream Handler'
+                    }
+                }
+            }
+        }
+    }
+}

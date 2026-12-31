@@ -169,6 +169,29 @@ static NTSTATUS heaac_wave_format_from_codec_params( const AVCodecParameters *pa
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS mpeg1_wave_format_from_codec_params( const AVCodecParameters *params, MPEG1WAVEFORMAT *format, UINT32 *format_size )
+{
+    UINT32 capacity = *format_size;
+
+    *format_size = sizeof(*format);
+    if (*format_size > capacity) return STATUS_BUFFER_TOO_SMALL;
+
+    wave_format_ex_init( params, &format->wfx, *format_size, WAVE_FORMAT_MPEG );
+    format->wfx.nBlockAlign = 1;
+    format->wfx.nAvgBytesPerSec = params->bit_rate / 8;
+    format->fwHeadLayer = params->codec_id == AV_CODEC_ID_MP1 ? ACM_MPEG_LAYER1 : ACM_MPEG_LAYER2;
+    format->dwHeadBitrate = params->bit_rate;
+    format->fwHeadMode = format->wfx.nChannels == 1 ? ACM_MPEG_SINGLECHANNEL : ACM_MPEG_STEREO;
+    format->fwHeadModeExt = 1;
+    format->wHeadEmphasis = 1;
+    format->fwHeadFlags = ACM_MPEG_PROTECTIONBIT;
+    if (params->sample_rate >= 32000) format->fwHeadFlags |= ACM_MPEG_ID_MPEG1;
+
+    TRACE( "layer %#x, %u channels, sample rate %u, %u bytes/sec, flags %#x.\n", format->fwHeadLayer, format->wfx.nChannels,
+           format->wfx.nSamplesPerSec, format->wfx.nAvgBytesPerSec, format->fwHeadFlags );
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS audio_format_from_codec_params( const AVCodecParameters *params, void *format, UINT32 *format_size )
 {
     UINT format_tag, wave_format_size = sizeof(WAVEFORMATEX);
@@ -176,7 +199,8 @@ static NTSTATUS audio_format_from_codec_params( const AVCodecParameters *params,
     int channels;
 
     if (params->codec_id == AV_CODEC_ID_AAC) return heaac_wave_format_from_codec_params( params, format, format_size );
-    if (params->codec_id == AV_CODEC_ID_MP1) wave_format_size = sizeof(MPEG1WAVEFORMAT);
+    if (params->codec_id == AV_CODEC_ID_MP1 || params->codec_id == AV_CODEC_ID_MP2)
+        return mpeg1_wave_format_from_codec_params( params, format, format_size );
     if (params->codec_id == AV_CODEC_ID_MP3) wave_format_size = sizeof(MPEGLAYER3WAVEFORMAT);
     if (params->codec_id == AV_CODEC_ID_WMAV1) wave_format_size = sizeof(MSAUDIO1WAVEFORMAT);
     if (params->codec_id == AV_CODEC_ID_WMAV2) wave_format_size = sizeof(WMAUDIO2WAVEFORMAT);
@@ -275,13 +299,21 @@ static void mf_video_format_init( const AVCodecParameters *params, MFVIDEOFORMAT
     else
     {
         format->guidFormat = MFVideoFormat_Base;
-        if (params->codec_id == AV_CODEC_ID_MPEG1VIDEO) format->guidFormat = MEDIASUBTYPE_MPEG1Payload;
+        if (params->codec_id == AV_CODEC_ID_MPEG1VIDEO) format->guidFormat = MFVideoFormat_MPG1;
+        else if (params->codec_id == AV_CODEC_ID_MPEG2VIDEO) format->guidFormat = MFVideoFormat_MPEG2;
         else if (params->codec_id == AV_CODEC_ID_H264) format->guidFormat.Data1 = MFVideoFormat_H264.Data1;
         else if (params->codec_id == AV_CODEC_ID_VP9) format->guidFormat.Data1 = MFVideoFormat_VP90.Data1;
         else if (params->codec_id == AV_CODEC_ID_MPEG4 && params->codec_tag == MKTAG('m','p','4','v'))
             format->guidFormat.Data1 = MFVideoFormat_M4S2.Data1;
         else if (params->codec_tag) format->guidFormat.Data1 = params->codec_tag;
         else format->guidFormat.Data1 = video_format_tag_from_codec_id( params->codec_id );
+    }
+
+    if (params->codec_id == AV_CODEC_ID_MPEG1VIDEO || params->codec_id == AV_CODEC_ID_MPEG2VIDEO)
+    {
+        BOOL progressive = params->codec_id == AV_CODEC_ID_MPEG1VIDEO || params->field_order == AV_FIELD_PROGRESSIVE;
+        format->videoInfo.InterlaceMode = progressive ? MFVideoInterlace_Progressive : MFVideoInterlace_MixedInterlaceOrProgressive;
+        format->compressedInfo.AvgBitrate = params->bit_rate;
     }
 
     if (bottom_up_marker_size( params )) format->videoInfo.VideoFlags |= MFVideoFlag_BottomUpLinearRep;

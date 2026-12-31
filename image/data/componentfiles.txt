@@ -688,6 +688,7 @@ windows/system32/mferror.dll
 windows/system32/mfh264enc.dll
 windows/system32/mfmediaengine.dll
 windows/system32/mfmp4srcsnk.dll
+windows/system32/mfmpeg2srcsnk.dll
 windows/system32/mfplat.dll
 windows/system32/mfplay.dll
 windows/system32/mfps.dll
@@ -1287,6 +1288,7 @@ windows/syswow64/mferror.dll
 windows/syswow64/mfh264enc.dll
 windows/syswow64/mfmediaengine.dll
 windows/syswow64/mfmp4srcsnk.dll
+windows/syswow64/mfmpeg2srcsnk.dll
 windows/syswow64/mfplat.dll
 windows/syswow64/mfplay.dll
 windows/syswow64/mfps.dll

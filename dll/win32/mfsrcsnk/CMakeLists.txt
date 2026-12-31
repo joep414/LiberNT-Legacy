@@ -6,7 +6,8 @@ list(APPEND SOURCE
     media_sink.c
     media_source.c
     mpeg4_sink.c
-    wave.c)
+    wave.c
+    ../mfplat/marshal.c)
 
 set_source_files_properties(mfsrcsnk.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mfsrcsnk.rgs)
 add_library(mfsrcsnk MODULE ${SOURCE} mfsrcsnk.rc ${CMAKE_CURRENT_BINARY_DIR}/mfsrcsnk.def ${CMAKE_CURRENT_BINARY_DIR}/mfsrcsnk_stubs.c)

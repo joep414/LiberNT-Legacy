@@ -1,0 +1,13 @@
+spec2def(mfmpeg2srcsnk.dll mfmpeg2srcsnk.spec)
+
+set(MFSRCSNK_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/mfsrcsnk)
+set_source_files_properties(mfmpeg2srcsnk.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mfmpeg2srcsnk.rgs)
+add_library(mfmpeg2srcsnk MODULE ${MFSRCSNK_DIR}/asf_header.c ${MFSRCSNK_DIR}/media_source.c ${LIBERNT_SOURCE_DIR}/dll/win32/mfplat/marshal.c mfmpeg2srcsnk.c mfmpeg2srcsnk.rc ${CMAKE_CURRENT_BINARY_DIR}/mfmpeg2srcsnk.def ${CMAKE_CURRENT_BINARY_DIR}/mfmpeg2srcsnk_stubs.c)
+add_idl_reg_scripts(mfmpeg2srcsnk registry mfmpeg2srcsnk.idl)
+target_include_directories(mfmpeg2srcsnk PRIVATE ${MFSRCSNK_DIR})
+set_module_type(mfmpeg2srcsnk win32dll)
+target_compile_definitions(mfmpeg2srcsnk PRIVATE __WINESRC__)
+target_link_libraries(mfmpeg2srcsnk mfuuid strmiids uuid wine wine_dll_register)
+add_importlibs(mfmpeg2srcsnk advapi32 ole32 mfplat winedmo msvcrt kernel32 ntdll)
+add_cd_file(TARGET mfmpeg2srcsnk DESTINATION libernt/system32 FOR all)
+set_wine_module(mfmpeg2srcsnk)
