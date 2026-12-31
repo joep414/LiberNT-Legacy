@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_Bulk(void);
+extern void func_ClassInstaller(void);
 extern void func_Device(void);
 extern void func_PnP(void);
 extern void func_Probe(void);
@@ -14,6 +15,7 @@ extern void func_Values(void);
 const struct test winetest_testlist[] =
 {
     { "Bulk", func_Bulk },
+    { "ClassInstaller", func_ClassInstaller },
     { "Device", func_Device },
     { "PnP", func_PnP },
     { "Probe", func_Probe },

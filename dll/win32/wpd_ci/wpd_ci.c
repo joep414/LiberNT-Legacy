@@ -19,6 +19,7 @@
 #include <portabledevicetypes.h>
 #include <initguid.h>
 #include <portabledevice.h>
+#include <usbiodef.h>
 
 #include <wine/debug.h>
 
@@ -293,4 +294,165 @@ DWORD WINAPI WpdClassInstaller(DI_FUNCTION function, HDEVINFO set, PSP_DEVINFO_D
         return GetLastError();
     name_device(set, info);
     return NO_ERROR;
+}
+
+static BOOL has_compatible_id(HDEVINFO set, PSP_DEVINFO_DATA info, const WCHAR *id)
+{
+    WCHAR *ids, *entry;
+    DWORD type, size = 0;
+    BOOL found = FALSE;
+
+    SetupDiGetDeviceRegistryPropertyW(set, info, SPDRP_COMPATIBLEIDS, NULL, NULL, 0, &size);
+    if (!size)
+        return FALSE;
+    ids = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size + 2 * sizeof(WCHAR));
+    if (!ids)
+        return FALSE;
+    if (SetupDiGetDeviceRegistryPropertyW(set, info, SPDRP_COMPATIBLEIDS, &type, (BYTE *)ids, size, NULL) &&
+        type == REG_MULTI_SZ)
+    {
+        for (entry = ids; *entry && !found; entry += lstrlenW(entry) + 1)
+            found = !_wcsicmp(entry, id);
+    }
+    HeapFree(GetProcessHeap(), 0, ids);
+    return found;
+}
+
+static BOOL is_migration_disabled(HDEVINFO set, PSP_DEVINFO_DATA info)
+{
+    DWORD type, value = 0, size = sizeof(value);
+    HKEY key;
+
+    key = SetupDiOpenDevRegKey(set, info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+    if (key == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (RegQueryValueExW(key, L"DisableMtpMigration", NULL, &type, (BYTE *)&value, &size) || type != REG_DWORD)
+        value = 0;
+    RegCloseKey(key);
+    return value != 0;
+}
+
+/* An MTP device that also offers mass storage and was installed as a disk before MTP support was present */
+static BOOL is_mtp_installed_as_storage(HDEVINFO set, PSP_DEVINFO_DATA info)
+{
+    WCHAR service[MAX_PATH] = L"";
+
+    return has_compatible_id(set, info, L"USB\\MS_COMP_MTP") &&
+           has_compatible_id(set, info, L"USB\\CLASS_08") &&
+           SetupDiGetDeviceRegistryPropertyW(set, info, SPDRP_SERVICE, NULL, (BYTE *)service,
+                                             sizeof(service) - sizeof(WCHAR), NULL) &&
+           !_wcsicmp(service, L"USBSTOR") &&
+           !is_migration_disabled(set, info);
+}
+
+static HRESULT remove_device(HDEVINFO set, PSP_DEVINFO_DATA info)
+{
+    SP_REMOVEDEVICE_PARAMS params;
+    HRESULT hr = S_OK;
+
+    params.ClassInstallHeader.cbSize = sizeof(params.ClassInstallHeader);
+    params.ClassInstallHeader.InstallFunction = DIF_REMOVE;
+    params.Scope = DI_REMOVEDEVICE_GLOBAL;
+    params.HwProfile = 0;
+    if (!SetupDiSetClassInstallParamsW(set, info, &params.ClassInstallHeader, sizeof(params)))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (!SetupDiCallClassInstaller(DIF_REMOVE, set, info))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    SetupDiSetClassInstallParamsW(set, info, NULL, 0);
+    return hr;
+}
+
+/* Counts the matching devices, and uninstalls them when remove is set */
+static HRESULT remove_mtp_storage_devices(BOOL remove, BOOL *removed_present, DWORD *count)
+{
+    SP_DEVINFO_DATA info;
+    ULONG status, problem;
+    HDEVINFO set;
+    HRESULT hr = S_OK;
+    BOOL present;
+    DWORD i;
+
+    *removed_present = FALSE;
+    *count = 0;
+    set = SetupDiGetClassDevsW(&GUID_DEVINTERFACE_USB_DEVICE, NULL, NULL, DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE)
+        return HRESULT_FROM_WIN32(GetLastError());
+    info.cbSize = sizeof(info);
+    for (i = 0; SetupDiEnumDeviceInfo(set, i, &info); i++)
+    {
+        if (!is_mtp_installed_as_storage(set, &info))
+            continue;
+        if (remove)
+        {
+            present = CM_Get_DevNode_Status(&status, &problem, info.DevInst, 0) == CR_SUCCESS;
+            hr = remove_device(set, &info);
+            if (FAILED(hr))
+            {
+                WARN("device not removed, hr 0x%08lx\n", hr);
+                break;
+            }
+            if (present)
+                *removed_present = TRUE;
+        }
+        (*count)++;
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return hr;
+}
+
+HRESULT WINAPI RescanBus(void)
+{
+    DEVINST root;
+    CONFIGRET ret;
+
+    TRACE("\n");
+
+    ret = CM_Locate_DevNodeW(&root, NULL, CM_LOCATE_DEVNODE_NORMAL);
+    if (ret == CR_SUCCESS)
+        ret = CM_Reenumerate_DevNode(root, CM_REENUMERATE_NORMAL);
+    if (ret != CR_SUCCESS)
+    {
+        WARN("devices not enumerated, error %lu\n", ret);
+        return E_FAIL;
+    }
+    return S_OK;
+}
+
+HRESULT WINAPI MigrateMTPDevicesInstalledAsMSC(BOOL remove, BOOL rescan, DWORD *count)
+{
+    BOOL removed_present;
+    DWORD found;
+    HRESULT hr;
+
+    TRACE("%d %d %p\n", remove, rescan, count);
+
+    hr = remove_mtp_storage_devices(remove, &removed_present, &found);
+    if (removed_present && remove && rescan)
+        hr = RescanBus();
+    if (count)
+        *count = found;
+    return hr;
+}
+
+/* rundll32 entry point. The command line holds "remove", "rescan" or both */
+void WINAPI DoCmd(HWND window, HINSTANCE instance, LPSTR cmdline, INT show)
+{
+    BOOL rescan, removed_present;
+    DWORD count;
+
+    TRACE("%p %p %s %d\n", window, instance, debugstr_a(cmdline), show);
+
+    if (!cmdline)
+        return;
+    rescan = strstr(cmdline, "rescan") != NULL;
+    if (strstr(cmdline, "remove"))
+    {
+        if (FAILED(remove_mtp_storage_devices(TRUE, &removed_present, &count)))
+            return;
+        /* Nothing that is plugged in needs a new driver */
+        if (!removed_present)
+            rescan = FALSE;
+    }
+    if (rescan)
+        RescanBus();
 }

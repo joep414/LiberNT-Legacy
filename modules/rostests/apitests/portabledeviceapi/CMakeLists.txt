@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     Bulk.c
+    ClassInstaller.c
     common.c
     Device.c
     guids.c
