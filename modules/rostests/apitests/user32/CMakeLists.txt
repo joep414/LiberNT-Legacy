@@ -272,6 +272,7 @@ list(APPEND SOURCE
     SnapOtherDisplay.c
     StructPadding.c
     SetWindowPlacement.c
+    SetWindowProcNull.c
     SharedInputLanguage.c
     ShellHookDestroy.c
     ShellHookFullScreen.c

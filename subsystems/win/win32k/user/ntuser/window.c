@@ -959,6 +959,14 @@ IntSetWindowProc(PWND pWnd,
 
    Class = pWnd->pcls;
 
+   if (!NewWndProc)
+   {
+      // NULL puts back the procedure of the window class.
+      NewWndProc = Class->lpfnWndProc;
+      if (Class->CSF_flags & CSF_SERVERSIDEPROC)
+         chWndProc = NewWndProc;
+   }
+
    if (IsCallProcHandle(NewWndProc))
    {
       CallProc = UserGetObject(gHandleTable, NewWndProc, TYPE_CALLPROC);
@@ -1002,8 +1010,6 @@ IntSetWindowProc(PWND pWnd,
 
       if (pWnd->state & WNDS_SERVERSIDEWINDOWPROC)
          pWnd->state &= ~WNDS_SERVERSIDEWINDOWPROC;
-
-      if (!NewWndProc) NewWndProc = pWnd->lpfnWndProc;
 
       if (Class->fnid <= FNID_GHOST && Class->fnid >= FNID_BUTTON)
       {

@@ -280,6 +280,7 @@ extern void func_SetScrollInfo(void);
 extern void func_SetScrollRange(void);
 extern void func_SetWorkAreaBuffer(void);
 extern void func_SetWindowPlacement(void);
+extern void func_SetWindowProcNull(void);
 extern void func_SharedInputLanguage(void);
 extern void func_ShellHookDestroy(void);
 extern void func_ShellHookFullScreen(void);
@@ -612,6 +613,7 @@ const struct test winetest_testlist[] =
     { "SetScrollRange", func_SetScrollRange },
     { "SetWorkAreaBuffer", func_SetWorkAreaBuffer },
     { "SetWindowPlacement", func_SetWindowPlacement },
+    { "SetWindowProcNull", func_SetWindowProcNull },
     { "SharedInputLanguage", func_SharedInputLanguage },
     { "ShellHookDestroy", func_ShellHookDestroy },
     { "ShellHookFullScreen", func_ShellHookFullScreen },
