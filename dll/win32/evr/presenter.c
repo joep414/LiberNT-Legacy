@@ -65,6 +65,12 @@ struct sample_queue
     unsigned int front;
     unsigned int back;
     IMFSample *last_presented;
+#ifdef __LIBERNT__
+    /* Lets the streaming thread see that the sample it took out would have been flushed too. */
+    unsigned int flush_count;
+    /* The mixer has output that there was no room for. */
+    BOOL input_waiting;
+#endif
     CRITICAL_SECTION cs;
 };
 
@@ -100,6 +106,12 @@ struct video_presenter
 
     IDirect3DDeviceManager9 *device_manager;
     IDirect3DSwapChain9 *swapchain;
+#ifdef __LIBERNT__
+    /* Guards the swapchain and the destination rectangle, which the streaming thread uses without the presenter lock. */
+    SRWLOCK swapchain_lock;
+    /* The swapchain still holds the last picture. Same guard. */
+    BOOL has_picture;
+#endif
     HANDLE hdevice;
 
     IMFVideoSampleAllocator *allocator;
@@ -306,6 +318,11 @@ static HRESULT video_presenter_set_media_type(struct video_presenter *presenter,
 
         presenter->media_type = media_type;
         IMFMediaType_AddRef(presenter->media_type);
+#ifdef __LIBERNT__
+        /* The reset above took the callback away, and without it the mixer waits for a free sample forever. */
+        if (presenter->thread.hthread)
+            video_presenter_set_allocator_callback(presenter, &presenter->allocator_cb);
+#endif
 
         if (SUCCEEDED(IMFMediaType_GetUINT64(presenter->media_type, &MF_MT_FRAME_RATE, &rate)))
         {
@@ -419,15 +436,21 @@ static HRESULT video_presenter_invalidate_media_type(struct video_presenter *pre
 static HRESULT video_presenter_sample_queue_init(struct video_presenter *presenter)
 {
     struct sample_queue *queue = &presenter->thread.queue;
+#ifdef __LIBERNT__
+    /* One more place for the sample that the streaming thread puts back. */
+    unsigned int size = presenter->allocator_capacity + 1;
+#else
+    unsigned int size = presenter->allocator_capacity;
+#endif
 
     if (queue->size)
         return S_OK;
 
     memset(queue, 0, sizeof(*queue));
-    if (!(queue->samples = calloc(presenter->allocator_capacity, sizeof(*queue->samples))))
+    if (!(queue->samples = calloc(size, sizeof(*queue->samples))))
         return E_OUTOFMEMORY;
 
-    queue->size = presenter->allocator_capacity;
+    queue->size = size;
     queue->back = queue->size - 1;
     InitializeCriticalSection(&queue->cs);
 
@@ -472,6 +495,80 @@ static BOOL video_presenter_sample_queue_pop(struct video_presenter *presenter, 
     return *sample != NULL;
 }
 
+#ifdef __LIBERNT__
+static BOOL video_presenter_sample_queue_take(struct video_presenter *presenter, IMFSample **sample,
+        unsigned int *flush_count)
+{
+    struct sample_queue *queue = &presenter->thread.queue;
+    BOOL ret;
+
+    EnterCriticalSection(&queue->cs);
+    ret = video_presenter_sample_queue_pop(presenter, sample);
+    *flush_count = queue->flush_count;
+    LeaveCriticalSection(&queue->cs);
+
+    return ret;
+}
+
+/* Put back a sample that is not due yet, unless the queue was flushed since it was taken out. */
+static BOOL video_presenter_sample_queue_put_back(struct video_presenter *presenter, IMFSample *sample,
+        unsigned int flush_count)
+{
+    struct sample_queue *queue = &presenter->thread.queue;
+    BOOL ret;
+
+    EnterCriticalSection(&queue->cs);
+    if ((ret = queue->flush_count == flush_count))
+        video_presenter_sample_queue_push(presenter, sample, TRUE);
+    LeaveCriticalSection(&queue->cs);
+
+    return ret;
+}
+
+/* After a change of the size, samples of both sizes are around, more than the queue takes. */
+static BOOL video_presenter_sample_queue_has_room(struct video_presenter *presenter)
+{
+    struct sample_queue *queue = &presenter->thread.queue;
+    BOOL ret;
+
+    EnterCriticalSection(&queue->cs);
+    if (!(ret = queue->used < presenter->allocator_capacity))
+        queue->input_waiting = TRUE;
+    LeaveCriticalSection(&queue->cs);
+
+    return ret;
+}
+
+/* Tell the streaming thread that there is something to do. */
+static void video_presenter_wake_thread(struct video_presenter *presenter)
+{
+    if (presenter->thread.tid)
+        PostThreadMessageW(presenter->thread.tid, EVRM_PRESENT, 0, 0);
+}
+
+static HRESULT video_presenter_flush(struct video_presenter *presenter)
+{
+    struct sample_queue *queue = &presenter->thread.queue;
+    IMFSample *sample;
+
+    if (presenter->state == PRESENTER_STATE_SHUT_DOWN)
+        return MF_E_SHUTDOWN;
+
+    /* The queue comes and goes with the streaming thread. */
+    if (!presenter->thread.hthread)
+        return S_OK;
+
+    EnterCriticalSection(&queue->cs);
+    queue->flush_count++;
+    LeaveCriticalSection(&queue->cs);
+
+    while (video_presenter_sample_queue_pop(presenter, &sample))
+        IMFSample_Release(sample);
+    video_presenter_wake_thread(presenter);
+
+    return S_OK;
+}
+#endif
 
 static void video_presenter_sample_queue_free(struct video_presenter *presenter)
 {
@@ -504,9 +601,109 @@ static HRESULT video_presenter_get_sample_surface(IMFSample *sample, IDirect3DSu
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT video_presenter_init_swapchain(IDirect3DDevice9 *device, HWND window, UINT width, UINT height,
+        IDirect3DSwapChain9 **swapchain)
+{
+    D3DPRESENT_PARAMETERS present_params = { 0 };
+
+    present_params.BackBufferWidth = width;
+    present_params.BackBufferHeight = height;
+    present_params.hDeviceWindow = window;
+    present_params.Windowed = TRUE;
+    present_params.SwapEffect = D3DSWAPEFFECT_COPY;
+    present_params.Flags = D3DPRESENTFLAG_VIDEO;
+    present_params.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    return IDirect3DDevice9_CreateAdditionalSwapChain(device, &present_params, swapchain);
+}
+
+/* Returns a swapchain whose pictures have the size of the surface: the size follows the window, and presenting
+ * a buffer of the old size would scale the picture a second time. */
+static IDirect3DSwapChain9 *video_presenter_get_swapchain(struct video_presenter *presenter,
+        IDirect3DSurface9 *surface, RECT *dst_rect)
+{
+    IDirect3DSwapChain9 *swapchain, *resized, *old = NULL;
+    D3DPRESENT_PARAMETERS params;
+    IDirect3DDevice9 *device;
+    D3DSURFACE_DESC desc;
+    HRESULT hr;
+
+    AcquireSRWLockShared(&presenter->swapchain_lock);
+    if ((swapchain = presenter->swapchain))
+        IDirect3DSwapChain9_AddRef(swapchain);
+    *dst_rect = presenter->dst_rect;
+    ReleaseSRWLockShared(&presenter->swapchain_lock);
+
+    if (!swapchain || FAILED(IDirect3DSurface9_GetDesc(surface, &desc))
+            || FAILED(IDirect3DSwapChain9_GetPresentParameters(swapchain, &params))
+            || (params.BackBufferWidth == desc.Width && params.BackBufferHeight == desc.Height))
+        return swapchain;
+
+    if (FAILED(hr = IDirect3DSwapChain9_GetDevice(swapchain, &device)))
+        return swapchain;
+    hr = video_presenter_init_swapchain(device, params.hDeviceWindow, desc.Width, desc.Height, &resized);
+    IDirect3DDevice9_Release(device);
+    if (FAILED(hr))
+    {
+        WARN("Failed to resize the swapchain to %ux%u, hr %#lx.\n", desc.Width, desc.Height, hr);
+        return swapchain;
+    }
+
+    AcquireSRWLockExclusive(&presenter->swapchain_lock);
+    /* The client may have set another window meanwhile. */
+    if (presenter->swapchain == swapchain)
+    {
+        old = swapchain;
+        presenter->swapchain = resized;
+        presenter->has_picture = FALSE;
+        IDirect3DSwapChain9_AddRef(resized);
+    }
+    ReleaseSRWLockExclusive(&presenter->swapchain_lock);
+
+    if (old)
+        IDirect3DSwapChain9_Release(old);
+    IDirect3DSwapChain9_Release(swapchain);
+    return resized;
+}
+
+static void video_presenter_set_has_picture(struct video_presenter *presenter, IDirect3DSwapChain9 *swapchain)
+{
+    AcquireSRWLockExclusive(&presenter->swapchain_lock);
+    if (presenter->swapchain == swapchain)
+        presenter->has_picture = TRUE;
+    ReleaseSRWLockExclusive(&presenter->swapchain_lock);
+}
+
+/* Show the last picture again, at the current position. Presenting by copy leaves it in the swapchain. */
+static void video_presenter_repaint(struct video_presenter *presenter)
+{
+    IDirect3DSwapChain9 *swapchain = NULL;
+    RECT dst_rect;
+    HRESULT hr;
+
+    AcquireSRWLockShared(&presenter->swapchain_lock);
+    if (presenter->has_picture && (swapchain = presenter->swapchain))
+        IDirect3DSwapChain9_AddRef(swapchain);
+    dst_rect = presenter->dst_rect;
+    ReleaseSRWLockShared(&presenter->swapchain_lock);
+
+    if (!swapchain)
+        return;
+
+    if (FAILED(hr = IDirect3DSwapChain9_Present(swapchain, NULL, IsRectEmpty(&dst_rect) ? NULL : &dst_rect,
+            NULL, NULL, 0)))
+        WARN("Failed to present, hr %#lx.\n", hr);
+    IDirect3DSwapChain9_Release(swapchain);
+}
+#endif
+
 static void video_presenter_sample_present(struct video_presenter *presenter, IMFSample *sample)
 {
     IDirect3DSurface9 *surface, *backbuffer;
+#ifdef __LIBERNT__
+    IDirect3DSwapChain9 *swapchain;
+    RECT dst_rect;
+#endif
     IDirect3DDevice9 *device;
     struct sample_queue *queue = &presenter->thread.queue;
     HRESULT hr;
@@ -517,6 +714,28 @@ static void video_presenter_sample_present(struct video_presenter *presenter, IM
         return;
     }
 
+#ifdef __LIBERNT__
+    if ((swapchain = video_presenter_get_swapchain(presenter, surface, &dst_rect)))
+    {
+        if (SUCCEEDED(hr = IDirect3DSwapChain9_GetBackBuffer(swapchain, 0, D3DBACKBUFFER_TYPE_MONO, &backbuffer)))
+        {
+            IDirect3DSwapChain9_GetDevice(swapchain, &device);
+            IDirect3DDevice9_StretchRect(device, surface, NULL, backbuffer, NULL, D3DTEXF_POINT);
+
+            if (FAILED(hr = IDirect3DSwapChain9_Present(swapchain, NULL,
+                    IsRectEmpty(&dst_rect) ? NULL : &dst_rect, NULL, NULL, 0)))
+                WARN("Failed to present, hr %#lx.\n", hr);
+            presenter->frame_stats.presented++;
+            video_presenter_set_has_picture(presenter, swapchain);
+
+            IDirect3DDevice9_Release(device);
+            IDirect3DSurface9_Release(backbuffer);
+        }
+        else
+            WARN("Failed to get a backbuffer, hr %#lx.\n", hr);
+        IDirect3DSwapChain9_Release(swapchain);
+    }
+#else
     if (presenter->swapchain)
     {
         if (SUCCEEDED(hr = IDirect3DSwapChain9_GetBackBuffer(presenter->swapchain, 0, D3DBACKBUFFER_TYPE_MONO, &backbuffer)))
@@ -533,6 +752,7 @@ static void video_presenter_sample_present(struct video_presenter *presenter, IM
         else
             WARN("Failed to get a backbuffer, hr %#lx.\n", hr);
     }
+#endif
 
     IMFSample_AddRef(sample);
     if ((sample = InterlockedExchangePointer((void **)&queue->last_presented, sample)))
@@ -546,12 +766,19 @@ static void video_presenter_check_queue(struct video_presenter *presenter,
 {
     LONGLONG pts, clocktime, delta;
     unsigned int wait = 0;
+#ifdef __LIBERNT__
+    unsigned int flush_count;
+#endif
     IMFSample *sample;
     MFTIME systime;
     BOOL present;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    while (video_presenter_sample_queue_take(presenter, &sample, &flush_count))
+#else
     while (video_presenter_sample_queue_pop(presenter, &sample))
+#endif
     {
         present = TRUE;
         wait = 0;
@@ -575,8 +802,13 @@ static void video_presenter_check_queue(struct video_presenter *presenter,
 
         if (present)
             video_presenter_sample_present(presenter, sample);
+#ifdef __LIBERNT__
+        else if (!video_presenter_sample_queue_put_back(presenter, sample, flush_count))
+            wait = 0;
+#else
         else
             video_presenter_sample_queue_push(presenter, sample, TRUE);
+#endif
 
         IMFSample_Release(sample);
 
@@ -630,6 +862,12 @@ static HRESULT video_presenter_process_input(struct video_presenter *presenter)
         if (!(presenter->flags & PRESENTER_MIXER_HAS_INPUT))
             break;
 
+#ifdef __LIBERNT__
+        /* The streaming thread goes on with this once it has shown a sample. */
+        if (presenter->clock && presenter->thread.hthread && !video_presenter_sample_queue_has_room(presenter))
+            break;
+#endif
+
         if (FAILED(hr = IMFVideoSampleAllocator_AllocateSample(presenter->allocator, &sample)))
         {
             WARN("Failed to allocate a sample, hr %#lx.\n", hr);
@@ -672,6 +910,34 @@ static HRESULT video_presenter_process_input(struct video_presenter *presenter)
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+/* Called on the streaming thread. Whoever stops this thread holds the lock meanwhile, so do not wait for it. */
+static void video_presenter_process_waiting_input(struct video_presenter *presenter, unsigned int *next_wait)
+{
+    struct sample_queue *queue = &presenter->thread.queue;
+    BOOL waiting;
+
+    EnterCriticalSection(&queue->cs);
+    waiting = queue->input_waiting && queue->used < presenter->allocator_capacity;
+    LeaveCriticalSection(&queue->cs);
+
+    if (!waiting)
+        return;
+
+    if (!TryEnterCriticalSection(&presenter->cs))
+    {
+        *next_wait = min(*next_wait, 5);
+        return;
+    }
+
+    EnterCriticalSection(&queue->cs);
+    queue->input_waiting = FALSE;
+    LeaveCriticalSection(&queue->cs);
+    video_presenter_process_input(presenter);
+    LeaveCriticalSection(&presenter->cs);
+}
+#endif
+
 static DWORD CALLBACK video_presenter_streaming_thread(void *arg)
 {
     struct video_presenter *presenter = arg;
@@ -686,7 +952,14 @@ static DWORD CALLBACK video_presenter_streaming_thread(void *arg)
     while (!stop_thread)
     {
         if (MsgWaitForMultipleObjects(0, NULL, FALSE, wait, QS_POSTMESSAGE) == WAIT_TIMEOUT)
+#ifdef __LIBERNT__
+        {
             video_presenter_check_queue(presenter, &wait);
+            video_presenter_process_waiting_input(presenter, &wait);
+        }
+#else
+            video_presenter_check_queue(presenter, &wait);
+#endif
 
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
         {
@@ -702,6 +975,9 @@ static DWORD CALLBACK video_presenter_streaming_thread(void *arg)
                     if (peek)
                     {
                         video_presenter_check_queue(presenter, &wait);
+#ifdef __LIBERNT__
+                        video_presenter_process_waiting_input(presenter, &wait);
+#endif
                         peek = wait != INFINITE;
                     }
                     break;
@@ -926,6 +1202,9 @@ static HRESULT WINAPI video_presenter_OnClockStart(IMFVideoPresenter *iface, MFT
 
     EnterCriticalSection(&presenter->cs);
     presenter->state = PRESENTER_STATE_STARTED;
+#ifdef __LIBERNT__
+    video_presenter_wake_thread(presenter);
+#endif
     LeaveCriticalSection(&presenter->cs);
 
     return S_OK;
@@ -966,6 +1245,9 @@ static HRESULT WINAPI video_presenter_OnClockRestart(IMFVideoPresenter *iface, M
 
     EnterCriticalSection(&presenter->cs);
     presenter->state = PRESENTER_STATE_STARTED;
+#ifdef __LIBERNT__
+    video_presenter_wake_thread(presenter);
+#endif
     LeaveCriticalSection(&presenter->cs);
 
     return S_OK;
@@ -1007,6 +1289,11 @@ static HRESULT WINAPI video_presenter_ProcessMessage(IMFVideoPresenter *iface, M
             presenter->flags |= PRESENTER_MIXER_HAS_INPUT;
             hr = video_presenter_process_input(presenter);
             break;
+#ifdef __LIBERNT__
+        case MFVP_MESSAGE_FLUSH:
+            hr = video_presenter_flush(presenter);
+            break;
+#endif
         default:
             FIXME("Unsupported message %u.\n", message);
             hr = E_NOTIMPL;
@@ -1347,11 +1634,26 @@ static HRESULT WINAPI video_presenter_control_SetVideoPosition(IMFVideoDisplayCo
         }
         if (dst_rect && !EqualRect(dst_rect, &presenter->dst_rect))
         {
+#ifdef __LIBERNT__
+            AcquireSRWLockExclusive(&presenter->swapchain_lock);
             presenter->dst_rect = *dst_rect;
+            ReleaseSRWLockExclusive(&presenter->swapchain_lock);
+#else
+            presenter->dst_rect = *dst_rect;
+#endif
             hr = video_presenter_invalidate_media_type(presenter);
             /* Mixer's input type hasn't been configured yet, this is not an error. */
             if (hr == MF_E_TRANSFORM_TYPE_NOT_SET) hr = S_OK;
+#ifdef __LIBERNT__
+            /* The samples of the old size do not tell when they are free, so go on with what the mixer holds. */
+            if (hr == S_OK && presenter->thread.hthread)
+                video_presenter_process_input(presenter);
+            /* No new sample is on its way that would show up at the new position. */
+            if (hr == S_OK && presenter->state != PRESENTER_STATE_STARTED)
+                video_presenter_repaint(presenter);
+#else
             /* FIXME: trigger repaint */
+#endif
         }
     }
     LeaveCriticalSection(&presenter->cs);
@@ -1411,22 +1713,40 @@ static HRESULT WINAPI video_presenter_control_GetAspectRatioMode(IMFVideoDisplay
 
 static HRESULT video_presenter_create_swapchain(struct video_presenter *presenter)
 {
+#ifdef __LIBERNT__
+    IDirect3DSwapChain9 *swapchain = NULL, *old;
+#else
     D3DPRESENT_PARAMETERS present_params = { 0 };
+#endif
     IDirect3DDevice9 *d3d_device;
     HRESULT hr;
 
     if (SUCCEEDED(hr = video_presenter_get_device(presenter, &d3d_device)))
     {
+#ifdef __LIBERNT__
+        hr = video_presenter_init_swapchain(d3d_device, presenter->video_window, 0, 0, &swapchain);
+#else
         present_params.hDeviceWindow = presenter->video_window;
         present_params.Windowed = TRUE;
         present_params.SwapEffect = D3DSWAPEFFECT_COPY;
         present_params.Flags = D3DPRESENTFLAG_VIDEO;
         present_params.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
         hr = IDirect3DDevice9_CreateAdditionalSwapChain(d3d_device, &present_params, &presenter->swapchain);
+#endif
 
         IDirect3DDevice9_Release(d3d_device);
         IDirect3DDeviceManager9_UnlockDevice(presenter->device_manager, presenter->hdevice, FALSE);
     }
+
+#ifdef __LIBERNT__
+    AcquireSRWLockExclusive(&presenter->swapchain_lock);
+    old = presenter->swapchain;
+    presenter->swapchain = swapchain;
+    presenter->has_picture = FALSE;
+    ReleaseSRWLockExclusive(&presenter->swapchain_lock);
+    if (old)
+        IDirect3DSwapChain9_Release(old);
+#endif
 
     return hr;
 }
@@ -1444,9 +1764,11 @@ static HRESULT WINAPI video_presenter_control_SetVideoWindow(IMFVideoDisplayCont
     EnterCriticalSection(&presenter->cs);
     if (presenter->video_window != window)
     {
+#ifndef __LIBERNT__
         if (presenter->swapchain)
             IDirect3DSwapChain9_Release(presenter->swapchain);
         presenter->swapchain = NULL;
+#endif
         presenter->video_window = window;
         hr = video_presenter_create_swapchain(presenter);
     }
@@ -1476,14 +1798,26 @@ static HRESULT WINAPI video_presenter_control_RepaintVideo(IMFVideoDisplayContro
     struct video_presenter *presenter = impl_from_IMFVideoDisplayControl(iface);
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    TRACE("%p.\n", iface);
+#else
     FIXME("%p.\n", iface);
+#endif
 
     EnterCriticalSection(&presenter->cs);
 
     if (presenter->state == PRESENTER_STATE_SHUT_DOWN)
         hr = MF_E_SHUTDOWN;
+#ifdef __LIBERNT__
+    else
+    {
+        video_presenter_repaint(presenter);
+        hr = S_OK;
+    }
+#else
     else
         hr = E_NOTIMPL;
+#endif
 
     LeaveCriticalSection(&presenter->cs);
 

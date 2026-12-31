@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Media Foundation proxies
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Proxies for the video mixer and display control interfaces
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep proxy
+#pragma makedep register
+
+#include "evr.idl"
+
+[
+    threading(both),
+    uuid(ad4c1b00-4bf7-422f-9175-756693d9130d)
+]
+coclass PSFactoryBuffer { interface IPSFactoryBuffer; }

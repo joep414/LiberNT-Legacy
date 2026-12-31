@@ -530,9 +530,14 @@ static HRESULT WINAPI BaseRenderer_Receive(struct strmbase_sink *pin, IMediaSamp
         TRACE("Format change.\n");
         strmbase_dump_media_type(mt);
 
-        if (FAILED(filter->ops->renderer_query_accept(filter, mt)))
-            return VFW_E_TYPE_NOT_ACCEPTED;
+        if (filter->ops->renderer_sample_type)
+            hr = filter->ops->renderer_sample_type(filter, mt);
+        else if (FAILED(filter->ops->renderer_query_accept(filter, mt)))
+            hr = VFW_E_TYPE_NOT_ACCEPTED;
         DeleteMediaType(mt);
+        if (FAILED(hr))
+            return hr;
+        hr = S_OK;
     }
 
     if (state == State_Running)

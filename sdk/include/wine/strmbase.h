@@ -322,6 +322,9 @@ struct strmbase_renderer
 struct strmbase_renderer_ops
 {
     HRESULT (*renderer_query_accept)(struct strmbase_renderer *iface, const AM_MEDIA_TYPE *mt);
+    /* Optional. Switches to the type attached to a sample. Called with stream_cs held;
+     * must not take filter_cs, which EndFlush() holds while it waits for stream_cs. */
+    HRESULT (*renderer_sample_type)(struct strmbase_renderer *iface, const AM_MEDIA_TYPE *mt);
     HRESULT (*renderer_render)(struct strmbase_renderer *iface, IMediaSample *sample);
     void (*renderer_init_stream)(struct strmbase_renderer *iface);
     void (*renderer_start_stream)(struct strmbase_renderer *iface);

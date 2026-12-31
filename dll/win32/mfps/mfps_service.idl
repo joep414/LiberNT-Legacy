@@ -1,0 +1,100 @@
+/*
+ * PROJECT:     LiberNT Media Foundation proxies
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Proxies for interfaces whose own headers cannot be compiled into proxies
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep proxy
+#pragma makedep register
+
+import "unknwn.idl";
+
+[
+    object,
+    uuid(fa993888-4383-415a-a930-dd472a8cf6f7),
+    pointer_default(unique)
+]
+interface IMFGetService : IUnknown
+{
+    HRESULT GetService(
+        [in] REFGUID service,
+        [in] REFIID riid,
+        [out, iid_is(riid)] void **object
+    );
+}
+
+[
+    object,
+    uuid(1bd0ecb0-f8e2-11ce-aac6-0020af0b99a3),
+    pointer_default(unique)
+]
+interface IQualProp : IUnknown
+{
+    [propget] HRESULT FramesDroppedInRenderer([out] int *count);
+    [propget] HRESULT FramesDrawn([out] int *count);
+    [propget] HRESULT AvgFrameRate([out] int *rate);
+    [propget] HRESULT Jitter([out] int *jitter);
+    [propget] HRESULT AvgSyncOffset([out] int *offset);
+    [propget] HRESULT DevSyncOffset([out] int *offset);
+}
+
+/* The public structures hold DXVA2_Fixed32 values. That is a union without a
+ * discriminant, which cannot be marshalled, so its 32 bits travel as a LONG. */
+typedef struct
+{
+    LONG MinValue;
+    LONG MaxValue;
+    LONG DefaultValue;
+    LONG StepSize;
+} MFPS_ValueRange;
+
+typedef struct
+{
+    LONG Brightness;
+    LONG Contrast;
+    LONG Hue;
+    LONG Saturation;
+} MFPS_ProcAmpValues;
+
+typedef struct
+{
+    UINT DeviceCaps;
+    UINT InputPool;
+    UINT NumForwardRefSamples;
+    UINT NumBackwardRefSamples;
+    UINT Reserved;
+    UINT DeinterlaceTechnology;
+    UINT ProcAmpControlCaps;
+    UINT VideoProcessorOperations;
+    UINT NoiseFilterTechnology;
+    UINT DetailFilterTechnology;
+} MFPS_VideoProcessorCaps;
+
+[
+    object,
+    uuid(6ab0000c-fece-4d1f-a2ac-a9573530656e),
+    pointer_default(unique)
+]
+interface IMFVideoProcessor : IUnknown
+{
+    HRESULT GetAvailableVideoProcessorModes([in, out] UINT *count, [out, size_is(,*count)] GUID **modes);
+    HRESULT GetVideoProcessorCaps([in] GUID *mode, [out] MFPS_VideoProcessorCaps *caps);
+    HRESULT GetVideoProcessorMode([out] GUID *mode);
+    HRESULT SetVideoProcessorMode([in] GUID *mode);
+    HRESULT GetProcAmpRange([in] DWORD prop, [out] MFPS_ValueRange *range);
+    HRESULT GetProcAmpValues([in] DWORD flags, [out] MFPS_ProcAmpValues *values);
+    HRESULT SetProcAmpValues([in] DWORD flags, [in] MFPS_ProcAmpValues *values);
+    HRESULT GetFilteringRange([in] DWORD prop, [out] MFPS_ValueRange *range);
+    HRESULT GetFilteringValue([in] DWORD prop, [out] LONG *value);
+    HRESULT SetFilteringValue([in] DWORD prop, [in] LONG *value);
+    HRESULT GetBackgroundColor([out] DWORD *color);
+    HRESULT SetBackgroundColor([in] DWORD color);
+}
+
+/* Repeated from mfps_evr.idl: each file registers only the interfaces that come with a factory */
+[
+    threading(both),
+    uuid(ad4c1b00-4bf7-422f-9175-756693d9130d)
+]
+coclass PSFactoryBuffer { interface IPSFactoryBuffer; }

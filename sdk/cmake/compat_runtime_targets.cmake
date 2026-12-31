@@ -219,6 +219,7 @@ set(COMPAT_RUNTIME_MODULES
     mfmp4srcsnk
     mfplat
     mfplay
+    mfps
     mfreadwrite
     mfsrcsnk
     mgmtapi

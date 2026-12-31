@@ -690,6 +690,7 @@ windows/system32/mfmediaengine.dll
 windows/system32/mfmp4srcsnk.dll
 windows/system32/mfplat.dll
 windows/system32/mfplay.dll
+windows/system32/mfps.dll
 windows/system32/mfreadwrite.dll
 windows/system32/mfsrcsnk.dll
 windows/system32/mgmtapi.dll
@@ -1288,6 +1289,7 @@ windows/syswow64/mfmediaengine.dll
 windows/syswow64/mfmp4srcsnk.dll
 windows/syswow64/mfplat.dll
 windows/syswow64/mfplay.dll
+windows/syswow64/mfps.dll
 windows/syswow64/mfreadwrite.dll
 windows/syswow64/mfsrcsnk.dll
 windows/syswow64/mgmtapi.dll

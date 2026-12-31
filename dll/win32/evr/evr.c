@@ -459,7 +459,7 @@ static HRESULT evr_test_input_type(struct evr *filter, const AM_MEDIA_TYPE *mt, 
     if (!filter->presenter)
         hr = evr_initialize(filter, NULL, NULL);
 
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && !(filter->flags & EVR_PRESENTER_INITED_SERVICES))
         hr = evr_init_services(filter, TRUE);
 
     if (SUCCEEDED(hr))
@@ -483,44 +483,77 @@ static HRESULT evr_test_input_type(struct evr *filter, const AM_MEDIA_TYPE *mt, 
     return hr;
 }
 
+static HRESULT evr_apply_input_type(struct evr *filter, IMFMediaType *media_type)
+{
+    IMFVideoSampleAllocator *allocator;
+    IUnknown *device_manager;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = IMFTransform_SetInputType(filter->mixer, 0, media_type, 0)))
+        hr = IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_INVALIDATEMEDIATYPE, 0);
+
+    if (SUCCEEDED(hr = MFCreateVideoSampleAllocator(&IID_IMFVideoSampleAllocator, (void **)&allocator)))
+    {
+        if (SUCCEEDED(hr = evr_get_service(filter->presenter, &MR_VIDEO_RENDER_SERVICE,
+                &IID_IDirect3DDeviceManager9, (void **)&device_manager)))
+        {
+            if (SUCCEEDED(hr = IMFVideoSampleAllocator_SetDirectXManager(allocator, device_manager)))
+            {
+                if (SUCCEEDED(hr = IMFVideoSampleAllocator_InitializeSampleAllocator(allocator, 2, media_type)))
+                {
+                    if (filter->allocator)
+                        IMFVideoSampleAllocator_Release(filter->allocator);
+                    IMFVideoSampleAllocator_AddRef((filter->allocator = allocator));
+                }
+            }
+            IUnknown_Release(device_manager);
+        }
+
+        IMFVideoSampleAllocator_Release(allocator);
+    }
+
+    if (SUCCEEDED(hr))
+        evr_set_input_type(filter, media_type);
+
+    return hr;
+}
+
 static HRESULT evr_connect(struct strmbase_renderer *iface, const AM_MEDIA_TYPE *mt)
 {
     struct evr *filter = impl_from_strmbase_renderer(iface);
-    IMFVideoSampleAllocator *allocator;
     IMFMediaType *media_type;
-    IUnknown *device_manager;
     HRESULT hr;
 
     if (SUCCEEDED(hr = evr_test_input_type(filter, mt, &media_type)))
     {
-        if (SUCCEEDED(hr = IMFTransform_SetInputType(filter->mixer, 0, media_type, 0)))
-            hr = IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_INVALIDATEMEDIATYPE, 0);
-
-        if (SUCCEEDED(hr = MFCreateVideoSampleAllocator(&IID_IMFVideoSampleAllocator, (void **)&allocator)))
-        {
-            if (SUCCEEDED(hr = evr_get_service(filter->presenter, &MR_VIDEO_RENDER_SERVICE,
-                    &IID_IDirect3DDeviceManager9, (void **)&device_manager)))
-            {
-                if (SUCCEEDED(hr = IMFVideoSampleAllocator_SetDirectXManager(allocator, device_manager)))
-                {
-                    if (SUCCEEDED(hr = IMFVideoSampleAllocator_InitializeSampleAllocator(allocator, 2, media_type)))
-                    {
-                        IMFVideoSampleAllocator_AddRef((filter->allocator = allocator));
-                    }
-                }
-                IUnknown_Release(device_manager);
-            }
-
-            IMFVideoSampleAllocator_Release(allocator);
-        }
-
-        if (SUCCEEDED(hr))
-            evr_set_input_type(filter, media_type);
-
+        hr = evr_apply_input_type(filter, media_type);
         IMFMediaType_Release(media_type);
     }
 
     return hr;
+}
+
+static HRESULT evr_sample_type(struct strmbase_renderer *iface, const AM_MEDIA_TYPE *mt)
+{
+    struct evr *filter = impl_from_strmbase_renderer(iface);
+    IMFMediaType *media_type;
+    DWORD flags;
+    HRESULT hr;
+
+    if (!filter->media_type)
+        return E_UNEXPECTED;
+
+    if (FAILED(hr = MFCreateMediaType(&media_type)))
+        return hr;
+
+    /* Some filters attach the current type to every sample. */
+    if (SUCCEEDED(hr = MFInitMediaTypeFromAMMediaType(media_type, mt))
+            && IMFMediaType_IsEqual(media_type, filter->media_type, &flags) != S_OK
+            && SUCCEEDED(hr = IMFTransform_SetInputType(filter->mixer, 0, media_type, MFT_SET_TYPE_TEST_ONLY)))
+        hr = evr_apply_input_type(filter, media_type);
+
+    IMFMediaType_Release(media_type);
+    return FAILED(hr) ? VFW_E_INVALIDMEDIATYPE : S_OK;
 }
 
 static void evr_disconnect(struct strmbase_renderer *iface)
@@ -668,12 +701,16 @@ static HRESULT evr_render(struct strmbase_renderer *iface, IMediaSample *input_s
 static HRESULT evr_query_accept(struct strmbase_renderer *iface, const AM_MEDIA_TYPE *mt)
 {
     struct evr *filter = impl_from_strmbase_renderer(iface);
+    BOOL connected;
     HRESULT hr;
 
     EnterCriticalSection(&filter->renderer.filter.filter_cs);
 
+    /* A connected renderer may be streaming; its services stay in place. */
+    connected = !!(filter->flags & EVR_PRESENTER_INITED_SERVICES);
     hr = evr_test_input_type(filter, mt, NULL);
-    evr_release_services(filter);
+    if (!connected)
+        evr_release_services(filter);
 
     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
 
@@ -702,6 +739,7 @@ static void evr_start_stream(struct strmbase_renderer *iface)
 static const struct strmbase_renderer_ops renderer_ops =
 {
     .renderer_query_accept = evr_query_accept,
+    .renderer_sample_type = evr_sample_type,
     .renderer_render = evr_render,
     .renderer_query_interface = evr_query_interface,
     .renderer_connect = evr_connect,

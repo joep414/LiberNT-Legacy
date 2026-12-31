@@ -6,6 +6,8 @@
 
 list(APPEND SOURCE
     FilterRenderService.c
+    InterfaceMarshal.c
+    SampleMediaType.c
     testlist.c)
 
 add_executable(evr_apitest ${SOURCE})
