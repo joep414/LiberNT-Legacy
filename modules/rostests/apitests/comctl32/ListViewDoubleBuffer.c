@@ -154,6 +154,27 @@ CheckSame_(
 }
 #define CheckSame(Step, ExpectMarker) CheckSame_(__LINE__, Step, ExpectMarker)
 
+/* The buffered list draws its background even where nothing was erased */
+static
+VOID
+CheckNotErased_(
+    _In_ int Line,
+    _In_z_ const char *Step,
+    _In_ const RECT *Rect)
+{
+    static DWORD Bits[LIST_WIDTH * LIST_HEIGHT];
+    LONG Marked = 0;
+
+    Capture(Lists[1], Bits);
+    for (LONG y = Rect->top; y < Rect->bottom; y++)
+    {
+        for (LONG x = Rect->left; x < Rect->right; x++)
+            Marked += (Bits[y * LIST_WIDTH + x] & 0xFFFFFF) == MARKER;
+    }
+    ok_(__FILE__, Line)(Marked == 0, "%s: the buffered list kept %ld old pixels\n", Step, Marked);
+}
+#define CheckNotErased(Step, Rect) CheckNotErased_(__LINE__, Step, Rect)
+
 static
 VOID
 CheckPainted_(
@@ -265,7 +286,7 @@ TestContents(VOID)
     InvalidateRect(Lists[0], NULL, FALSE);
     InvalidateRect(Lists[1], NULL, FALSE);
     Update();
-    CheckSame("nothing erased", TRUE);
+    CheckNotErased("nothing erased", &Rect);
 
     InvalidateRect(Lists[0], NULL, TRUE);
     InvalidateRect(Lists[1], NULL, TRUE);
@@ -375,8 +396,10 @@ TestParentBackground(VOID)
     InvalidateRect(Lists[0], &Rect, FALSE);
     InvalidateRect(Lists[1], &Rect, FALSE);
     Update();
-    ok(Painted[1].ParentOnScreen + Painted[1].ParentInBuffer == 0, "The parent painted without an erase\n");
-    CheckSame("parent background not erased", TRUE);
+    ok(Painted[0].ParentOnScreen == 0, "The parent painted the unbuffered list without an erase\n");
+    ok(Painted[1].ParentOnScreen == 0, "The parent painted on the screen without an erase\n");
+    ok(Painted[1].ParentInBuffer == 1, "The parent painted in the buffer %u times without an erase\n", Painted[1].ParentInBuffer);
+    CheckNotErased("parent background not erased", &Rect);
 }
 
 static

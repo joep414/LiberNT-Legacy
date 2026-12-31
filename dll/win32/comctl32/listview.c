@@ -8829,6 +8829,16 @@ static BOOL LISTVIEW_GetSubItemRect(const LISTVIEW_INFO *infoPtr, INT item, LPRE
     LISTVIEW_GetOrigin(infoPtr, &origin);
     /* this works for any item index, no matter if it exists or not */
     y = item * infoPtr->nItemHeight + origin.y;
+#ifdef __LIBERNT__
+    /* Group headings move the rows down */
+    if (LISTVIEW_IsGroupLayout(infoPtr) && item >= 0 && item < infoPtr->nItemCount)
+    {
+        POINT position;
+
+        LISTVIEW_GetItemOrigin(infoPtr, item, &position);
+        y = position.y + origin.y;
+    }
+#endif
 
     if (infoPtr->hwndHeader && SendMessageW(infoPtr->hwndHeader, HDM_GETITEMRECT, lprc->top, (LPARAM)&rect))
     {
@@ -13285,6 +13295,15 @@ static LRESULT LISTVIEW_NotifyFormat(LISTVIEW_INFO *infoPtr, HWND hwndFrom, INT 
     return infoPtr->notifyFormat;
 }
 
+#ifdef __LIBERNT__
+/* A buffered list draws its background even when the window was invalidated without erasing */
+static BOOL LISTVIEW_BuffersBkgnd(const LISTVIEW_INFO *infoPtr)
+{
+    return (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) &&
+           (infoPtr->clrBk != CLR_NONE || LISTVIEW_BuffersParentBkgnd(infoPtr));
+}
+#endif
+
 /***
  * DESCRIPTION:
  * Paints/Repaints the listview control. Internal use.
@@ -13348,7 +13367,8 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 	if (!hdc) return 1;
 #ifdef __LIBERNT__
 	infoPtr->hdcPaint = hdc;
-	LISTVIEW_Refresh(infoPtr, hdc, (ps.fErase || infoPtr->bEraseDeferred) ? &ps.rcPaint : NULL);
+	LISTVIEW_Refresh(infoPtr, hdc, (ps.fErase || infoPtr->bEraseDeferred || LISTVIEW_BuffersBkgnd(infoPtr)) ?
+	                 &ps.rcPaint : NULL);
 	if ((LISTVIEW_INFO *)GetWindowLongPtrW(hwnd, 0) == infoPtr)
 	{
 	    infoPtr->hdcPaint = NULL;
@@ -15245,10 +15265,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   {
     LRESULT Result = LISTVIEW_HitTest(infoPtr, (LPLVHITTESTINFO)lParam, FALSE, TRUE);
 
-    if (lParam && LISTVIEW_IsGroupLayout(infoPtr))
+    /* Only the extended form reports groups, others take the group id for an item */
+    if (wParam == (WPARAM)-1 && lParam && LISTVIEW_IsGroupLayout(infoPtr))
     {
-        if (wParam == (WPARAM)-1)
-            ((LPLVHITTESTINFO)lParam)->iGroup = 0;
+        ((LPLVHITTESTINFO)lParam)->iGroup = 0;
         if (Result == -1)
             Result = LISTVIEW_GroupHitTest(infoPtr, (LPLVHITTESTINFO)lParam);
     }

@@ -40,6 +40,7 @@ extern void func_ListViewTextMetrics(void);
 extern void func_ListViewLabelEdit(void);
 extern void func_ListViewRename(void);
 extern void func_ListViewListMode(void);
+extern void func_ListViewNoErase(void);
 extern void func_ListViewRedrawHeader(void);
 extern void func_ListViewScrollPaint(void);
 extern void func_ListViewSelectedFill(void);
@@ -124,6 +125,7 @@ const struct test winetest_testlist[] =
     { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewRename", func_ListViewRename },
     { "ListViewListMode", func_ListViewListMode },
+    { "ListViewNoErase", func_ListViewNoErase },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
     { "ListViewScrollPaint", func_ListViewScrollPaint },
     { "ListViewSelectedFill", func_ListViewSelectedFill },

@@ -37,6 +37,7 @@ list(APPEND SOURCE
     ListViewLabelEdit.c
     ListViewRename.c
     ListViewListMode.c
+    ListViewNoErase.c
     ListViewRedrawHeader.c
     ListViewScrollPaint.c
     ListViewSelectedFill.c

@@ -395,6 +395,17 @@ TestHitTest(void)
     ok_long(Hit.iGroup, 0);
     ok_long(Hit.iItem, 5);
 
+    /* Only the extended form reports groups, a group id must not pass for an item index */
+    ZeroMemory(&Hit, sizeof(Hit));
+    Hit.iGroup = -7;
+    Hit.pt.x = (Header.left + Header.right) / 2;
+    Hit.pt.y = (Header.top + Header.bottom) / 2;
+    Result = SendMessageW(hWnd, LVM_HITTEST, 0, (LPARAM)&Hit);
+    ok_long((LONG)Result, -1);
+    ok_hex(Hit.flags, LVHT_NOWHERE);
+    ok_long(Hit.iItem, -1);
+    ok_long(Hit.iGroup, -7);
+
     if (GroupRect(hWnd, 9, LVGGR_HEADER, &Header))
     {
         ZeroMemory(&Hit, sizeof(Hit));
@@ -560,6 +571,57 @@ TestPaint(void)
     DestroyWindow(hWnd);
 }
 
+/* The rectangles of the other columns have to be in the row of the item */
+static void
+TestSubItemRects(void)
+{
+    static const INT Kinds[] = {LVIR_BOUNDS, LVIR_LABEL};
+    HWND hWnd = CreateList(LVS_REPORT);
+    LVCOLUMNW Column = {0};
+    RECT Row, Cell;
+    INT Item, Pass;
+    UINT i;
+    BOOL Ret;
+
+    if (!hWnd)
+        return;
+
+    Column.mask = LVCF_WIDTH | LVCF_TEXT;
+    Column.cx = 80;
+    Column.pszText = (LPWSTR)L"Second";
+    SendMessageW(hWnd, LVM_INSERTCOLUMNW, 1, (LPARAM)&Column);
+    InsertGroup(hWnd, -1, 1, L"First group");
+    InsertGroup(hWnd, -1, 2, L"Second group");
+    InsertItem(hWnd, 0, 2, L"a");
+    InsertItem(hWnd, 1, 1, L"b");
+    InsertItem(hWnd, 2, 2, L"c");
+    InsertItem(hWnd, 3, 1, L"d");
+
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, !Pass, 0);
+        for (Item = 0; Item < 4; Item++)
+        {
+            ok(ItemRect(hWnd, Item, &Row), "pass %d item %d: no rect\n", Pass, Item);
+            for (i = 0; i < _countof(Kinds); i++)
+            {
+                SetRectEmpty(&Cell);
+                Cell.top = 1;
+                Cell.left = Kinds[i];
+                Ret = (BOOL)SendMessageW(hWnd, LVM_GETSUBITEMRECT, Item, (LPARAM)&Cell);
+                ok(Ret, "pass %d item %d kind %u: failed\n", Pass, Item, i);
+                ok(Cell.top == Row.top, "pass %d item %d kind %u: top %ld, row %ld\n",
+                   Pass, Item, i, Cell.top, Row.top);
+                ok(Cell.bottom == Row.bottom, "pass %d item %d kind %u: bottom %ld, row %ld\n",
+                   Pass, Item, i, Cell.bottom, Row.bottom);
+                ok(Cell.right - Cell.left == 80, "pass %d item %d kind %u: width %ld\n",
+                   Pass, Item, i, Cell.right - Cell.left);
+            }
+        }
+    }
+    DestroyWindow(hWnd);
+}
+
 START_TEST(ListViewGroups)
 {
     InitCommonControls();
@@ -568,6 +630,7 @@ START_TEST(ListViewGroups)
     TestInsertQuery();
     TestItems();
     TestLayout();
+    TestSubItemRects();
     TestHitTest();
     TestSort();
     TestMetrics();
