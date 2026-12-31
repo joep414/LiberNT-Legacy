@@ -455,6 +455,7 @@ set(COMPAT_RUNTIME_MODULES
     wldap32
     wldp
     wmadmod
+    wmdrmsdk
     wmi
     wmiutils
     wmvcore

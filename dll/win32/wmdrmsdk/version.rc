@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "Windows Media DRM SDK DLL"
+#define REACTOS_STR_INTERNAL_NAME "wmdrmsdk"
+#define REACTOS_STR_ORIGINAL_FILENAME "wmdrmsdk.dll"
+#include <libernt/version.rc>
