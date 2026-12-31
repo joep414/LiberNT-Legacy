@@ -30,6 +30,7 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winreg.h"
+#include "userenv.h"
 #include "winemm.h"
 #include "winternl.h"
 
@@ -44,6 +45,7 @@ typedef struct tagWINE_PLAYSOUND
     LPCWSTR                     pszSound;
     HMODULE                     hMod;
     DWORD                       fdwSound;
+    HMMIO                       hmmio;
     HWAVEOUT                    hWave;
 } WINE_PLAYSOUND;
 
@@ -67,12 +69,28 @@ static HMMIO	get_mmioFromFile(LPCWSTR lpszName)
     return 0;
 }
 
+static BOOL PlaySound_ExpandPath(LPCWSTR src, LPWSTR dst, DWORD size)
+{
+    HANDLE token;
+    DWORD len;
+    BOOL ret;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, TRUE, &token))
+    {
+        len = ExpandEnvironmentStringsW(src, dst, size);
+        return len != 0 && len <= size;
+    }
+    ret = ExpandEnvironmentStringsForUserW(token, src, dst, size);
+    CloseHandle(token);
+    return ret;
+}
+
 static HMMIO	get_mmioFromProfile(UINT uFlags, LPCWSTR lpszName)
 {
-    WCHAR	str[128];
+    WCHAR	str[128], value[MAX_PATH], path[MAX_PATH];
     LPWSTR	ptr;
     HMMIO  	hmmio;
-    HKEY        hRegSnd, hRegApp, hScheme, hSnd;
+    HKEY        hUser, hRegSnd, hRegApp, hScheme;
     DWORD       err, type, count;
 
     TRACE("searching in SystemSound list for %s\n", debugstr_w(lpszName));
@@ -92,7 +110,11 @@ static HMMIO	get_mmioFromProfile(UINT uFlags, LPCWSTR lpszName)
      *      HKCU\AppEvents\Schemes\Apps\.Default
      *      HKCU\AppEvents\Schemes\Apps\<AppName>
      */
-    if (RegOpenKeyW(HKEY_CURRENT_USER, L"AppEvents\\Schemes\\Apps", &hRegSnd) != 0) goto none;
+    if (!lstrcmpiW(lpszName, L"SystemDefault")) lpszName = L".Default";
+    if (RegOpenCurrentUser(KEY_READ, &hUser) != 0) goto none;
+    err = RegOpenKeyW(hUser, L"AppEvents\\Schemes\\Apps", &hRegSnd);
+    RegCloseKey(hUser);
+    if (err != 0) goto none;
     if (uFlags & SND_APPLICATION)
     {
         DWORD len;
@@ -121,20 +143,18 @@ static HMMIO	get_mmioFromProfile(UINT uFlags, LPCWSTR lpszName)
     err = RegOpenKeyW(hRegApp, lpszName, &hScheme);
     RegCloseKey(hRegApp);
     if (err != 0) goto none;
-    /* what's the difference between .Current and .Default ? */
-    err = RegOpenKeyW(hScheme, L".Default", &hSnd);
-    if (err != 0)
+    count = sizeof(value);
+    err = RegGetValueW(hScheme, L".Current", NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                       &type, value, &count);
+    RegCloseKey(hScheme);
+    if (err != 0 || !*value) goto none;
+    ptr = value;
+    if (type == REG_EXPAND_SZ)
     {
-        err = RegOpenKeyW(hScheme, L".Current", &hSnd);
-        RegCloseKey(hScheme);
-        if (err != 0)
-            goto none;
+        if (!PlaySound_ExpandPath(value, path, ARRAY_SIZE(path))) goto none;
+        ptr = path;
     }
-    count = sizeof(str);
-    err = RegQueryValueExW(hSnd, NULL, 0, &type, (LPBYTE)str, &count);
-    RegCloseKey(hSnd);
-    if (err != 0 || !*str) goto none;
-    hmmio = mmioOpenW(str, NULL, MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
+    hmmio = mmioOpenW(ptr, NULL, MMIO_ALLOCBUF | MMIO_READ | MMIO_DENYWRITE);
     if (hmmio) return hmmio;
  none:
     WARN("can't find SystemSound=%s !\n", debugstr_w(lpszName));
@@ -195,14 +215,19 @@ static BOOL PlaySound_IsString(DWORD fdwSound, const void* psz)
     }
 }
 
+static void PlaySound_Delete(WINE_PLAYSOUND* wps)
+{
+    if (wps->bAlloc) free((void*)wps->pszSound);
+    free(wps);
+}
+
 static void     PlaySound_Free(WINE_PLAYSOUND* wps)
 {
     EnterCriticalSection(&WINMM_cs);
     PlaySoundCurrent = NULL;
     SetEvent(psLastEvent);
     LeaveCriticalSection(&WINMM_cs);
-    if (wps->bAlloc) free((void*)wps->pszSound);
-    free(wps);
+    PlaySound_Delete(wps);
 }
 
 static WINE_PLAYSOUND*  PlaySound_Alloc(const void* pszSound, HMODULE hmod,
@@ -276,24 +301,10 @@ static LPWAVEFORMATEX PlaySound_ReadFormat(HMMIO hmmio, DWORD size)
 }
 #endif
 
-static DWORD WINAPI proc_PlaySound(LPVOID arg)
+static HMMIO PlaySound_Open(WINE_PLAYSOUND* wps)
 {
-    WINE_PLAYSOUND*     wps = arg;
-    BOOL		bRet = FALSE;
-    HMMIO		hmmio = 0;
-    MMCKINFO		ckMainRIFF;
-    MMCKINFO        	mmckInfo;
-    LPWAVEFORMATEX      lpWaveFormat = NULL;
-    HWAVEOUT		hWave = 0;
-    LPWAVEHDR		waveHdr = NULL;
-    INT			count, bufsize, left, index;
-    struct playsound_data	s;
-    void*               data;
-#ifndef __LIBERNT__
-    LONG                r;
-#endif
-
-    s.hEvent = 0;
+    HMMIO hmmio = 0;
+    void* data;
 
     TRACE("SoundName=%s !\n", debugstr_w(wps->pszSound));
 
@@ -304,10 +315,10 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
 
         if ((hRes = FindResourceW(wps->hMod, wps->pszSound, L"WAVE")) == 0 ||
             (hGlob = LoadResource(wps->hMod, hRes)) == 0)
-            goto errCleanUp;
+            return 0;
         if ((data = LockResource(hGlob)) == NULL) {
             FreeResource(hGlob);
-            goto errCleanUp;
+            return 0;
         }
         FreeResource(hGlob);
     } else
@@ -346,7 +357,7 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
                 wps->pszSound = L"SystemStart";
             else if (wps->pszSound == (LPCWSTR)SND_ALIAS_SYSTEMWELCOME)
                 wps->pszSound = L"SystemWelcome";
-            else goto errCleanUp;
+            else return 0;
         }
         hmmio = get_mmioFromProfile(wps->fdwSound, wps->pszSound);
         if (!hmmio)
@@ -369,6 +380,27 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
             }
         }
     }
+    return hmmio;
+}
+
+static DWORD WINAPI proc_PlaySound(LPVOID arg)
+{
+    WINE_PLAYSOUND*     wps = arg;
+    BOOL		bRet = FALSE;
+    HMMIO		hmmio = wps->hmmio;
+    MMCKINFO		ckMainRIFF;
+    MMCKINFO        	mmckInfo;
+    LPWAVEFORMATEX      lpWaveFormat = NULL;
+    HWAVEOUT		hWave = 0;
+    LPWAVEHDR		waveHdr = NULL;
+    INT			count, bufsize, left, index;
+    struct playsound_data	s;
+#ifndef __LIBERNT__
+    LONG                r;
+#endif
+
+    s.hEvent = 0;
+
     if (hmmio == 0) goto errCleanUp;
 
     if (mmioDescend(hmmio, &ckMainRIFF, NULL, 0))
@@ -524,6 +556,13 @@ static BOOL MULTIMEDIA_PlaySound(const void* pszSound, HMODULE hmod, DWORD fdwSo
     {
         if (!(wps = PlaySound_Alloc(pszSound, hmod, fdwSound, bUnicode)))
             return FALSE;
+
+        /* The player thread does not impersonate the caller */
+        if (!(wps->hmmio = PlaySound_Open(wps)))
+        {
+            PlaySound_Delete(wps);
+            return FALSE;
+        }
     }
 
     EnterCriticalSection(&WINMM_cs);
@@ -564,6 +603,7 @@ static BOOL MULTIMEDIA_PlaySound(const void* pszSound, HMODULE hmod, DWORD fdwSo
     else return proc_PlaySound(wps);
 
     /* error cases */
+    mmioClose(wps->hmmio, 0);
     PlaySound_Free(wps);
     return FALSE;
 }

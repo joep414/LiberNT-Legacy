@@ -50,3 +50,14 @@ target_compile_options(winmm_midimap_running PRIVATE -std=gnu11 -Wall -g -O1 -fs
 target_link_options(winmm_midimap_running PRIVATE -fsanitize=address,undefined)
 add_test(NAME winmm.midimap_running COMMAND winmm_midimap_running)
 set_tests_properties(winmm.midimap_running PROPERTIES TIMEOUT 20)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/winmm_playsound_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/winmm/playsound.c
+    FROM "typedef struct tagWINE_PLAYSOUND")
+add_executable(winmm_playsound_scheme t_playsound_scheme.c ${CMAKE_CURRENT_BINARY_DIR}/winmm_playsound_code.h)
+target_include_directories(winmm_playsound_scheme PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(winmm_playsound_scheme PRIVATE -std=gnu11 -Wall -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
+target_link_options(winmm_playsound_scheme PRIVATE -fsanitize=address,undefined)
+add_test(NAME winmm.playsound_scheme COMMAND winmm_playsound_scheme)
+set_tests_properties(winmm.playsound_scheme PROPERTIES TIMEOUT 20)
+

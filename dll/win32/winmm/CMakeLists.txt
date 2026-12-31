@@ -32,8 +32,8 @@ endif()
 
 set_module_type(winmm win32dll)
 target_link_libraries(winmm wine uuid ${PSEH_LIB} oldnames)
-add_importlibs(winmm userenv advapi32 user32 ole32 msacm32 msvcrt kernel32 ntdll)
-add_delay_importlibs(winmm dinput8)
+add_importlibs(winmm advapi32 user32 ole32 msacm32 msvcrt kernel32 ntdll)
+add_delay_importlibs(winmm dinput8 userenv)
 add_pch(winmm winemm.h SOURCE)
 add_cd_file(TARGET winmm DESTINATION libernt/system32 FOR all)
 
