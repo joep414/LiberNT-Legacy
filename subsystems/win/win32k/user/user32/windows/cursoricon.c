@@ -799,7 +799,7 @@ static void stretch_blt_icon(HDC hdc_dst, int dst_width, int dst_height, HBITMAP
         info->bmiHeader.biWidth = bm.bmWidth;
         info->bmiHeader.biHeight = bm.bmHeight;
         info->bmiHeader.biPlanes = GetDeviceCaps( hdc_dst, PLANES );
-        info->bmiHeader.biBitCount = GetDeviceCaps( hdc_dst, BITSPIXEL );
+        info->bmiHeader.biBitCount = bm.bmBitsPixel == 32 ? 32 : GetDeviceCaps( hdc_dst, BITSPIXEL );
         info->bmiHeader.biCompression = BI_RGB;
         info->bmiHeader.biSizeImage = get_dib_image_size( bm.bmWidth, bm.bmHeight, info->bmiHeader.biBitCount );
         info->bmiHeader.biXPelsPerMeter = 0;
@@ -836,6 +836,49 @@ static BOOL bmi_has_alpha( const BITMAPINFO *info, const void *bits )
     for (i = 0; i < info->bmiHeader.biWidth * abs(info->bmiHeader.biHeight); i++, ptr += 4)
         if ((has_alpha = (ptr[3] != 0))) break;
     return has_alpha;
+}
+
+/***********************************************************************
+ *          create_icon_color_bitmap
+ *
+ * Create the color bitmap of an icon in the format of the screen, or with 32 bpp when the source has an alpha channel.
+ */
+static
+HBITMAP
+create_icon_color_bitmap(
+    _In_ HDC hdcScreen,
+    _In_ HBITMAP source,
+    _In_ LONG width,
+    _In_ LONG height)
+{
+    BITMAPINFO info = { { 0 } };
+    BOOL has_alpha;
+    BITMAP bm;
+    void *bits;
+
+    if (!GetObjectW( source, sizeof(bm), &bm ))
+        return NULL;
+    if (bm.bmBitsPixel != 32 || GetDeviceCaps( hdcScreen, BITSPIXEL ) == 32)
+        return CreateCompatibleBitmap( hdcScreen, width, height );
+
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = bm.bmWidth;
+    info.bmiHeader.biHeight = bm.bmHeight;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    bits = HeapAlloc( GetProcessHeap(), 0, get_dib_image_size( bm.bmWidth, bm.bmHeight, 32 ) );
+    if (!bits)
+        return NULL;
+    has_alpha = GetDIBits( hdcScreen, source, 0, bm.bmHeight, bits, &info, DIB_RGB_COLORS ) && bmi_has_alpha( &info, bits );
+    HeapFree( GetProcessHeap(), 0, bits );
+    if (!has_alpha)
+        return CreateCompatibleBitmap( hdcScreen, width, height );
+
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = height;
+    info.bmiHeader.biSizeImage = 0;
+    return CreateDIBitmap( hdcScreen, NULL, 2, NULL, &info, DIB_RGB_COLORS );
 }
 
 /***********************************************************************
@@ -1511,7 +1554,7 @@ static BOOL CURSORICON_GetCursorDataFromIconInfo(
             DeleteDC(hdcScreen);
             return FALSE;
         }
-        pCursorData->hbmColor = CreateCompatibleBitmap(hdcScreen, bm.bmWidth, bm.bmHeight);
+        pCursorData->hbmColor = create_icon_color_bitmap(hdcScreen, pIconInfo->hbmColor, bm.bmWidth, bm.bmHeight);
         DeleteDC(hdcScreen);
         if (!pCursorData->hbmColor)
         {

@@ -20,6 +20,7 @@ extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
+extern void func_ImageListIconAlpha(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewDoubleBuffer(void);
 extern void func_ListViewEmptyMarkup(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
+    { "ImageListIconAlpha", func_ImageListIconAlpha },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewDoubleBuffer", func_ListViewDoubleBuffer },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },

@@ -18,6 +18,7 @@ list(APPEND SOURCE
     EditImeContext.c
     EditMirroring.c
     imagelist.c
+    ImageListIconAlpha.c
     ListViewActivate.c
     ListViewDoubleBuffer.c
     ListViewEmptyMarkup.c

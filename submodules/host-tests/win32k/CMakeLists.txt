@@ -14,6 +14,16 @@ host_c_test(NAME win32k.firmware_mode SOURCE t_firmware_mode.c COMPONENT win32k)
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/icon_alpha_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/include/ntuser.h
+    BLOCKS "typedef struct tagCURSORDATA" "} CURSORDATA,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/icon_alpha_code.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/user32/windows/cursoricon.c
+    BLOCKS "static const WCHAR DISPLAYW" "static const WCHAR DISPLAYW"
+    FUNCTIONS get_dib_image_size DIB_GetBitmapInfo stretch_blt_icon bmi_has_alpha create_alpha_bitmap create_icon_color_bitmap?
+              CURSORICON_GetCursorDataFromIconInfo)
+host_c_test(NAME win32k.icon_alpha_depth SOURCE t_icon_alpha_depth.c
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/icon_alpha_types.h ${CMAKE_CURRENT_BINARY_DIR}/icon_alpha_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE)
 host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win32k
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
                     ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c

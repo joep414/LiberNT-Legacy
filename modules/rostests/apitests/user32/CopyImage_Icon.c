@@ -8,7 +8,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 
-START_TEST(CopyImage_Icon)
+static void test_generated_icons(void)
 {
     static const struct { int width, height; UINT flags; } cases[] =
     {
@@ -121,4 +121,24 @@ START_TEST(CopyImage_Icon)
 done:
     DeleteObject(color);
     DeleteDC(dc);
+}
+
+START_TEST(CopyImage_Icon)
+{
+    DEVMODEW mode = { .dmSize = sizeof(mode) };
+
+    test_generated_icons();
+
+    if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode) || mode.dmBitsPerPel == 16)
+        return;
+    mode.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
+    mode.dmBitsPerPel = 16;
+    if (ChangeDisplaySettingsExW(NULL, &mode, NULL, 0, NULL) != DISP_CHANGE_SUCCESSFUL)
+    {
+        skip("No 16 bpp mode\n");
+        return;
+    }
+    trace("16 bpp\n");
+    test_generated_icons();
+    ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
 }
