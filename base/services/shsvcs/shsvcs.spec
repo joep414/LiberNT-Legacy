@@ -10,7 +10,7 @@
 @ stdcall -private DllUnregisterServer()
 @ stdcall -stub HardwareDetectionServiceMain(long ptr)
 @ stdcall ThemeServiceMain(long ptr)
-@ stdcall -stub CreateHardwareEventMoniker(ptr ptr ptr)
+@ stdcall CreateHardwareEventMoniker(ptr wstr ptr)
 @ stdcall -private DllCanUnloadNow()
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stdcall -stub FUSCompatibilityEntryW(long long wstr long)

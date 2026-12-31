@@ -11,5 +11,6 @@ add_library(shsvcs MODULE
 
 set_module_type(shsvcs win32dll UNICODE)
 target_link_libraries(shsvcs wine)
+add_delay_importlibs(shsvcs ole32)
 add_importlibs(shsvcs uxtheme advapi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET shsvcs DESTINATION libernt/system32 FOR all)
