@@ -3,6 +3,7 @@
 
 extern void func_activation(void);
 extern void func_attrib(void);
+extern void func_badprogram(void);
 extern void func_block(void);
 extern void func_break(void);
 extern void func_cd(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
 {
     { "activation", func_activation },
     { "attrib", func_attrib },
+    { "badprogram", func_badprogram },
     { "block", func_block },
     { "break", func_break },
     { "cd", func_cd },

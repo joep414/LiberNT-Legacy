@@ -543,6 +543,27 @@ START_TEST(break)
         DoTestEntry(&entries[i]);
 }
 
+/* A program that cannot run gives a message with its name, and its error is the exit code */
+START_TEST(badprogram)
+{
+    static const BYTE code[] = { 0xB8, 0x2A, 0x4C, 0xCD, 0x21 };
+    CHAR path[MAX_PATH], command[MAX_PATH + 40];
+    TEST_ENTRY entry = { __LINE__, ERROR_BAD_EXE_FORMAT, command, FALSE, TRUE, NULL, "badprog.com" };
+    DWORD written;
+    HANDLE file;
+
+    GetTempPathA(ARRAYSIZE(path) - 12, path);
+    strcat(path, "badprog.com");
+    file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileA failed with %lu\n", GetLastError());
+    WriteFile(file, code, sizeof(code), &written, NULL);
+    CloseHandle(file);
+
+    sprintf(command, "cmd /d /c \"%s\"", path);
+    DoTestEntry(&entry);
+    DeleteFileA(path);
+}
+
 START_TEST(cd)
 {
     SIZE_T i;

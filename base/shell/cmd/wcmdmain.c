@@ -2145,6 +2145,19 @@ static void init_msvcrt_io_block(STARTUPINFOW* st)
     }
 }
 
+#ifdef __LIBERNT__
+static void print_start_error(const WCHAR *file, DWORD error)
+{
+    DWORD_PTR args[] = { (DWORD_PTR)file };
+    WCHAR *message;
+
+    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ARGUMENT_ARRAY,
+                        NULL, error, 0, (WCHAR *)&message, 0, (va_list *)args)) return;
+    WCMD_output_unbuffered(message, -1, GetStdHandle(STD_ERROR_HANDLE));
+    LocalFree(message);
+}
+#endif
+
 /* Attempt to open a file at a known path. */
 static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdline, HANDLE *handle, BOOL *cui_subsystem)
 {
@@ -2207,6 +2220,9 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
         else
         {
             errorlevel = GetLastError();
+#ifdef __LIBERNT__
+            print_start_error(file, errorlevel);
+#endif
             return ERROR_INVALID_FUNCTION;
         }
     }
