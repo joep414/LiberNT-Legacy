@@ -54,6 +54,7 @@ list(APPEND SOURCE
     misc/winhelp.c
     misc/winsta.c
     misc/wallpaper.c
+    misc/wallpaperdither.c
     misc/wallpaperfit.c
     windows/accel.c
     windows/caret.c

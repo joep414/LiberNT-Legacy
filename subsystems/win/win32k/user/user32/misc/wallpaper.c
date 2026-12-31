@@ -10,6 +10,7 @@
 #include <gdiplus.h>
 #include <strsafe.h>
 #include "wallpaperfit.h"
+#include "wallpaperdither.h"
 
 static const WCHAR PersonalizationKey[] = L"Software\\LiberNT\\Personalization";
 static const WCHAR TranscodedSourceValue[] = L"TranscodedWallpaperSource";
@@ -169,9 +170,18 @@ HBITMAP
 UserCreateWallpaperBitmap(
     _In_ const BitmapData* Data)
 {
-    BITMAPINFO Info = { { 0 } };
+    struct
+    {
+        BITMAPINFOHEADER bmiHeader;
+        RGBQUAD bmiColors[256];
+    } Info = { { 0 } };
+    PALETTEENTRY Palette[256];
+    LONG Stride = (Data->Width + 3) & ~3;
+    const VOID* Bits = Data->Scan0;
+    BYTE* Dithered = NULL;
     HBITMAP Bitmap;
     HDC Dc;
+    UINT i;
 
     Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
     Info.bmiHeader.biWidth = Data->Width;
@@ -183,9 +193,45 @@ UserCreateWallpaperBitmap(
     Dc = GetDC(NULL);
     if (!Dc)
         return NULL;
-    Bitmap = CreateDIBitmap(Dc, &Info.bmiHeader, CBM_INIT, Data->Scan0, &Info, DIB_RGB_COLORS);
+
+    /* GDI only takes the nearest color for each pixel, which shifts the tones on a screen of 256 colors */
+    if ((GetDeviceCaps(Dc, RASTERCAPS) & RC_PALETTE) &&
+        GetSystemPaletteEntries(Dc, 0, ARRAYSIZE(Palette), Palette) == ARRAYSIZE(Palette))
+    {
+        Dithered = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Stride * Data->Height);
+        if (Dithered &&
+            UserDitherWallpaper(Data->Scan0, Data->Stride, Data->Width, Data->Height, Palette, Dithered, Stride))
+        {
+            Info.bmiHeader.biBitCount = 8;
+            for (i = 0; i < ARRAYSIZE(Palette); i++)
+            {
+                Info.bmiColors[i].rgbRed = Palette[i].peRed;
+                Info.bmiColors[i].rgbGreen = Palette[i].peGreen;
+                Info.bmiColors[i].rgbBlue = Palette[i].peBlue;
+            }
+            Bits = Dithered;
+        }
+    }
+
+    Bitmap = CreateDIBitmap(Dc, &Info.bmiHeader, CBM_INIT, Bits, (const BITMAPINFO*)&Info, DIB_RGB_COLORS);
     ReleaseDC(NULL, Dc);
+    if (Dithered)
+        HeapFree(GetProcessHeap(), 0, Dithered);
     return Bitmap;
+}
+
+static
+BOOL
+UserScreenHasPalette(VOID)
+{
+    HDC Dc = GetDC(NULL);
+    BOOL Ret;
+
+    if (!Dc)
+        return FALSE;
+    Ret = (GetDeviceCaps(Dc, RASTERCAPS) & RC_PALETTE) != 0;
+    ReleaseDC(NULL, Dc);
+    return Ret;
 }
 
 static
@@ -329,7 +375,7 @@ UserLoadWallpaperBitmap(
     UINT Width, Height;
     SIZE Size, Target;
     RECT Part;
-    BOOL IsBitmap, Reduce;
+    BOOL IsBitmap, Reduce, Decode;
 
     *Loadable = TRUE;
     if (!*Source)
@@ -348,7 +394,10 @@ UserLoadWallpaperBitmap(
     {
         *Loadable = IsBitmap;
     }
-    if (IsBitmap && (!Size.cx || !UserFitWallpaperToMonitors(Size, &Part, &Target)))
+
+    /* win32k loads a bitmap file itself unless the picture has to be reduced in size or in colors */
+    Decode = !IsBitmap || UserScreenHasPalette();
+    if (IsBitmap && (!Size.cx || (!Decode && !UserFitWallpaperToMonitors(Size, &Part, &Target))))
         return NULL;
 
     Gdiplus = LoadLibraryW(L"gdiplus.dll");
@@ -387,7 +436,7 @@ UserLoadWallpaperBitmap(
                         UnlockBits(Image, &Data);
                     }
                 }
-                if (!Bitmap && !IsBitmap)
+                if (!Bitmap && Decode)
                 {
                     Rect.X = 0;
                     Rect.Y = 0;
