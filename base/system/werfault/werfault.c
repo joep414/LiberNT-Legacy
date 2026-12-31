@@ -19,6 +19,7 @@
 #include <strsafe.h>
 #include <errorrep.h>
 #include <werapi.h>
+#include <mmsystem.h>
 #define NTOS_MODE_USER
 #include <ndk/psfuncs.h>
 #include <ndk/rtlfuncs.h>
@@ -566,6 +567,7 @@ WerpPromptCrash(
         return FALSE;
     }
 
+    PlaySoundW(L"AppGPFault", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
     return MessageBoxW(NULL, Text, Name,
                        MB_YESNO | MB_ICONERROR | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
 }

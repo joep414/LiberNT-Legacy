@@ -113,6 +113,7 @@ option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_DMUSIC "Build native DirectMusic tests" ON)
 option(HOST_TEST_MSI "Build native installer database tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
+option(HOST_TEST_EVENTSOUNDS "Build native event sound tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_JXR "Build native JPEG XR decoder tests" ON)
 option(HOST_TEST_XINPUT "Build native XInput controller tests" ON)
@@ -788,6 +789,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
     add_subdirectory(winmm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_EVENTSOUNDS)
+    add_subdirectory(eventsounds)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_COMCTL32)

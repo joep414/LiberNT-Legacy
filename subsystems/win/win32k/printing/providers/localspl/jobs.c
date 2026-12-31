@@ -306,6 +306,9 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         goto Cleanup;
     }
 
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, TRUE, &pJob->hUserToken))
+        pJob->hUserToken = NULL;
+
     // FIXME: For now, pwszNotifyName equals pwszUserName.
     pJob->pwszNotifyName = AllocSplStr(pJob->pwszUserName);
 
@@ -363,7 +366,11 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 
 Cleanup:
     if (pJob)
+    {
+        if (pJob->hUserToken)
+            CloseHandle(pJob->hUserToken);
         DllFreeSplMem(pJob);
+    }
 
     if (pwszMachineName)
         RpcStringFreeW(&pwszMachineName);
@@ -974,6 +981,30 @@ Cleanup:
     return dwErrorCode;
 }
 
+static void
+_PlayCompletionSound(PLOCAL_JOB pJob)
+{
+    HANDLE hCallerToken;
+
+    if (!pJob->hUserToken ||
+        (pJob->dwStatus & (JOB_STATUS_DELETING | JOB_STATUS_ERROR | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT)))
+    {
+        return;
+    }
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE, TRUE, &hCallerToken))
+        hCallerToken = NULL;
+
+    if (ImpersonateLoggedOnUser(pJob->hUserToken))
+    {
+        PlaySoundW(L"PrintComplete", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+        SetThreadToken(NULL, hCallerToken);
+    }
+
+    if (hCallerToken)
+        CloseHandle(hCallerToken);
+}
+
 BOOL WINAPI
 LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command)
 {
@@ -1035,6 +1066,7 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             if (pJob->hPrintProcessor)
                 pJob->pPrintProcessor->pfnControlPrintProcessor(pJob->hPrintProcessor, JOB_CONTROL_CANCEL);
 
+            _PlayCompletionSound(pJob);
             FreeJob(pJob);
 
             // TODO: All open handles associated with the job need to be invalidated.
@@ -1554,6 +1586,9 @@ FreeJob(PLOCAL_JOB pJob)
 
     if (pJob->pwszStatus)
         DllFreeSplStr(pJob->pwszStatus);
+
+    if (pJob->hUserToken)
+        CloseHandle(pJob->hUserToken);
 
     // Finally free the job structure itself.
     DllFreeSplMem(pJob);

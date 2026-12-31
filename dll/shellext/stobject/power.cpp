@@ -15,6 +15,7 @@
 #include <powrprof.h>
 #include <windows.h>
 #include <batclass.h>
+#include <mmsystem.h>
 
 int br_icons[5] = { IDI_BATTCAP0, IDI_BATTCAP1, IDI_BATTCAP2, IDI_BATTCAP3, IDI_BATTCAP4 }; // battery mode icons.
 int bc_icons[5] = { IDI_BATTCHA0, IDI_BATTCHA1, IDI_BATTCHA2, IDI_BATTCHA3, IDI_BATTCHA4 }; // charging mode icons.
@@ -64,6 +65,40 @@ static UINT Quantize(BYTE p)
         return 4;
 }
 
+static PCWSTR
+Power_GetAlarmSound(
+    _In_ const SYSTEM_POWER_STATUS *Status)
+{
+    static BYTE LastPercent = BATTERY_PERCENTAGE_UNKNOWN;
+    static UINT LastAlarm = 0;
+    GLOBAL_POWER_POLICY Policy;
+    const SYSTEM_POWER_LEVEL *Level = Policy.user.DischargePolicy;
+    UINT Alarm = 0;
+
+    if (Status->ACLineStatus == AC_LINE_ONLINE || (Status->BatteryFlag & BATTERY_FLAG_NO_BATTERY))
+    {
+        LastPercent = BATTERY_PERCENTAGE_UNKNOWN;
+        LastAlarm = 0;
+        return NULL;
+    }
+    if (Status->ACLineStatus != AC_LINE_OFFLINE || Status->BatteryLifePercent == BATTERY_PERCENTAGE_UNKNOWN ||
+        Status->BatteryLifePercent == LastPercent || !GetCurrentPowerPolicies(&Policy, NULL))
+    {
+        return NULL;
+    }
+
+    LastPercent = Status->BatteryLifePercent;
+    if (Level[DISCHARGE_POLICY_CRITICAL].Enable && LastPercent <= Level[DISCHARGE_POLICY_CRITICAL].BatteryLevel)
+        Alarm = 2;
+    else if (Level[DISCHARGE_POLICY_LOW].Enable && LastPercent <= Level[DISCHARGE_POLICY_LOW].BatteryLevel)
+        Alarm = 1;
+    if (Alarm <= LastAlarm)
+        return NULL;
+
+    LastAlarm = Alarm;
+    return Alarm == 2 ? L"CriticalBatteryAlarm" : L"LowBatteryAlarm";
+}
+
 /*++
 * @name DynamicLoadIcon
 *
@@ -80,6 +115,7 @@ static HICON DynamicLoadIcon(HINSTANCE hinst)
 {
     SYSTEM_POWER_STATUS PowerStatus;
     HICON hBatIcon;
+    PCWSTR pszSound;
     UINT uiHour, uiMin;
     UINT index = -1;
 
@@ -91,6 +127,10 @@ static HICON DynamicLoadIcon(HINSTANCE hinst)
         g_strTooltip.LoadStringW(IDS_PWR_UNKNOWN_REMAINING);
         return hBatIcon;
     }
+
+    pszSound = Power_GetAlarmSound(&PowerStatus);
+    if (pszSound)
+        PlaySoundW(pszSound, NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
 
     if (((PowerStatus.BatteryFlag & BATTERY_FLAG_NO_BATTERY) == 0) &&
         (PowerStatus.BatteryLifePercent == BATTERY_PERCENTAGE_UNKNOWN))

@@ -22,6 +22,7 @@
 #include "precomp.h"
 #include "trayiconalpha.h"
 #include <ime/indicml.h>
+#include <mmsystem.h>
 
 #define BALLOON_MAXWIDTH 340
 
@@ -992,6 +993,12 @@ void CBalloonQueue::SetTimer(int length)
     m_timer = ::SetTimer(m_hwndParent, BalloonsTimerId, length, NULL);
 }
 
+static VOID PlayBalloonSound(DWORD dwInfoFlags)
+{
+    if (!(dwInfoFlags & NIIF_NOSOUND))
+        PlaySoundW(L"SystemNotification", NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+}
+
 void CBalloonQueue::BalloonApp(InternalIconData * notifyItem, PWSTR szApp, int cchApp)
 {
     WCHAR szPath[MAX_PATH];
@@ -1038,6 +1045,7 @@ bool CBalloonQueue::ShowPlasma(InternalIconData * notifyItem)
     if (m_toolbar->IsModern())
         TrayNotifications_Add(notifyItem->hWnd, notifyItem->uID, szApp, notifyItem->szInfoTitle, notifyItem->szInfo,
                               notifyItem->hIcon);
+    PlayBalloonSound(notifyItem->dwInfoFlags);
     m_toolbar->SendNotifyCallback(notifyItem, NIN_BALLOONSHOW);
     return true;
 }
@@ -1046,7 +1054,7 @@ void CBalloonQueue::Show(Info& info)
 {
     TRACE("ShowBalloonTip called for flags=%x text=%ws; title=%ws\n", info.uIcon, info.szInfo, info.szInfoTitle);
 
-    // TODO: NIF_REALTIME, NIIF_NOSOUND, other Vista+ flags
+    // TODO: NIF_REALTIME, other Vista+ flags
 
     m_current = info.pSource;
     RECT rc;
@@ -1102,6 +1110,7 @@ void CBalloonQueue::Show(Info& info)
 
     SetTimer(timeout);
 
+    PlayBalloonSound(m_current->dwInfoFlags);
     m_toolbar->SendNotifyCallback(m_current, NIN_BALLOONSHOW);
 }
 

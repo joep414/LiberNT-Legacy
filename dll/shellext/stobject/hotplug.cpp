@@ -16,22 +16,161 @@
 #include <initguid.h>
 #include <devpkey.h>
 #include <ntddstor.h>
+#include <usbiodef.h>
+#include <mmsystem.h>
 
 CSimpleArray<DEVINST> g_devList;
 CString g_strHotplugTooltip;
 static HICON g_hIconHotplug = NULL;
 static CString g_strMenuSel;
 
+typedef enum _HOTPLUG_STATE
+{
+    HotplugPending,
+    HotplugWorking,
+    HotplugFailed,
+    HotplugGone
+} HOTPLUG_STATE;
+
+typedef struct _HOTPLUG_DEVICE
+{
+    DEVINST DevInst;
+    HOTPLUG_STATE OldState;
+    HOTPLUG_STATE State;
+    BOOL bPresent;
+    BOOL bPart;
+} HOTPLUG_DEVICE;
+
+static CSimpleArray<HOTPLUG_DEVICE> g_RemovableDevices;
+
+static HOTPLUG_STATE
+HotplugGetState(
+    _In_ ULONG Status,
+    _In_ ULONG Problem)
+{
+    if (!(Status & DN_HAS_PROBLEM))
+        return (Status & DN_STARTED) ? HotplugWorking : HotplugPending;
+
+    switch (Problem)
+    {
+        case CM_PROB_NOT_CONFIGURED:
+        case CM_PROB_REINSTALL:
+        case CM_PROB_NEED_RESTART:
+            return HotplugPending;
+        case CM_PROB_DISABLED:
+        case CM_PROB_WILL_BE_REMOVED:
+        case CM_PROB_DEVICE_NOT_THERE:
+        case CM_PROB_PHANTOM:
+        case CM_PROB_HELD_FOR_EJECT:
+            return HotplugGone;
+        default:
+            return HotplugFailed;
+    }
+}
+
+static BOOL
+HotplugIsPartOfParent(
+    _In_ DEVINST DevInst)
+{
+    WCHAR DeviceId[MAX_DEVICE_ID_LEN + 1];
+    ULONG Status = 0, Problem = 0, Length = 0;
+    DEVINST Parent;
+
+    if (CM_Get_Parent(&Parent, DevInst, 0) != CR_SUCCESS ||
+        CM_Get_DevNode_Status(&Status, &Problem, Parent, 0) != CR_SUCCESS ||
+        !(Status & DN_REMOVABLE) ||
+        CM_Get_Device_IDW(Parent, DeviceId, _countof(DeviceId), 0) != CR_SUCCESS)
+    {
+        return FALSE;
+    }
+
+    return CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)&GUID_DEVINTERFACE_USB_HUB, DeviceId,
+                                              CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || Length <= 1;
+}
+
+static VOID
+HotplugTrackDevice(
+    _In_ DEVINST DevInst,
+    _In_ ULONG Status,
+    _In_ ULONG Problem)
+{
+    HOTPLUG_DEVICE Device = { DevInst, HotplugPending, HotplugPending, TRUE, FALSE };
+    HOTPLUG_STATE State = HotplugGetState(Status, Problem);
+    int Index;
+
+    if (!(Status & DN_REMOVABLE))
+        return;
+
+    for (Index = 0; Index < g_RemovableDevices.GetSize(); Index++)
+    {
+        if (g_RemovableDevices[Index].DevInst == DevInst)
+            break;
+    }
+    if (Index == g_RemovableDevices.GetSize())
+    {
+        Device.bPart = HotplugIsPartOfParent(DevInst);
+        if (!g_RemovableDevices.Add(Device))
+            return;
+    }
+
+    g_RemovableDevices[Index].bPresent = TRUE;
+    if (State != HotplugPending)
+        g_RemovableDevices[Index].State = State;
+}
+
+static PCWSTR
+HotplugFinishScan(
+    _In_ BOOL bFirstScan)
+{
+    BOOL bConnected = FALSE, bFailed = FALSE, bDisconnected = FALSE;
+
+    for (int Index = g_RemovableDevices.GetSize() - 1; Index >= 0; Index--)
+    {
+        HOTPLUG_DEVICE &Device = g_RemovableDevices[Index];
+
+        if (!Device.bPresent)
+            Device.State = HotplugGone;
+        else if (bFirstScan && Device.State == HotplugPending)
+            Device.State = HotplugWorking;
+
+        if (Device.State != Device.OldState)
+        {
+            if (Device.State == HotplugFailed)
+                bFailed = TRUE;
+            else if (Device.State == HotplugWorking && !Device.bPart)
+                bConnected = TRUE;
+            else if (Device.OldState != HotplugPending && !Device.bPart)
+                bDisconnected = TRUE;
+        }
+
+        if (!Device.bPresent)
+        {
+            g_RemovableDevices.RemoveAt(Index);
+            continue;
+        }
+        Device.OldState = Device.State;
+        Device.bPresent = FALSE;
+    }
+
+    if (bFirstScan)
+        return NULL;
+    if (bFailed)
+        return L"DeviceFail";
+    if (bConnected)
+        return L"DeviceConnect";
+    return bDisconnected ? L"DeviceDisconnect" : NULL;
+}
+
 static BOOL
 HotplugRequiresSafeRemoval(
-    _In_ DEVINST DevInst)
+    _In_ DEVINST DevInst,
+    _In_ ULONG Problem)
 {
     DEVPROP_BOOLEAN Required = DEVPROP_FALSE;
     DEVPROPTYPE Type = DEVPROP_TYPE_EMPTY;
     ULONG Size = sizeof(Required);
-    ULONG Status = 0, Problem = 0;
 
-    if (CM_Get_DevNode_Status(&Status, &Problem, DevInst, 0) != CR_SUCCESS || Problem != 0)
+    if (Problem != 0)
         return FALSE;
     if (CM_Get_DevNode_PropertyW(DevInst, &DEVPKEY_Device_SafeRemovalRequired, &Type, (PBYTE)&Required, &Size, 0) != CR_SUCCESS)
         return FALSE;
@@ -152,10 +291,13 @@ HotplugGetDisplayName(
 * @param devList
 *        List of device instances, representing the currently attached devices.
 *
+* @param bFirstScan
+*        TRUE if the devices found are not news to the user, so no sound is played for them.
+*
 * @return The error code.
 *
 *--*/
-HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList)
+HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList, BOOL bFirstScan)
 {
     devList.RemoveAll(); // Clear current devList
     HDEVINFO hdev = SetupDiGetClassDevs(NULL, NULL, 0, DIGCF_ALLCLASSES | DIGCF_PRESENT);
@@ -164,20 +306,29 @@ HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList)
     SP_DEVINFO_DATA did = { 0 };
     did.cbSize = sizeof(did);
 
+    ULONG Status, Problem;
+
     // Enumerate all the attached devices.
     for (int idev = 0; SetupDiEnumDeviceInfo(hdev, idev, &did); idev++)
     {
-        if (HotplugRequiresSafeRemoval(did.DevInst))
+        Status = Problem = 0;
+        if (CM_Get_DevNode_Status(&Status, &Problem, did.DevInst, 0) != CR_SUCCESS)
+            continue;
+        HotplugTrackDevice(did.DevInst, Status, Problem);
+        if (HotplugRequiresSafeRemoval(did.DevInst, Problem))
             devList.Add(did.DevInst);
     }
     SetupDiDestroyDeviceInfoList(hdev);
 
+    HRESULT hr = S_OK;
     if (NO_ERROR != GetLastError() && ERROR_NO_MORE_ITEMS != GetLastError())
-    {
-        return E_UNEXPECTED;
-    }
+        hr = E_UNEXPECTED;
 
-    return S_OK;
+    PCWSTR pszSound = HotplugFinishScan(bFirstScan);
+    if (pszSound)
+        PlaySoundW(pszSound, NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Hotplug_Init(_In_ CSysTray * pSysTray)
@@ -187,7 +338,7 @@ HRESULT STDMETHODCALLTYPE Hotplug_Init(_In_ CSysTray * pSysTray)
     g_hIconHotplug = StoLoadTrayIcon(g_hInstance, IDI_HOTPLUG_OK);
     g_strHotplugTooltip.LoadStringW(IDS_HOTPLUG_REMOVE_1);
 
-    EnumHotpluggedDevices(g_devList);
+    EnumHotpluggedDevices(g_devList, TRUE);
 
     if (g_devList.GetSize() > 0)
         return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip);
@@ -299,7 +450,7 @@ HotplugDeviceTimer(
 {
     TRACE("HotplugDeviceTimer()\n");
 
-    EnumHotpluggedDevices(g_devList);
+    EnumHotpluggedDevices(g_devList, FALSE);
 
     if (g_devList.GetSize() > 0 || HotplugEjectBalloonShown())
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip);

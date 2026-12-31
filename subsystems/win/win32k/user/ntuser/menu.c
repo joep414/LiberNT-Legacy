@@ -4011,6 +4011,7 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
     co_IntUpdateWindows(pWnd, RDW_ALLCHILDREN, FALSE);
 
     IntNotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, pWnd, OBJID_CLIENT, CHILDID_SELF, 0);
+    IntPlayEventSound(EVENT_SOUND_MENUPOPUP);
     UserDerefObjectCo(pWnd);
 
     return TRUE;
@@ -4510,6 +4511,7 @@ static INT FASTCALL MENU_ExecFocusedItem(MTRACKER *pmt, PMENU Menu, UINT Flags)
   {
       if (!(Item->fState & (MF_GRAYED | MF_DISABLED)) && !(Item->fType & MF_SEPARATOR))
       {
+          IntPlayEventSound(EVENT_SOUND_MENUCOMMAND);
           /* If TPM_RETURNCMD is set you return the id, but
             do not send a message to the owner */
           UINT Index = Menu->iItem, Id = Item->wID;

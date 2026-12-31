@@ -68,6 +68,7 @@ extern LIST_ENTRY gWindowStationList;
 extern EX_PUSH_LOCK gWindowStationListLock;
 extern ULONG gulRemoteSessionId;
 
+VOID FASTCALL IntPlayEventSound(ULONG Event);
 BOOL FASTCALL IntRegisterSessionNotification(PWND Window, ULONG Flags);
 BOOL FASTCALL IntUnregisterSessionNotification(PWND Window, BOOL Destroying);
 BOOL FASTCALL IntNotifySessionChange(ULONG Event, ULONG SessionId);

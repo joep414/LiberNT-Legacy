@@ -2716,6 +2716,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
       if (IntIsTrayWindow(Window))
       {
          co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)UserHMGetHandle(Window), 0);
+         IntPlayEventSound(EVENT_SOUND_CLOSE);
       }
 
       IntUpdatePaintCountVisibility(Window, FALSE);
@@ -2746,6 +2747,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
          if (!UserIsDesktopWindow(Window))
          {
             co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)UserHMGetHandle(Window), 0);
+            IntPlayEventSound(EVENT_SOUND_OPEN);
             if (Window->head.pti->MessageQueue->spwndActive == Window)
                UpdateShellHook(Window);
          }
@@ -3664,13 +3666,28 @@ co_WinPosSendSizeMove(PWND Wnd, BOOL ForceRestored)
         IntEngWindowChanged(Wnd, WOC_RGN_CLIENT);
 }
 
+static VOID
+IntPlayStateSound(PWND Wnd, LONG OldStyle)
+{
+   if (!(OldStyle & WS_VISIBLE) || !UserIsDesktopWindow(Wnd->spwndParent))
+      return;
+   if (Wnd->style & WS_MINIMIZE)
+      IntPlayEventSound(EVENT_SOUND_MINIMIZE);
+   else if (OldStyle & WS_MINIMIZE)
+      IntPlayEventSound(EVENT_SOUND_RESTOREUP);
+   else if (Wnd->style & WS_MAXIMIZE)
+      IntPlayEventSound(EVENT_SOUND_MAXIMIZE);
+   else
+      IntPlayEventSound(EVENT_SOUND_RESTOREDOWN);
+}
+
 UINT FASTCALL
 co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
 {
    POINT Size;
    WINDOWPLACEMENT wpl;
    RECTL Departed;
-   LONG old_style;
+   LONG old_style, PreviousStyle;
    UINT SwpFlags = 0;
 
    ASSERT_REFS_CO(Wnd);
@@ -3683,6 +3700,7 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
       ERR("WinPosMinMaximize WH_CBT Call Hook return!\n");
       return SWP_NOSIZE | SWP_NOMOVE;
    }
+      PreviousStyle = Wnd->style;
       if (Wnd->style & WS_MINIMIZE)
       {
          switch (ShowFlag)
@@ -3848,6 +3866,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                }
             }
       }
+   if (SwpFlags & SWP_STATECHANGED)
+      IntPlayStateSound(Wnd, PreviousStyle);
    return SwpFlags;
 }
 

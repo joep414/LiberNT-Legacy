@@ -33,6 +33,9 @@ host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONE
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
 host_c_test(NAME win32k.boot_display_window SOURCE t_boot_display_window.c COMPONENT win32k)
+host_c_test(NAME win32k.window_sounds SOURCE t_window_sounds.c COMPONENT win32k
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/rect.c)
+host_c_test(NAME win32k.menu_sounds SOURCE t_menu_sounds.c COMPONENT win32k)
 host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
 host_c_test(NAME win32k.screen_dc_clip SOURCE t_screen_dc_clip.c COMPONENT win32k
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)

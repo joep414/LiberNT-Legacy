@@ -2621,6 +2621,13 @@ Leave:
     return Ret;
 }
 
+VOID FASTCALL
+IntPlayEventSound(ULONG Event)
+{
+    if (hwndSAS)
+        UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_PLAY_EVENT_SOUND, Event);
+}
+
 BOOL
 APIENTRY
 NtUserLockWorkStation(VOID)

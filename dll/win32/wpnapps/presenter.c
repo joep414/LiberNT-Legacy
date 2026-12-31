@@ -1158,6 +1158,18 @@ static BOOL system_dark_mode(void)
     return !value;
 }
 
+static BOOL sound_event_exists(const WCHAR *alias)
+{
+    WCHAR path[MAX_PATH];
+    HKEY key;
+
+    if (swprintf(path, ARRAYSIZE(path), L"AppEvents\\Schemes\\Apps\\.Default\\%ls", alias) < 0 ||
+        RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &key))
+        return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+
 static void play_audio(struct popup *popup)
 {
     const WCHAR *alias = L"Notification.Default";
@@ -1166,6 +1178,8 @@ static void play_audio(struct popup *popup)
         return;
     if (popup->audio && !wcsnicmp(popup->audio, L"ms-winsoundevent:", 17))
         alias = popup->audio + 17;
+    if (!sound_event_exists(alias))
+        alias = wcsicmp(alias, L"Notification.Mail") ? L"SystemNotification" : L"MailBeep";
     PlaySoundW(alias, NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
 }
 

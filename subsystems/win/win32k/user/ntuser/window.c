@@ -2968,6 +2968,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    if ((Window->style & WS_VISIBLE) && IntIsTrayWindow(Window))
    {
       co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
+      IntPlayEventSound(EVENT_SOUND_OPEN);
    }
 
    /* Initialize and show the window's scrollbars */

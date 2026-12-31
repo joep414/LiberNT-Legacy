@@ -22,6 +22,7 @@
 #include <winreg.h>
 #include <winspool.h>
 #include <winsplp.h>
+#include <mmsystem.h>
 #include <winddiui.h>
 #include <dsrole.h>
 #include <secext.h>
@@ -166,6 +167,7 @@ struct _LOCAL_JOB
     DWORD dwStatus;                             /** JOB_STATUS_* flags of the Job */
     PWSTR pwszMachineName;                      /** Name of the machine that submitted the Job (prepended with two backslashes) */
     PDEVMODEW pDevMode;                         /** Associated Device Mode to this Job */
+    HANDLE hUserToken;                          /** Optional; Token of the user that submitted the Job */
 };
 
 /**

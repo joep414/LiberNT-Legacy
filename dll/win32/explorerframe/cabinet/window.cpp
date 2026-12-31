@@ -20,6 +20,7 @@
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
+#include <mmsystem.h>
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -3433,6 +3434,8 @@ CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
         {
             if (!m_Tabs[i].NavigationPending)
                 SaveViewState(&m_Tabs[i]);
+            if (m_Tabs[i].Pidl)
+                PlaySoundW(L"Navigating", NULL, SND_ALIAS | SND_APPLICATION | SND_ASYNC | SND_NODEFAULT);
             ++m_Tabs[i].NavigationPending;
         }
     }

@@ -130,6 +130,18 @@ extern "C" {
 #define LN_START_SCREENSAVE   0xA
 #define LN_LOGOFF_CANCELED    0xB
 
+// LiberNT private; lParam is an EVENT_SOUND_* value. The lowest pending value that has a sound is played.
+#define LN_PLAY_EVENT_SOUND     0x100
+#define EVENT_SOUND_MINIMIZE    0
+#define EVENT_SOUND_MAXIMIZE    1
+#define EVENT_SOUND_RESTOREUP   2
+#define EVENT_SOUND_RESTOREDOWN 3
+#define EVENT_SOUND_OPEN        4
+#define EVENT_SOUND_CLOSE       5
+#define EVENT_SOUND_MENUCOMMAND 6
+#define EVENT_SOUND_MENUPOPUP   7
+#define EVENT_SOUND_COUNT       8
+
 //
 // Undocumented flags for ExitWindowsEx
 //

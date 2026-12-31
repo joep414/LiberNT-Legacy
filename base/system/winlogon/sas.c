@@ -55,6 +55,10 @@ typedef struct tagLOGON_SOUND_DATA
     BOOL IsStartup;
 } LOGON_SOUND_DATA, *PLOGON_SOUND_DATA;
 
+static LONG LogonSoundPlaying;
+static ULONG PendingEventSounds;
+static BOOL MessageSoundPlayed;
+
 /* FUNCTIONS ****************************************************************/
 
 static BOOL
@@ -650,9 +654,11 @@ PlayLogonSoundThread(
     }
     else
     {
+        InterlockedIncrement(&LogonSoundPlaying);
         PlaySoundRoutine(SoundData->IsStartup ? L"SystemStart" : L"WindowsLogon",
                          TRUE,
                          SND_ALIAS | SND_NODEFAULT);
+        InterlockedDecrement(&LogonSoundPlaying);
         if (SoundData->UserToken)
             RevertToSelf();
     }
@@ -733,19 +739,63 @@ static
 BOOL
 PlayEventSound(
     _In_ PWLSESSION Session,
-    _In_ LPCWSTR EventName)
+    _In_ LPCWSTR EventName,
+    _In_ BOOL bMessage)
 {
+    UINT Flags = SND_ALIAS | SND_ASYNC | SND_NODEFAULT;
     BOOL bRet;
+
+    if (!bMessage && MessageSoundPlayed)
+        Flags |= SND_NOSTOP;
 
     if (Session->UserToken && !ImpersonateLoggedOnUser(Session->UserToken))
         return FALSE;
 
-    bRet = PlaySoundRoutine(EventName, FALSE, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+    bRet = PlaySoundRoutine(EventName, !bMessage, Flags);
+    if (bRet)
+        MessageSoundPlayed = bMessage;
 
     if (Session->UserToken)
         RevertToSelf();
 
     return bRet;
+}
+
+static
+VOID
+QueueEventSound(
+    _In_ PWLSESSION Session,
+    _In_ HWND hwndSAS,
+    _In_ ULONG_PTR Event)
+{
+    if (Event >= EVENT_SOUND_COUNT || !Session->UserToken)
+        return;
+
+    if (!PendingEventSounds && !SetTimer(hwndSAS, WL_TIMER_EVENT_SOUND, USER_TIMER_MINIMUM, NULL))
+        return;
+    PendingEventSounds |= 1 << Event;
+}
+
+static
+VOID
+PlayPendingEventSounds(
+    _In_ PWLSESSION Session)
+{
+    static const LPCWSTR EventNames[EVENT_SOUND_COUNT] =
+    {
+        L"Minimize", L"Maximize", L"RestoreUp", L"RestoreDown", L"Open", L"Close", L"MenuCommand", L"MenuPopup"
+    };
+    ULONG Pending = PendingEventSounds, Event;
+
+    PendingEventSounds = 0;
+    if (!Session->UserToken || LogonSoundPlaying)
+        return;
+
+    for (Event = 0; Event < EVENT_SOUND_COUNT; Event++)
+    {
+        if ((Pending & (1 << Event)) && PlayEventSound(Session, EventNames[Event], FALSE))
+            break;
+    }
 }
 
 static
@@ -1999,7 +2049,7 @@ HandleMessageBeep(
             EventName = L"SystemDefault";
     }
 
-    return PlayEventSound(Session, EventName);
+    return PlayEventSound(Session, EventName, TRUE);
 }
 
 static
@@ -2098,6 +2148,11 @@ SASWindowProc(
                 case LN_MESSAGE_BEEP:
                 {
                     return HandleMessageBeep(Session, lParam);
+                }
+                case LN_PLAY_EVENT_SOUND:
+                {
+                    QueueEventSound(Session, hwndDlg, lParam);
+                    return 0;
                 }
                 case LN_SHELL_EXITED:
                 {
@@ -2233,6 +2288,11 @@ SASWindowProc(
                 {
                     RestartDesktopCompositor(Session);
                 }
+            }
+            else if (wParam == WL_TIMER_EVENT_SOUND)
+            {
+                KillTimer(hwndDlg, WL_TIMER_EVENT_SOUND);
+                PlayPendingEventSounds(Session);
             }
             break;
         }
