@@ -191,6 +191,7 @@ typedef enum
 #define I386_TASK_GATE          0x5
 #define I386_TSS                0x9
 #define I386_ACTIVE_TSS         0xB
+#define I386_KERNEL_STACK       0x12
 #define I386_CALL_GATE          0xC
 #define I386_INTERRUPT_GATE     0xE
 #define I386_TRAP_GATE          0xF
@@ -212,6 +213,7 @@ typedef enum
 #define KGDT_LDT                0x48
 #define KGDT_DF_TSS             0x50
 #define KGDT_NMI_TSS            0x58
+#define KGDT_LDT_STACK          0x60
 
 //
 // Define the number of GDTs that can be queried by user mode

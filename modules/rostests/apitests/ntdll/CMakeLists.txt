@@ -464,7 +464,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 endif()
 
 if(ARCH STREQUAL "i386")
-    list(APPEND SOURCE LdtEntries.c)
+    list(APPEND SOURCE Code16.c LdtEntries.c SegmentFaults.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/i386/setjmp_helper.s
         i386/NtContinue.S

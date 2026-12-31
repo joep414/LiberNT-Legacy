@@ -58,6 +58,7 @@ Author:
 #define KGDT_LDT                                0x48
 #define KGDT_DF_TSS                             0x50
 #define KGDT_NMI_TSS                            0x58
+#define KGDT_LDT_STACK                          0x60
 #endif
 
 //

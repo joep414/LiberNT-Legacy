@@ -724,6 +724,8 @@ Ki386InitializeTss(IN PKTSS Tss,
 
     Ke386SetTr(KGDT_TSS);
 
+    KiSetGdtEntryEx(KiGetGdtEntry(Gdt, KGDT_LDT_STACK), 0, MAXULONG, I386_KERNEL_STACK, 0, TRUE, 2);
+
     TaskGateEntry = (PKGDTENTRY)&Idt[8];
     TaskGateEntry->HighWord.Bits.Type = I386_TASK_GATE;
     TaskGateEntry->HighWord.Bits.Pres = 1;

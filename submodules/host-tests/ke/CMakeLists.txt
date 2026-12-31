@@ -370,6 +370,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_i386_ldt_growth PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.i386_ldt_growth COMMAND ke_i386_ldt_growth)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_frame.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ndk/i386/ketypes.h
+        BLOCKS "typedef struct _KTRAP_FRAME" "} KTRAP_FRAME, *PKTRAP_FRAME;")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_type.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/i386/trap_x.h
+        BLOCKS "typedef struct _KI_TRAP_EXIT" "} KI_TRAP_EXIT;")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/traphdlr.c
+        FUNCTIONS KiIsBiosCallReturn? KiClearFaultingSelectors KiRecoverTrapExit KiReturnToLdtStack?)
+    add_executable(ke_i386_trap_exit t_i386_trap_exit.c ${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_frame.h
+        ${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_type.h ${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_code.h)
+    target_compile_options(ke_i386_trap_exit PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function
+                           -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
+    target_include_directories(ke_i386_trap_exit PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME ke.i386_trap_exit COMMAND ke_i386_trap_exit)
+
 endif()
 
 

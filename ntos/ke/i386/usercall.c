@@ -35,7 +35,7 @@ KiInitializeUserApc(
     {
         ASSERT(KiUserTrap(TrapFrame));
 
-        AlignedEsp = Context.Esp & ~3;
+        AlignedEsp = KiGetUserStackPointer(TrapFrame, &Context) & ~3;
         ContextLength = CONTEXT_ALIGNED_SIZE + (4 * sizeof(ULONG_PTR));
         Stack = ((AlignedEsp - 8) & ~3) - ContextLength;
 

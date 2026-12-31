@@ -253,6 +253,18 @@ Ki386AdjustEsp0(
     __writeeflags(EFlags);
 }
 
+ULONG
+Ke386SanitizeFlags(
+    _In_ ULONG Eflags,
+    _In_ KPROCESSOR_MODE Mode)
+{
+    if (Mode == KernelMode) return Eflags & (EFLAGS_USER_SANITIZE | EFLAGS_INTERRUPT_MASK);
+
+    if (!PsGetCurrentProcess()->VdmObjects) Eflags &= ~EFLAGS_V86_MASK;
+
+    return EFLAGS_INTERRUPT_MASK | (Eflags & EFLAGS_USER_SANITIZE);
+}
+
 VOID
 NTAPI
 KeContextToTrapFrame(
@@ -657,6 +669,19 @@ KiI386ExceptionContextFlags(
     return Flags;
 }
 
+ULONG_PTR
+KiGetUserStackPointer(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT Context)
+{
+    PTEB Teb = KeGetCurrentThread()->Teb;
+
+    if ((USHORT)TrapFrame->HardwareSegSs == (KGDT_R3_DATA | RPL_MASK)) return Context->Esp;
+
+    ProbeForRead(&Teb->SystemReserved1[0], sizeof(PVOID), sizeof(ULONG));
+    return (ULONG_PTR)*(PVOID volatile *)&Teb->SystemReserved1[0];
+}
+
 /* KiUserExceptionDispatcher starts with the record and context addresses on top of its stack */
 static
 VOID
@@ -672,10 +697,10 @@ KiPushUserExceptionFrame(
 
     ASSERT(ExceptionRecord->NumberParameters <= EXCEPTION_MAXIMUM_PARAMETERS);
 
-    if ((TrapFrame->HardwareSegSs != (KGDT_R3_DATA | RPL_MASK)) || (TrapFrame->EFlags & EFLAGS_V86_MASK))
+    if (TrapFrame->EFlags & EFLAGS_V86_MASK)
         ExRaiseStatus(STATUS_ACCESS_VIOLATION);
 
-    ContextAt = ALIGN_DOWN_BY(Context->Esp, sizeof(ULONG)) - ContextSize;
+    ContextAt = ALIGN_DOWN_BY(KiGetUserStackPointer(TrapFrame, Context), sizeof(ULONG)) - ContextSize;
     ProbeForWrite((PVOID)ContextAt, ContextSize, sizeof(ULONG));
     RtlCopyMemory((PVOID)ContextAt, Context, sizeof(CONTEXT));
 

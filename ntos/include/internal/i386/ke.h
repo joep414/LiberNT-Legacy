@@ -820,15 +820,15 @@ Ke386SanitizeSeg(IN ULONG Cs,
             (RPL_MASK | (Cs & 0xFFFF)));
 }
 
-FORCEINLINE
+ULONG_PTR
+KiGetUserStackPointer(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT Context);
+
 ULONG
-Ke386SanitizeFlags(IN ULONG Eflags,
-                   IN KPROCESSOR_MODE Mode)
-{
-    return ((Mode == KernelMode) ?
-            (Eflags & (EFLAGS_USER_SANITIZE | EFLAGS_INTERRUPT_MASK)) :
-            (EFLAGS_INTERRUPT_MASK | (Eflags & EFLAGS_USER_SANITIZE)));
-}
+Ke386SanitizeFlags(
+    _In_ ULONG Eflags,
+    _In_ KPROCESSOR_MODE Mode);
 
 FORCEINLINE
 DECLSPEC_NORETURN
@@ -879,12 +879,10 @@ KiCheckForApcDelivery(IN PKTRAP_FRAME TrapFrame)
     if ((TrapFrame->EFlags & EFLAGS_V86_MASK) || (KiUserTrap(TrapFrame)))
     {
         Thread = KeGetCurrentThread();
-        while (TRUE)
+        Thread->Alerted[KernelMode] = FALSE;
+
+        while (__builtin_expect(Thread->ApcState.UserApcPending, 0))
         {
-            Thread->Alerted[KernelMode] = FALSE;
-
-            if (!Thread->ApcState.UserApcPending) break;
-
             OldIrql = KfRaiseIrql(APC_LEVEL);
             _enable();
 
@@ -892,6 +890,8 @@ KiCheckForApcDelivery(IN PKTRAP_FRAME TrapFrame)
 
             KfLowerIrql(OldIrql);
             _disable();
+
+            Thread->Alerted[KernelMode] = FALSE;
         }
     }
 }

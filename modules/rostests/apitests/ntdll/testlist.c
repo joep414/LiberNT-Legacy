@@ -116,7 +116,9 @@ extern void func_NtAllocateVirtualMemoryReset(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
 #ifdef _M_IX86
+extern void func_Code16(void);
 extern void func_LdtEntries(void);
+extern void func_SegmentFaults(void);
 #endif
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_NtContinue(void);
@@ -599,7 +601,9 @@ const struct test winetest_testlist[] =
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
 #ifdef _M_IX86
+    { "Code16",                         func_Code16 },
     { "LdtEntries",                     func_LdtEntries },
+    { "SegmentFaults",                  func_SegmentFaults },
 #endif
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "NtContinue",                     func_NtContinue },

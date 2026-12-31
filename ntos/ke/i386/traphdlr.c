@@ -111,6 +111,43 @@ KiCommonExit(
     KiExitTrapDebugChecks(TrapFrame, SkipPreviousMode);
 }
 
+#define KI_LDT_STACK_OFFSET 0x8000
+
+static
+DECLSPEC_NORETURN
+DECLSPEC_NOINLINE
+VOID
+KiReturnToLdtStack(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    ULONG Offset = (TrapFrame->HardwareEsp & 0xFFFF0000) | KI_LDT_STACK_OFFSET;
+
+    KiSetGdtDescriptorBase(KiGetGdtEntry(((PKIPCR)KeGetPcr())->GDT, KGDT_LDT_STACK),
+                           (ULONG)(ULONG_PTR)&TrapFrame->Eip - Offset);
+    TrapFrame->DbgArgMark = Offset;
+    TrapFrame->DbgArgPointer = KGDT_LDT_STACK;
+    KiTrapReturnLdtStack(TrapFrame);
+}
+
+FORCEINLINE
+BOOLEAN
+KiIsOnLdtStack(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    return __builtin_expect((USHORT)TrapFrame->HardwareSegSs != (KGDT_R3_DATA | RPL_MASK), 0);
+}
+
+DECLSPEC_NORETURN
+FORCEINLINE
+VOID
+KiReturnToUser(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    if (KiIsOnLdtStack(TrapFrame)) KiReturnToLdtStack(TrapFrame);
+
+    KiTrapReturn(TrapFrame);
+}
+
 DECLSPEC_NORETURN
 VOID
 FASTCALL
@@ -121,7 +158,7 @@ KiEoiHelper(
 
     if (TrapFrame->EFlags & EFLAGS_V86_MASK) KiTrapReturnNoSegments(TrapFrame);
 
-    if (KiUserTrap(TrapFrame)) KiTrapReturn(TrapFrame);
+    if (KiUserTrap(TrapFrame)) KiReturnToUser(TrapFrame);
 
     if (KiIsFrameEdited(TrapFrame)) KiEditedTrapReturn(TrapFrame);
 
@@ -148,6 +185,13 @@ KiServiceExit(
 
     if (KiUserTrap(TrapFrame))
     {
+        if (KiIsOnLdtStack(TrapFrame))
+        {
+            TrapFrame->Ecx = 0;
+            TrapFrame->Edx = 0;
+            KiReturnToLdtStack(TrapFrame);
+        }
+
         if (TrapFrame->EFlags & EFLAGS_TF)
         {
             KiSystemCallTrapReturn(TrapFrame);
@@ -174,7 +218,7 @@ KiServiceExit2(
 
     if (TrapFrame->EFlags & EFLAGS_V86_MASK) KiTrapReturnNoSegments(TrapFrame);
 
-    if (KiUserTrap(TrapFrame)) KiTrapReturn(TrapFrame);
+    if (KiUserTrap(TrapFrame)) KiReturnToUser(TrapFrame);
 
     if (KiIsFrameEdited(TrapFrame)) KiEditedTrapReturn(TrapFrame);
 
@@ -516,14 +560,113 @@ KiTrap05Handler(
                              TrapFrame);
 }
 
+static
+DECLSPEC_NORETURN
+VOID
+KiDispatchSegmentFault(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    KiDispatchException2Args(STATUS_ACCESS_VIOLATION,
+                             TrapFrame->Eip,
+                             0,
+                             0xFFFFFFFF,
+                             TrapFrame);
+}
+
+#define KI_MAXIMUM_INSTRUCTION 15
+#define KI_INSTRUCTION_BUFFER (KI_MAXIMUM_INSTRUCTION + 3)
+
+static
+BOOLEAN
+KiGetCodeSegment(
+    _In_ USHORT Selector,
+    _Out_ PULONG Base,
+    _Out_ PULONG Limit)
+{
+    BOOLEAN Found = FALSE;
+    LDT_ENTRY Entry;
+    PVOID Table;
+    ULONG Size;
+
+    if (Selector == (KGDT_R3_CODE | RPL_MASK))
+    {
+        *Base = 0;
+        *Limit = MAXULONG;
+        return TRUE;
+    }
+
+    if (!(Selector & 0x4)) return FALSE;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&KiLdtLock);
+
+    Table = KiGetProcessLdt(&PsGetCurrentProcess()->Pcb, &Size);
+    if (Table && ((ULONG)(Selector & 0xFFF8) < Size))
+    {
+        Entry = *(PLDT_ENTRY)((ULONG_PTR)Table + (Selector & 0xFFF8));
+        Found = Entry.HighWord.Bits.Pres;
+    }
+
+    ExReleasePushLockShared(&KiLdtLock);
+    KeLeaveCriticalRegion();
+
+    if (!Found) return FALSE;
+
+    *Base = Entry.BaseLow |
+            ((ULONG)Entry.HighWord.Bytes.BaseMid << 16) |
+            ((ULONG)Entry.HighWord.Bytes.BaseHi << 24);
+    *Limit = Entry.LimitLow | ((ULONG)Entry.HighWord.Bits.LimitHi << 16);
+    if (Entry.HighWord.Bits.Granularity) *Limit = (*Limit << PAGE_SHIFT) | (PAGE_SIZE - 1);
+
+    return TRUE;
+}
+
+static
+DECLSPEC_NOINLINE
+BOOLEAN
+KiReadTrapInstruction(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _Out_writes_(KI_INSTRUCTION_BUFFER) PUCHAR Buffer,
+    _Out_ PULONG Length)
+{
+    volatile ULONG Count = 0;
+    ULONG Base, Limit;
+
+    RtlZeroMemory(Buffer, KI_INSTRUCTION_BUFFER);
+    *Length = 0;
+
+    if (!KiGetCodeSegment((USHORT)TrapFrame->SegCs, &Base, &Limit)) return FALSE;
+
+    _SEH2_TRY
+    {
+        while ((Count < KI_INSTRUCTION_BUFFER) &&
+               (TrapFrame->Eip <= Limit) &&
+               (Count <= Limit - TrapFrame->Eip))
+        {
+            PUCHAR Address = (PUCHAR)(Base + TrapFrame->Eip + Count);
+
+            ProbeForRead(Address, sizeof(UCHAR), sizeof(UCHAR));
+            Buffer[Count] = *(volatile UCHAR *)Address;
+            Count++;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+
+    *Length = Count;
+    return Count != 0;
+}
+
 DECLSPEC_NORETURN
 VOID
 FASTCALL
 KiTrap06Handler(
     _In_ PKTRAP_FRAME TrapFrame)
 {
-    PUCHAR Instruction;
-    ULONG i;
+    UCHAR Buffer[KI_INSTRUCTION_BUFFER];
+    ULONG i, Length;
     KIRQL OldIrql;
 
     if (__builtin_expect(KiV86Trap(TrapFrame), 1))
@@ -555,23 +698,19 @@ KiTrap06Handler(
 
     KiEnterTrap(TrapFrame);
 
-    Instruction = (PUCHAR)TrapFrame->Eip;
     _enable();
 
-    if (KiUserTrap(TrapFrame))
+    if (KiUserTrap(TrapFrame) && KiReadTrapInstruction(TrapFrame, Buffer, &Length))
     {
-        /* FIXME: Use SEH */
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < min(Length, 4); i++)
         {
-            if (Instruction[i] == 0xF0)
+            if (Buffer[i] == 0xF0)
             {
                 KiDispatchException0Args(STATUS_INVALID_LOCK_SEQUENCE,
                                          TrapFrame->Eip,
                                          TrapFrame);
             }
         }
-
-        /* FIXME: SEH ends here */
     }
 
     KiDispatchException0Args(STATUS_ILLEGAL_INSTRUCTION,
@@ -720,9 +859,121 @@ KiTrap0AHandler(
 {
     KiEnterTrap(TrapFrame);
 
-    ASSERT(KiVdmTrap(TrapFrame) == FALSE);
+    if (KiUserTrap(TrapFrame) && !KiV86Trap(TrapFrame))
+    {
+        _enable();
+        KiDispatchSegmentFault(TrapFrame);
+    }
 
     KiSystemFatalException(EXCEPTION_INVALID_TSS, TrapFrame);
+}
+
+extern CHAR KiTrapReturnSegments[], KiTrapReturnSegmentsEnd[], KiTrapReturnIret[];
+extern CHAR KiTrapReturnLdtStackSegments[], KiTrapReturnLdtStackSegmentsEnd[], KiTrapReturnLdtStackIret[];
+extern CHAR KiSystemCallTrapReturnSegments[], KiSystemCallTrapReturnSegmentsEnd[], KiSystemCallTrapReturnIret[];
+extern CHAR KiSystemCallSysExitReturnSegments[], KiSystemCallSysExitReturnSegmentsEnd[];
+
+const KI_TRAP_EXIT KiTrapExits[4] =
+{
+    {
+        (ULONG_PTR)KiTrapReturnSegments,
+        (ULONG_PTR)KiTrapReturnSegmentsEnd,
+        (ULONG_PTR)KiTrapReturnIret,
+        KiTrapReturn
+    },
+    {
+        (ULONG_PTR)KiSystemCallTrapReturnSegments,
+        (ULONG_PTR)KiSystemCallTrapReturnSegmentsEnd,
+        (ULONG_PTR)KiSystemCallTrapReturnIret,
+        KiSystemCallTrapReturn
+    },
+    {
+        (ULONG_PTR)KiSystemCallSysExitReturnSegments,
+        (ULONG_PTR)KiSystemCallSysExitReturnSegmentsEnd,
+        0,
+        KiSystemCallSysExitReturn
+    },
+    {
+        (ULONG_PTR)KiTrapReturnLdtStackSegments,
+        (ULONG_PTR)KiTrapReturnLdtStackSegmentsEnd,
+        (ULONG_PTR)KiTrapReturnLdtStackIret,
+        KiTrapReturnLdtStack
+    },
+};
+
+#define KI_IRET_FRAME_DISTANCE 0xC
+
+C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, ErrCode) - FIELD_OFFSET(KTRAP_FRAME, Esi) == KI_IRET_FRAME_DISTANCE);
+
+static
+BOOLEAN
+KiIsBiosCallReturn(
+    _In_ ULONG Eip,
+    _In_ ULONG SegCs)
+{
+    return (Eip == (ULONG)Ki386BiosCallReturnAddress) &&
+           (SegCs == (KGDT_R0_CODE | RPL_MASK)) &&
+           (KeGetCurrentThread()->Teb == (PVOID)TRAMPOLINE_TEB);
+}
+
+static
+VOID
+KiClearFaultingSelectors(
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_ ULONG ErrorCode)
+{
+    ULONG Selector = ErrorCode & 0xFFFC;
+    BOOLEAN Found = FALSE;
+
+    if ((TrapFrame->SegDs & 0xFFFC) == Selector) { TrapFrame->SegDs = 0; Found = TRUE; }
+    if ((TrapFrame->SegEs & 0xFFFC) == Selector) { TrapFrame->SegEs = 0; Found = TRUE; }
+    if ((TrapFrame->SegFs & 0xFFFC) == Selector) { TrapFrame->SegFs = 0; Found = TRUE; }
+    if ((TrapFrame->SegGs & 0xFFFC) == Selector) { TrapFrame->SegGs = 0; Found = TRUE; }
+
+    if (!Selector || !Found)
+    {
+        TrapFrame->SegDs = 0;
+        TrapFrame->SegEs = 0;
+        TrapFrame->SegFs = 0;
+        TrapFrame->SegGs = 0;
+    }
+}
+
+PKTRAP_FRAME
+FASTCALL
+KiRecoverTrapExit(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PKTRAP_FRAME UserFrame;
+    ULONG ErrorCode;
+    ULONG i;
+
+    if (KiUserTrap(TrapFrame) || (TrapFrame->EFlags & EFLAGS_V86_MASK)) return TrapFrame;
+
+    for (i = 0; i < RTL_NUMBER_OF(KiTrapExits); i++)
+    {
+        if ((TrapFrame->Eip >= KiTrapExits[i].SegmentsStart) &&
+            (TrapFrame->Eip < KiTrapExits[i].SegmentsEnd))
+        {
+            UserFrame = (PKTRAP_FRAME)TrapFrame->Ecx;
+            KiClearFaultingSelectors(UserFrame, TrapFrame->ErrCode);
+            KiTrapExits[i].Stub(UserFrame);
+            UNREACHABLE;
+        }
+
+        if (TrapFrame->Eip == KiTrapExits[i].Iret)
+        {
+            UserFrame = (PKTRAP_FRAME)((ULONG_PTR)TrapFrame + KI_IRET_FRAME_DISTANCE);
+            if (KiIsBiosCallReturn(UserFrame->Eip, UserFrame->SegCs)) return TrapFrame;
+
+            ErrorCode = TrapFrame->ErrCode;
+            RtlMoveMemory(UserFrame, TrapFrame, FIELD_OFFSET(KTRAP_FRAME, ErrCode));
+            UserFrame->ErrCode = ErrorCode;
+            return UserFrame;
+        }
+    }
+
+    return TrapFrame;
 }
 
 DECLSPEC_NORETURN
@@ -731,10 +982,15 @@ FASTCALL
 KiTrap0BHandler(
     _In_ PKTRAP_FRAME TrapFrame)
 {
+    TrapFrame = KiRecoverTrapExit(TrapFrame);
     KiEnterTrap(TrapFrame);
 
-    /* FIXME: Kill the system */
-    UNIMPLEMENTED;
+    if (KiUserTrap(TrapFrame) && !KiV86Trap(TrapFrame))
+    {
+        _enable();
+        KiDispatchSegmentFault(TrapFrame);
+    }
+
     KiSystemFatalException(EXCEPTION_SEGMENT_NOT_PRESENT, TrapFrame);
 }
 
@@ -744,10 +1000,15 @@ FASTCALL
 KiTrap0CHandler(
     _In_ PKTRAP_FRAME TrapFrame)
 {
+    TrapFrame = KiRecoverTrapExit(TrapFrame);
     KiEnterTrap(TrapFrame);
 
-    /* FIXME: Kill the system */
-    UNIMPLEMENTED;
+    if (KiUserTrap(TrapFrame) && !KiV86Trap(TrapFrame))
+    {
+        _enable();
+        KiDispatchSegmentFault(TrapFrame);
+    }
+
     KiSystemFatalException(EXCEPTION_STACK_FAULT, TrapFrame);
 }
 
@@ -759,8 +1020,9 @@ FASTCALL
 KiTrap0DHandler(
     _In_ PKTRAP_FRAME TrapFrame)
 {
-    ULONG i, j, Iopl;
+    ULONG i, j, Iopl, Length;
     BOOLEAN Privileged = FALSE;
+    UCHAR Buffer[KI_INSTRUCTION_BUFFER];
     PUCHAR Instructions;
     UCHAR Instruction = 0;
     KIRQL OldIrql;
@@ -792,19 +1054,17 @@ KiTrap0DHandler(
         KiExitV86Trap(TrapFrame);
     }
 
+    TrapFrame = KiRecoverTrapExit(TrapFrame);
     KiEnterTrap(TrapFrame);
 
     if (KiUserTrap(TrapFrame))
     {
-        ASSERT(KiVdmTrap(TrapFrame) == FALSE);
-
         _enable();
-        if (!TrapFrame->ErrCode)
+        if (!TrapFrame->ErrCode && KiReadTrapInstruction(TrapFrame, Buffer, &Length))
         {
-            /* FIXME: Use SEH */
-            Instructions = (PUCHAR)TrapFrame->Eip;
+            Instructions = Buffer;
 
-            for (i = 0; i < 15; i++)
+            for (i = 0; i < min(Length, KI_MAXIMUM_INSTRUCTION); i++)
             {
                 for (j = 0; j < sizeof(KiTrapPrefixTable); j++)
                 {
@@ -821,7 +1081,7 @@ KiTrap0DHandler(
                 }
             }
 
-            if (i == 15)
+            if (i == KI_MAXIMUM_INSTRUCTION)
             {
                 KiDispatchException0Args(STATUS_ILLEGAL_INSTRUCTION,
                                          TrapFrame->Eip,
@@ -895,11 +1155,7 @@ KiTrap0DHandler(
             }
         }
 
-        KiDispatchException2Args(STATUS_ACCESS_VIOLATION,
-                                 TrapFrame->Eip,
-                                 0,
-                                 0xFFFFFFFF,
-                                 TrapFrame);
+        KiDispatchSegmentFault(TrapFrame);
     }
 
     if ((PVOID)TrapFrame->Eip >= (PVOID)KiTrap0DHandler &&
@@ -916,31 +1172,6 @@ KiTrap0DHandler(
      * The idea is to scan for IRET, scan for the known EIP address, validate CS
      * and then manually issue a jump to the V8086 return EIP.
      */
-    /*
-     * NOTE: The ASM trap exit code would restore segment registers by doing
-     * a POP <SEG>, which could cause an invalid segment if someone had messed
-     * with the segment values.
-     *
-     * Another case is a bogus SS, which would hit a GPF when doing the iret.
-     * This could only be done through a buggy or malicious driver, or perhaps
-     * the kernel debugger.
-     *
-     * The kernel normally restores the "true" segment if this happens.
-     *
-     * However, since we're restoring in C, not ASM, we can't detect
-     * POP <SEG> since the actual instructions will be different.
-     *
-     * A better technique would be to check the EIP and somehow edit the
-     * trap frame before restarting the instruction -- but we would need to
-     * know the extract instruction that was used first.
-     *
-     * We could force a special instrinsic to use stack instructions, or write
-     * a simple instruction length checker.
-     *
-     * Nevertheless, this is a lot of work for the purpose of avoiding a crash
-     * when the user is purposedly trying to create one from kernel-mode, so
-     * we should probably table this for now since it's not a "real" issue.
-     */
     Instructions = (PUCHAR)TrapFrame->Eip;
     if (Instructions[0] == 0xCF)
     {
@@ -950,8 +1181,7 @@ KiTrap0DHandler(
          * Why? Because part of the trap frame actually corresponds to the IRET
          * stack during the trap exit!
          */
-        if ((TrapFrame->HardwareEsp == (ULONG)Ki386BiosCallReturnAddress) &&
-            (TrapFrame->HardwareSegSs == (KGDT_R0_CODE | RPL_MASK)))
+        if (KiIsBiosCallReturn(TrapFrame->HardwareEsp, TrapFrame->HardwareSegSs))
         {
             Ki386BiosCallReturnAddress(TrapFrame);
         }

@@ -218,6 +218,7 @@ DECLSPEC_NORETURN VOID FASTCALL KiSystemCallSysExitReturn(IN PKTRAP_FRAME TrapFr
 DECLSPEC_NORETURN VOID FASTCALL KiSystemCallTrapReturn(IN PKTRAP_FRAME TrapFrame);
 DECLSPEC_NORETURN VOID FASTCALL KiEditedTrapReturn(IN PKTRAP_FRAME TrapFrame);
 DECLSPEC_NORETURN VOID FASTCALL KiTrapReturn(IN PKTRAP_FRAME TrapFrame);
+DECLSPEC_NORETURN VOID FASTCALL KiTrapReturnLdtStack(IN PKTRAP_FRAME TrapFrame);
 DECLSPEC_NORETURN VOID FASTCALL KiTrapReturnNoSegments(IN PKTRAP_FRAME TrapFrame);
 DECLSPEC_NORETURN VOID FASTCALL KiTrapReturnNoSegmentsRet8(IN PKTRAP_FRAME TrapFrame);
 
@@ -228,6 +229,21 @@ VOID
 );
 
 extern PFAST_SYSTEM_CALL_EXIT KiFastCallExitHandler;
+
+typedef struct _KI_TRAP_EXIT
+{
+    ULONG_PTR SegmentsStart;
+    ULONG_PTR SegmentsEnd;
+    ULONG_PTR Iret;
+    PFAST_SYSTEM_CALL_EXIT Stub;
+} KI_TRAP_EXIT;
+
+extern const KI_TRAP_EXIT KiTrapExits[4];
+
+PKTRAP_FRAME
+FASTCALL
+KiRecoverTrapExit(
+    _In_ PKTRAP_FRAME TrapFrame);
 
 // Save user mode debug registers and restore kernel values
 FORCEINLINE

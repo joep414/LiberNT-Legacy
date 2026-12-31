@@ -35,11 +35,17 @@ ENDM
 #define KI_SOFTWARE_TRAP        HEX(0010)
 #define KI_HARDWARE_INT         HEX(0020)
 #define KI_DONT_SAVE_SEGS       HEX(0100)
+#define KI_LEAVE_LDT_STACK      HEX(0200)
+
+#define KGDT_ENTRY_BASE_LOW     2
+#define KGDT_ENTRY_BASE_MID     4
+#define KGDT_ENTRY_BASE_HIGH    7
 
 MACRO(KiEnterTrap, Flags)
 #ifdef _USE_ML
     LOCAL not_v86_trap
     LOCAL set_sane_segs
+    LOCAL on_flat_stack
 #endif
 
     if (Flags AND KI_FAST_SYSTEM_CALL)
@@ -51,13 +57,13 @@ MACRO(KiEnterTrap, Flags)
 
         mov ecx, fs:[KPCR_TSS]
 
-        mov esp, [ecx + KTSS_ESP0]
+        mov esp, ss:[ecx + KTSS_ESP0]
 
         push KGDT_R3_DATA or RPL_MASK
         push edx
         pushfd
         push KGDT_R3_CODE or RPL_MASK
-        push dword ptr ds:[_KiFastSystemCallReturnAddress]
+        push dword ptr ss:[_KiFastSystemCallReturnAddress]
 
     elseif (Flags AND KI_SOFTWARE_TRAP)
 
@@ -162,6 +168,34 @@ set_sane_segs:
 
         mov ax, KGDT_R0_PCR
         mov fs, ax
+    endif
+
+    if (Flags AND KI_LEAVE_LDT_STACK)
+
+        mov eax, ss
+        cmp ax, KGDT_LDT_STACK
+#ifdef _USE_ML
+        jne on_flat_stack
+#else
+        jne .Lon_flat_stack\@
+#endif
+
+        mov ecx, fs:[KPCR_GDT]
+        mov ah, [ecx + KGDT_LDT_STACK + KGDT_ENTRY_BASE_HIGH]
+        mov al, [ecx + KGDT_LDT_STACK + KGDT_ENTRY_BASE_MID]
+        shl eax, 16
+        mov ax, [ecx + KGDT_LDT_STACK + KGDT_ENTRY_BASE_LOW]
+        add eax, esp
+        mov cx, KGDT_R0_DATA
+        mov ss, cx
+        mov esp, eax
+
+#ifdef _USE_ML
+on_flat_stack:
+#else
+.Lon_flat_stack\@:
+#endif
+
     endif
 
     mov eax, fs:[KPCR_EXCEPTION_LIST]
@@ -285,6 +319,7 @@ ENDM
 #define KI_EXIT_IRET          HEX(0100)
 #define KI_EDITED_FRAME       HEX(0200)
 #define KI_EXIT_RET8          HEX(0400)
+#define KI_ENTER_LDT_STACK    HEX(0800)
 #define KI_RESTORE_VOLATILES  (KI_RESTORE_EAX OR KI_RESTORE_ECX_EDX)
 
 MACRO(KiTrapExitStub, Name, Flags)
@@ -323,6 +358,8 @@ PUBLIC @\Name\()@4
 
         push [ecx + KTRAP_FRAME_EFLAGS]
 
+    elseif (Flags AND KI_RESTORE_FS) OR (Flags AND KI_RESTORE_SEGMENTS)
+
     else
 
         lea esp, [ecx + OffsetEsp]
@@ -340,7 +377,44 @@ PUBLIC @\Name\()@4
 
     endif
 
-    if (Flags AND KI_RESTORE_ECX_EDX)
+    if (Flags AND KI_RESTORE_FS) OR (Flags AND KI_RESTORE_SEGMENTS)
+
+#ifdef _USE_ML
+PUBLIC _&Name&Segments
+_&Name&Segments:
+#else
+PUBLIC _\Name\()Segments
+_\Name\()Segments:
+#endif
+
+        if (Flags AND KI_RESTORE_SEGMENTS)
+
+            mov ds, ss:[ecx + KTRAP_FRAME_DS]
+            mov es, ss:[ecx + KTRAP_FRAME_ES]
+            mov gs, ss:[ecx + KTRAP_FRAME_GS]
+
+        endif
+
+        mov fs, ss:[ecx + KTRAP_FRAME_FS]
+
+#ifdef _USE_ML
+PUBLIC _&Name&SegmentsEnd
+_&Name&SegmentsEnd:
+#else
+PUBLIC _\Name\()SegmentsEnd
+_\Name\()SegmentsEnd:
+#endif
+
+        lea esp, [ecx + OffsetEsp]
+
+    endif
+
+    if (Flags AND KI_RESTORE_SEGMENTS)
+
+        mov edx, [esp - OffsetEsp + KTRAP_FRAME_EDX]
+        mov ecx, [esp - OffsetEsp + KTRAP_FRAME_ECX]
+
+    elseif (Flags AND KI_RESTORE_ECX_EDX)
 
         mov edx, [ecx + KTRAP_FRAME_EDX]
         mov ecx, [ecx + KTRAP_FRAME_ECX]
@@ -356,19 +430,7 @@ PUBLIC @\Name\()@4
 
         and byte ptr [esp - OffsetEsp + KTRAP_FRAME_EFLAGS + 1], NOT (EFLAGS_INTERRUPT_MASK / HEX(100))
 
-    endif
 
-    if (Flags AND KI_RESTORE_SEGMENTS)
-
-        mov ds, [esp - OffsetEsp + KTRAP_FRAME_DS]
-        mov es, [esp - OffsetEsp + KTRAP_FRAME_ES]
-        mov gs, [esp - OffsetEsp + KTRAP_FRAME_GS]
-
-    endif
-
-    if ((Flags AND KI_RESTORE_FS) OR (Flags AND KI_RESTORE_SEGMENTS))
-
-        mov fs, [esp - OffsetEsp + KTRAP_FRAME_FS]
 
     endif
 
@@ -406,6 +468,24 @@ not_nested_int:
         sysexit
 
     elseif (Flags AND KI_EXIT_IRET)
+
+        if (Flags AND KI_ENTER_LDT_STACK)
+
+            lss esp, fword ptr [esp - OffsetEsp + KTRAP_FRAME_LDT_STACK]
+
+        endif
+
+        if (Flags AND KI_RESTORE_FS) OR (Flags AND KI_RESTORE_SEGMENTS)
+
+#ifdef _USE_ML
+PUBLIC _&Name&Iret
+_&Name&Iret:
+#else
+PUBLIC _\Name\()Iret
+_\Name\()Iret:
+#endif
+
+        endif
 
         iretd
 

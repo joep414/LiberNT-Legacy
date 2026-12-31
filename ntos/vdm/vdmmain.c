@@ -153,6 +153,8 @@ NtVdmControl(
     NTSTATUS Status;
     PAGED_CODE();
 
+    if (!PsGetCurrentProcess()->VdmAllowed && !PsGetCurrentProcess()->VdmObjects) return STATUS_ACCESS_DENIED;
+
     switch (ControlCode)
     {
         case VdmStartExecution:
