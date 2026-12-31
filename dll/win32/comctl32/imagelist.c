@@ -560,6 +560,35 @@ INT WINAPI ImageList_AddIcon (HIMAGELIST himl, HICON hIcon)
 }
 
 
+#ifdef __LIBERNT__
+/* Set the masked pixels of a DIB section with a color table to its first entry,
+ * as Windows does. Raster operations work on the indices of such a bitmap, so
+ * use a temporary color table that maps white to an index of ones. */
+static void clear_masked_palette_pixels(HDC hdc, HDC hdcMask, INT width, INT height)
+{
+    RGBQUAD colors[256], temp[256];
+    UINT count, index;
+
+    count = GetDIBColorTable(hdc, 0, ARRAY_SIZE(colors), colors);
+    if (count < 2)
+        return;
+
+    SetTextColor(hdc, RGB(0,0,0));
+    SetBkColor(hdc, RGB(255,255,255));
+
+    /* All bits at once if the last index has them all, else bit by bit */
+    for (index = (count & (count - 1)) ? 1 : count - 1; index < count; index <<= 1)
+    {
+        memset(temp, 0, sizeof(temp));
+        temp[index].rgbRed = temp[index].rgbGreen = temp[index].rgbBlue = 255;
+        SetDIBColorTable(hdc, 0, count, temp);
+        BitBlt(hdc, 0, 0, width, height, hdcMask, 0, 0, 0x220326);
+    }
+
+    SetDIBColorTable(hdc, 0, count, colors);
+}
+#endif
+
 /*************************************************************************
  * ImageList_AddMasked [COMCTL32.@]
  *
@@ -624,6 +653,10 @@ ImageList_AddMasked (HIMAGELIST himl, HBITMAP hBitmap, COLORREF clrMask)
         SetBkColor(hdcBitmap, RGB(255,255,255));
         BitBlt(hdcBitmap, 0, 0, bmp.bmWidth, bmp.bmHeight, hdcMask, 0, 0, 0x220326);
     }
+#ifdef __LIBERNT__
+    else
+        clear_masked_palette_pixels(hdcBitmap, hdcMask, bmp.bmWidth, bmp.bmHeight);
+#endif
 
     DeleteDC(hdcBitmap);
     DeleteDC(hdcMask);
