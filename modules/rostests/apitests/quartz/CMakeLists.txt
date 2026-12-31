@@ -13,6 +13,7 @@ list(APPEND SOURCE
     MpegAudioChannels.c
     StreamMediaType.c
     StreamSampleFormat.c
+    FilterGraphServices.c
     testlist.c)
 
 add_executable(quartz_apitest ${SOURCE})

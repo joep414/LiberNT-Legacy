@@ -3596,6 +3596,16 @@ static void check_filter_state_(unsigned int line, IFilterGraph2 *graph, FILTER_
 
 static void test_filter_state(void)
 {
+    static const struct
+    {
+        HRESULT sink_hr, source_hr;
+    }
+    late_cant_cue[] =
+    {
+        {VFW_S_STATE_INTERMEDIATE, VFW_S_CANT_CUE},
+        {S_OK, VFW_S_CANT_CUE},
+        {VFW_S_CANT_CUE, S_OK},
+    };
     struct testfilter source, sink, dummy;
     struct testpin source_pin, sink_pin;
 
@@ -3607,6 +3617,7 @@ static void test_filter_state(void)
     FILTER_STATE mf_state;
     IMediaFilter *filter;
     OAFilterState state;
+    unsigned int i, j;
     HRESULT hr;
     ULONG ref;
 
@@ -4121,6 +4132,40 @@ static void test_filter_state(void)
 
     hr = IMediaControl_Stop(control);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
+
+    /* A filter may also return VFW_S_CANT_CUE only after the graph has begun
+     * to wait for it. The graph still runs then. */
+
+    for (i = 0; i < ARRAY_SIZE(late_cant_cue); ++i)
+    {
+        winetest_push_context("Late VFW_S_CANT_CUE %u", i);
+
+        sink.state_hr = S_FALSE;
+        sink.GetState_hr = source.GetState_hr = VFW_S_STATE_INTERMEDIATE;
+        hr = IMediaControl_Run(control);
+        ok(hr == S_FALSE, "Got hr %#lx.\n", hr);
+        Sleep(50);
+        ok(sink.state == State_Paused, "Got state %u.\n", sink.state);
+        ok(source.state == State_Paused, "Got state %u.\n", source.state);
+
+        sink.state_hr = S_OK;
+        sink.GetState_hr = late_cant_cue[i].sink_hr;
+        source.GetState_hr = late_cant_cue[i].source_hr;
+        for (j = 0; j < 200 && (sink.state != State_Running || source.state != State_Running); ++j)
+            Sleep(10);
+        ok(sink.state == State_Running, "Got state %u.\n", sink.state);
+        ok(source.state == State_Running, "Got state %u.\n", source.state);
+
+        hr = IMediaControl_GetState(control, 0, &state);
+        ok(hr == VFW_S_CANT_CUE, "Got hr %#lx.\n", hr);
+        ok(state == State_Running, "Got state %lu.\n", state);
+
+        sink.GetState_hr = source.GetState_hr = S_OK;
+        hr = IMediaControl_Stop(control);
+        ok(hr == S_OK, "Got hr %#lx.\n", hr);
+
+        winetest_pop_context();
+    }
 
     /* Add and remove a filter while the graph is running. */
 

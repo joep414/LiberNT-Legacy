@@ -949,15 +949,17 @@ cpp_quote("    HRESULT (WINAPI *SetDefaultTimerResolution)(IReferenceClockTimerC
 cpp_quote("    HRESULT (WINAPI *GetDefaultTimerResolution)(IReferenceClockTimerControl *, REFERENCE_TIME *);")
 cpp_quote("};")
 cpp_quote("")
-cpp_quote("typedef struct IRegisterServiceProvider IRegisterServiceProvider;")
-cpp_quote("")
-cpp_quote("struct IRegisterServiceProviderVtbl")
-cpp_quote("{")
-cpp_quote("    HRESULT (WINAPI *QueryInterface)(IRegisterServiceProvider *, const IID *const , void **);")
-cpp_quote("    ULONG (WINAPI *AddRef)(IRegisterServiceProvider *);")
-cpp_quote("    ULONG (WINAPI *Release)(IRegisterServiceProvider *);")
-cpp_quote("    HRESULT (WINAPI *RegisterService)(IRegisterServiceProvider *, const GUID *const , IUnknown *);")
-cpp_quote("};")
+[
+    object,
+    uuid(7b3a2f01-0751-48dd-b556-004785171c54),
+    pointer_default(unique)
+]
+interface IRegisterServiceProvider : IUnknown
+{
+    HRESULT RegisterService(
+        [in] REFGUID guidService,
+        [in] IUnknown *pUnkObject);
+}
 cpp_quote("")
 cpp_quote("")
 cpp_quote("")

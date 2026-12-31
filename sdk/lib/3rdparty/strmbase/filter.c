@@ -374,10 +374,13 @@ static HRESULT WINAPI filter_GetState(IBaseFilter *iface, DWORD timeout, FILTER_
 
     TRACE("filter %p %s, timeout %lu, state %p.\n", filter, debugstr_w(filter->name), timeout, state);
 
-    EnterCriticalSection(&filter->filter_cs);
-
+    /* Wait without the filter lock. The streaming thread may need it to
+     * complete the state change. */
     if (filter->ops->filter_wait_state)
         hr = filter->ops->filter_wait_state(filter, timeout);
+
+    EnterCriticalSection(&filter->filter_cs);
+
     *state = filter->state;
 
     LeaveCriticalSection(&filter->filter_cs);

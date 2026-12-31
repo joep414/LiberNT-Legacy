@@ -34,6 +34,7 @@
 #include "ole2.h"
 #include "olectl.h"
 #include "strmif.h"
+#include "servprov.h"
 #include "vfwmsgs.h"
 #include "evcode.h"
 #include "wine/list.h"
@@ -77,6 +78,13 @@ struct filter
     BOOL sorting;
 };
 
+struct registered_service
+{
+    struct list entry;
+    GUID guid;
+    IUnknown *object;
+};
+
 struct filter_graph
 {
     IUnknown IUnknown_inner;
@@ -98,9 +106,9 @@ struct filter_graph
     /* IFilterChain */
     /* IFilterMapper2 */
     /* IQueueCommand */
-    /* IRegisterServiceProvider */
     /* IResourceManager */
-    /* IServiceProvider */
+    IRegisterServiceProvider IRegisterServiceProvider_iface;
+    IServiceProvider IServiceProvider_iface;
     IVideoFrameStep IVideoFrameStep_iface;
 
     IUnknown *outer_unk;
@@ -109,6 +117,7 @@ struct filter_graph
 
     struct list filters;
     unsigned int name_index;
+    struct list services;
 
     FILTER_STATE state;
     TP_WORK *async_run_work;
@@ -421,6 +430,12 @@ static HRESULT WINAPI FilterGraphInner_QueryInterface(IUnknown *iface, REFIID ri
     } else if (IsEqualGUID(&IID_IVideoFrameStep, riid)) {
         *ppvObj = &This->IVideoFrameStep_iface;
         TRACE("   returning IVideoFrameStep interface (%p)\n", *ppvObj);
+    } else if (IsEqualGUID(&IID_IRegisterServiceProvider, riid)) {
+        *ppvObj = &This->IRegisterServiceProvider_iface;
+        TRACE("   returning IRegisterServiceProvider interface (%p)\n", *ppvObj);
+    } else if (IsEqualGUID(&IID_IServiceProvider, riid)) {
+        *ppvObj = &This->IServiceProvider_iface;
+        TRACE("   returning IServiceProvider interface (%p)\n", *ppvObj);
     } else {
         *ppvObj = NULL;
 	FIXME("unknown interface %s\n", debugstr_guid(riid));
@@ -478,6 +493,15 @@ static ULONG WINAPI FilterGraphInner_Release(IUnknown *iface)
         IUnknown_Release(This->punkFilterMapper2);
 
         if (This->pSite) IUnknown_Release(This->pSite);
+
+        while ((cursor = list_head(&This->services)))
+        {
+            struct registered_service *service = LIST_ENTRY(cursor, struct registered_service, entry);
+
+            list_remove(&service->entry);
+            IUnknown_Release(service->object);
+            free(service);
+        }
 
         flush_media_events(This);
         CloseHandle(This->media_event_handle);
@@ -1975,6 +1999,7 @@ static void CALLBACK async_run_cb(TP_CALLBACK_INSTANCE *instance, void *context,
     for (;;)
     {
         IBaseFilter *async_filter = NULL;
+        BOOL can_run = FALSE;
 
         hr = S_OK;
 
@@ -1993,11 +2018,17 @@ static void CALLBACK async_run_cb(TP_CALLBACK_INSTANCE *instance, void *context,
             if (SUCCEEDED(hr) && state != State_Paused)
                 ERR("Filter %p reported incorrect state %u.\n", filter->filter, state);
 
-            if (hr != S_OK)
+            /* A filter may only find out while pausing that it cannot cue.
+             * Run at once then, as MediaControl_Run() does, since the filters
+             * behind it may not get any data before it runs. */
+            if (hr != S_OK && hr != VFW_S_STATE_INTERMEDIATE)
+            {
+                can_run = TRUE;
                 break;
+            }
         }
 
-        if (hr != VFW_S_STATE_INTERMEDIATE)
+        if (can_run || !async_filter)
             break;
 
         LeaveCriticalSection(&graph->cs);
@@ -2005,7 +2036,7 @@ static void CALLBACK async_run_cb(TP_CALLBACK_INSTANCE *instance, void *context,
         IBaseFilter_GetState(async_filter, 10, &state);
     }
 
-    if (hr == S_OK && graph->needs_async_run)
+    if (graph->needs_async_run)
     {
         sort_filters(graph);
         graph_start(graph, 0);
@@ -6028,6 +6059,161 @@ static const IGraphVersionVtbl IGraphVersion_VTable =
     GraphVersion_QueryVersion,
 };
 
+static struct registered_service *find_service(struct filter_graph *graph, const GUID *guid)
+{
+    struct registered_service *service;
+
+    LIST_FOR_EACH_ENTRY(service, &graph->services, struct registered_service, entry)
+    {
+        if (IsEqualGUID(&service->guid, guid))
+            return service;
+    }
+
+    return NULL;
+}
+
+static struct filter_graph *impl_from_IRegisterServiceProvider(IRegisterServiceProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct filter_graph, IRegisterServiceProvider_iface);
+}
+
+static HRESULT WINAPI register_service_provider_QueryInterface(IRegisterServiceProvider *iface, REFIID iid, void **out)
+{
+    struct filter_graph *graph = impl_from_IRegisterServiceProvider(iface);
+
+    return IUnknown_QueryInterface(graph->outer_unk, iid, out);
+}
+
+static ULONG WINAPI register_service_provider_AddRef(IRegisterServiceProvider *iface)
+{
+    struct filter_graph *graph = impl_from_IRegisterServiceProvider(iface);
+
+    return IUnknown_AddRef(graph->outer_unk);
+}
+
+static ULONG WINAPI register_service_provider_Release(IRegisterServiceProvider *iface)
+{
+    struct filter_graph *graph = impl_from_IRegisterServiceProvider(iface);
+
+    return IUnknown_Release(graph->outer_unk);
+}
+
+static HRESULT WINAPI register_service_provider_RegisterService(IRegisterServiceProvider *iface,
+        REFGUID guid, IUnknown *object)
+{
+    struct filter_graph *graph = impl_from_IRegisterServiceProvider(iface);
+    struct registered_service *service;
+    IUnknown *removed = NULL;
+    HRESULT hr = S_OK;
+
+    TRACE("graph %p, guid %s, object %p.\n", graph, debugstr_guid(guid), object);
+
+    EnterCriticalSection(&graph->cs);
+
+    service = find_service(graph, guid);
+    if (!object)
+    {
+        if (service)
+        {
+            list_remove(&service->entry);
+            removed = service->object;
+            free(service);
+        }
+    }
+    else if (service)
+    {
+        hr = E_FAIL;
+    }
+    else if (!(service = malloc(sizeof(*service))))
+    {
+        hr = E_OUTOFMEMORY;
+    }
+    else
+    {
+        service->guid = *guid;
+        service->object = object;
+        IUnknown_AddRef(object);
+        list_add_tail(&graph->services, &service->entry);
+    }
+
+    LeaveCriticalSection(&graph->cs);
+
+    if (removed)
+        IUnknown_Release(removed);
+    return hr;
+}
+
+static const IRegisterServiceProviderVtbl register_service_provider_vtbl =
+{
+    register_service_provider_QueryInterface,
+    register_service_provider_AddRef,
+    register_service_provider_Release,
+    register_service_provider_RegisterService,
+};
+
+static struct filter_graph *impl_from_IServiceProvider(IServiceProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct filter_graph, IServiceProvider_iface);
+}
+
+static HRESULT WINAPI service_provider_QueryInterface(IServiceProvider *iface, REFIID iid, void **out)
+{
+    struct filter_graph *graph = impl_from_IServiceProvider(iface);
+
+    return IUnknown_QueryInterface(graph->outer_unk, iid, out);
+}
+
+static ULONG WINAPI service_provider_AddRef(IServiceProvider *iface)
+{
+    struct filter_graph *graph = impl_from_IServiceProvider(iface);
+
+    return IUnknown_AddRef(graph->outer_unk);
+}
+
+static ULONG WINAPI service_provider_Release(IServiceProvider *iface)
+{
+    struct filter_graph *graph = impl_from_IServiceProvider(iface);
+
+    return IUnknown_Release(graph->outer_unk);
+}
+
+static HRESULT WINAPI service_provider_QueryService(IServiceProvider *iface, REFGUID guid, REFIID iid, void **out)
+{
+    struct filter_graph *graph = impl_from_IServiceProvider(iface);
+    struct registered_service *service;
+    IUnknown *object = NULL;
+    HRESULT hr;
+
+    TRACE("graph %p, guid %s, iid %s, out %p.\n", graph, debugstr_guid(guid), debugstr_guid(iid), out);
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+
+    EnterCriticalSection(&graph->cs);
+    if ((service = find_service(graph, guid)))
+    {
+        object = service->object;
+        IUnknown_AddRef(object);
+    }
+    LeaveCriticalSection(&graph->cs);
+
+    if (!object)
+        return E_NOINTERFACE;
+
+    hr = IUnknown_QueryInterface(object, iid, out);
+    IUnknown_Release(object);
+    return hr;
+}
+
+static const IServiceProviderVtbl service_provider_vtbl =
+{
+    service_provider_QueryInterface,
+    service_provider_AddRef,
+    service_provider_Release,
+    service_provider_QueryService,
+};
+
 static struct filter_graph *impl_from_IVideoFrameStep(IVideoFrameStep *iface)
 {
     return CONTAINING_RECORD(iface, struct filter_graph, IVideoFrameStep_iface);
@@ -6108,6 +6294,8 @@ static HRESULT filter_graph_common_create(IUnknown *outer, IUnknown **out, BOOL 
     object->IMediaPosition_iface.lpVtbl = &IMediaPosition_VTable;
     object->IMediaSeeking_iface.lpVtbl = &IMediaSeeking_VTable;
     object->IObjectWithSite_iface.lpVtbl = &IObjectWithSite_VTable;
+    object->IRegisterServiceProvider_iface.lpVtbl = &register_service_provider_vtbl;
+    object->IServiceProvider_iface.lpVtbl = &service_provider_vtbl;
     object->IUnknown_inner.lpVtbl = &IInner_VTable;
     object->IVideoFrameStep_iface.lpVtbl = &VideoFrameStep_vtbl;
     object->IVideoWindow_iface.lpVtbl = &IVideoWindow_VTable;
@@ -6132,6 +6320,7 @@ static HRESULT filter_graph_common_create(IUnknown *outer, IUnknown **out, BOOL 
     object->media_event_handle = CreateEventW(NULL, TRUE, FALSE, NULL);
     list_init(&object->media_events);
     list_init(&object->filters);
+    list_init(&object->services);
     object->HandleEcComplete = TRUE;
     object->HandleEcRepaint = TRUE;
     object->hEventCompletion = CreateEventW(0, TRUE, FALSE, 0);
