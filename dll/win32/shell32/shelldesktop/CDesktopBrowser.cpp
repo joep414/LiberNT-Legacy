@@ -2161,9 +2161,11 @@ LRESULT CDesktopBrowser::OnGetChangeNotifyServer(UINT uMsg, WPARAM wParam, LPARA
     return (LRESULT)m_hwndChangeNotifyServer;
 }
 
-// Detect DBT_DEVICEARRIVAL and DBT_DEVICEREMOVECOMPLETE
+// Detect DBT_DEVICEARRIVAL and DBT_DEVICEREMOVECOMPLETE, and the disc changes of the CD drives
 LRESULT CDesktopBrowser::OnDeviceChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    if (wParam == DBT_CUSTOMEVENT)
+        return DesktopVolumeMediaChange(m_Volumes, wParam, (PDEV_BROADCAST_HDR)lParam);
     if (wParam != DBT_DEVICEARRIVAL && wParam != DBT_DEVICEREMOVECOMPLETE)
         return 0;
 

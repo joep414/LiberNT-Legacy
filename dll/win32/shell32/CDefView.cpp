@@ -803,6 +803,7 @@ public:
     LRESULT OnCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    void OnMediaChange(PCIDLIST_ABSOLUTE Drive);
     LRESULT OnUpdateStatusbar(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillList(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillBackgroundMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -5078,6 +5079,20 @@ static BOOL ILIsParentOrSpecialParent(PCIDLIST_ABSOLUTE pidl1, PCIDLIST_ABSOLUTE
     return ILIsEqual(pidl1, pidl2Clone);
 }
 
+/* The items of a folder on the drive went with the old disc */
+void CDefView::OnMediaChange(PCIDLIST_ABSOLUTE Drive)
+{
+    if (Drive && m_pidlParent && (ILIsEqual(Drive, m_pidlParent) || ILIsParent(Drive, m_pidlParent, FALSE)))
+    {
+        Refresh();
+        UpdateStatusbar();
+    }
+    else
+    {
+        LV_RefreshItems();
+    }
+}
+
 LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     // The change notify can come before WM_CREATE
@@ -5174,9 +5189,11 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
             if (child0)
                 LV_UpdateItem(child0);
             break;
-        case SHCNE_UPDATEIMAGE:
         case SHCNE_MEDIAINSERTED:
         case SHCNE_MEDIAREMOVED:
+            OnMediaChange(Pidls[0]);
+            break;
+        case SHCNE_UPDATEIMAGE:
         case SHCNE_ASSOCCHANGED:
             LV_RefreshItems();
             break;

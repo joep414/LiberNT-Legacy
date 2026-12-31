@@ -196,6 +196,7 @@ private:
     UINT QueryNavigationDrives(IShellItem **drives, UINT limit);
     void ReloadNavigationDrives(IShellItem *changed);
     void WatchDrives();
+    void RenameMediaTabs(PCIDLIST_ABSOLUTE drive);
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();

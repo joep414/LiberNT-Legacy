@@ -58,3 +58,22 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h SOURCE ${DesktopBrows
 host_c_test(NAME shell32.wallpaper_depth SOURCE t_wallpaper_depth.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_state.h ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+set(DesktopVolumes ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/volumes.cpp)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/volume_types.h SOURCE ${DesktopVolumes}
+    BLOCKS "static const GUID DesktopVolumeInterface" "static const GUID DesktopMediaRemoval" "struct _DESKTOP_VOLUMES" "}")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/volume_media.h SOURCE ${DesktopVolumes}
+    FUNCTIONS DesktopVolumeTarget DesktopVolumeBroadcast DesktopVolumeOpenDevice DesktopVolumeWatchDrive DesktopVolumeForgetMedia
+              DesktopVolumesWatchMedia DesktopVolumeAnnounceMedia DesktopVolumeScan DesktopVolumeMediaChange DesktopVolumeChange)
+host_c_test(NAME shell32.volume_media SOURCE t_volume_media.cpp
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/volume_types.h ${CMAKE_CURRENT_BINARY_DIR}/volume_media.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+
+set(DefView ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/CDefView.cpp)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/view_media.h SOURCE ${DefView}
+    FUNCTIONS CDefView::OnMediaChange)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/frame_media.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/explorerframe/cabinet/window.cpp
+    FUNCTIONS CCabinetWindow::RenameMediaTabs)
+host_c_test(NAME shell32.media_windows SOURCE t_media_windows.cpp
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/view_media.h ${CMAKE_CURRENT_BINARY_DIR}/frame_media.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+

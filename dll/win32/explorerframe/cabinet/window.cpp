@@ -2699,8 +2699,28 @@ CCabinetWindow::WatchDrives()
     entry.pidl = pidl;
     entry.fRecursive = TRUE;
     m_DriveNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
-                                           SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED, WM_CABINET_DRIVES, 1, &entry);
+                                           SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED | SHCNE_MEDIAINSERTED | SHCNE_MEDIAREMOVED,
+                                           WM_CABINET_DRIVES, 1, &entry);
     ILFree(pidl);
+}
+
+/* A drive is named after its disc */
+void
+CCabinetWindow::RenameMediaTabs(PCIDLIST_ABSOLUTE drive)
+{
+    BOOL renamed = FALSE;
+
+    for (int i = 0; i < m_TabCount; i++)
+    {
+        if (!m_Tabs[i].Pidl || !ILIsParent(drive, m_Tabs[i].Pidl, FALSE))
+            continue;
+        UpdateTitle(&m_Tabs[i]);
+        if (&m_Tabs[i] == ActiveTab())
+            UpdateAddress();
+        renamed = TRUE;
+    }
+    if (renamed)
+        SyncTabs();
 }
 
 void
@@ -5833,16 +5853,24 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_CABINET_DRIVES:
         {
             PIDLIST_ABSOLUTE *pidls;
+            PIDLIST_ABSOLUTE drive = NULL;
+            LONG event = 0;
             IShellItem *changed = NULL;
-            HANDLE lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &pidls, NULL);
+            HANDLE lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &pidls, &event);
 
             if (lock)
             {
                 if (pidls && pidls[0])
+                {
+                    drive = ILClone(pidls[0]);
                     SHCreateItemFromIDList(pidls[0], IID_PPV_ARG(IShellItem, &changed));
+                }
                 SHChangeNotification_Unlock(lock);
             }
             ReloadNavigationDrives(changed);
+            if (drive && (event & (SHCNE_MEDIAINSERTED | SHCNE_MEDIAREMOVED)))
+                RenameMediaTabs(drive);
+            ILFree(drive);
             if (changed)
                 changed->Release();
             return 0;

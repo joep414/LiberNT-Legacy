@@ -54,6 +54,12 @@ DesktopVolumeInterfaceChange(
     _In_ WPARAM Event,
     _In_ const struct _DEV_BROADCAST_HDR *Header);
 
+BOOL
+DesktopVolumeMediaChange(
+    _In_opt_ PDESKTOP_VOLUMES Volumes,
+    _In_ WPARAM Event,
+    _In_ const struct _DEV_BROADCAST_HDR *Header);
+
 LRESULT
 DesktopVolumeChange(
     _In_ WPARAM Event,
