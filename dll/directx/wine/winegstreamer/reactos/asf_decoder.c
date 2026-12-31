@@ -92,7 +92,8 @@ static enum AVCodecID get_codec_id(const struct wg_format *codec)
             case WG_VIDEO_FORMAT_WMV1: return AV_CODEC_ID_WMV1;
             case WG_VIDEO_FORMAT_WMV2: return AV_CODEC_ID_WMV2;
             case WG_VIDEO_FORMAT_WMV3: return AV_CODEC_ID_WMV3;
-            /* TODO: decode WMVA and WVC1 streams */
+            case WG_VIDEO_FORMAT_WMVA:
+            case WG_VIDEO_FORMAT_WVC1: return AV_CODEC_ID_VC1;
             default: return AV_CODEC_ID_NONE;
         }
     }
@@ -102,7 +103,8 @@ static enum AVCodecID get_codec_id(const struct wg_format *codec)
         {
             case 1: return AV_CODEC_ID_WMAV1;
             case 2: return AV_CODEC_ID_WMAV2;
-            /* TODO: decode WMA Pro and WMA Lossless streams */
+            case 3: return AV_CODEC_ID_WMAPRO;
+            case 4: return AV_CODEC_ID_WMALOSSLESS;
             default: return AV_CODEC_ID_NONE;
         }
     }
@@ -150,11 +152,12 @@ static BOOL output_supported(const struct wg_format *codec, const struct wg_form
     {
         case WG_AUDIO_FORMAT_U8:
         case WG_AUDIO_FORMAT_S16LE:
+        case WG_AUDIO_FORMAT_S24LE:
         case WG_AUDIO_FORMAT_S32LE:
         case WG_AUDIO_FORMAT_F32LE:
             return TRUE;
         default:
-            /* TODO: convert decoded audio to S24LE and F64LE */
+            /* TODO: convert decoded audio to F64LE */
             return FALSE;
     }
 }
@@ -448,6 +451,8 @@ static float read_sample(const AVFrame *frame, int channel, int index, int chann
         case AV_SAMPLE_FMT_FLT: return ((const float *)frame->extended_data[0])[index * channels + channel];
         case AV_SAMPLE_FMT_S16P: return ((const INT16 *)frame->extended_data[channel])[index] / 32768.0f;
         case AV_SAMPLE_FMT_S16: return ((const INT16 *)frame->extended_data[0])[index * channels + channel] / 32768.0f;
+        case AV_SAMPLE_FMT_S32P: return ((const INT32 *)frame->extended_data[channel])[index] / 2147483648.0f;
+        case AV_SAMPLE_FMT_S32: return ((const INT32 *)frame->extended_data[0])[index * channels + channel] / 2147483648.0f;
         default:
             assert(0);
             return 0.0f;
@@ -462,7 +467,8 @@ static HRESULT convert_audio(struct asf_decoder *decoder, const AVFrame *frame, 
     BYTE *data;
 
     if (frame->format != AV_SAMPLE_FMT_FLTP && frame->format != AV_SAMPLE_FMT_FLT
-            && frame->format != AV_SAMPLE_FMT_S16P && frame->format != AV_SAMPLE_FMT_S16)
+            && frame->format != AV_SAMPLE_FMT_S16P && frame->format != AV_SAMPLE_FMT_S16
+            && frame->format != AV_SAMPLE_FMT_S32P && frame->format != AV_SAMPLE_FMT_S32)
     {
         /* TODO: convert other decoded sample formats */
         WARN("Unsupported decoded sample format %d.\n", frame->format);
@@ -478,6 +484,7 @@ static HRESULT convert_audio(struct asf_decoder *decoder, const AVFrame *frame, 
     {
         case WG_AUDIO_FORMAT_U8: sample_size = 1; break;
         case WG_AUDIO_FORMAT_S16LE: sample_size = 2; break;
+        case WG_AUDIO_FORMAT_S24LE: sample_size = 3; break;
         default: sample_size = 4; break;
     }
     size = frame->nb_samples * channels * sample_size;
@@ -505,6 +512,14 @@ static HRESULT convert_audio(struct asf_decoder *decoder, const AVFrame *frame, 
                 {
                     INT16 sample = (INT16)(value * 32767.0f);
                     memcpy(data + offset, &sample, sizeof(sample));
+                    break;
+                }
+                case WG_AUDIO_FORMAT_S24LE:
+                {
+                    INT32 sample = (INT32)(value * 8388607.0f);
+                    data[offset] = sample;
+                    data[offset + 1] = sample >> 8;
+                    data[offset + 2] = sample >> 16;
                     break;
                 }
                 case WG_AUDIO_FORMAT_S32LE:

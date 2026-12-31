@@ -468,20 +468,54 @@ failed:
 
 static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
 {
+#ifdef __LIBERNT__
+    struct wma_decoder *decoder = impl_from_IMFTransform(iface);
+
+    TRACE("iface %p, id %lu, type %p.\n", iface, id, type);
+
+    if (IsEqualGUID(&decoder->input_type.majortype, &GUID_NULL))
+        return MF_E_TRANSFORM_TYPE_NOT_SET;
+    return MFCreateMediaTypeFromRepresentation(AM_MEDIA_TYPE_REPRESENTATION, &decoder->input_type, type);
+#else
     FIXME("iface %p, id %lu, type %p stub!\n", iface, id, type);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI transform_GetOutputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
 {
+#ifdef __LIBERNT__
+    struct wma_decoder *decoder = impl_from_IMFTransform(iface);
+
+    TRACE("iface %p, id %lu, type %p.\n", iface, id, type);
+
+    if (IsEqualGUID(&decoder->output_type.majortype, &GUID_NULL))
+        return MF_E_TRANSFORM_TYPE_NOT_SET;
+    return MFCreateMediaTypeFromRepresentation(AM_MEDIA_TYPE_REPRESENTATION, &decoder->output_type, type);
+#else
     FIXME("iface %p, id %lu, type %p stub!\n", iface, id, type);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI transform_GetInputStatus(IMFTransform *iface, DWORD id, DWORD *flags)
 {
+#ifdef __LIBERNT__
+    struct wma_decoder *decoder = impl_from_IMFTransform(iface);
+    bool accepts_input;
+
+    TRACE("iface %p, id %lu, flags %p.\n", iface, id, flags);
+
+    if (!decoder->wg_transform)
+        return MF_E_TRANSFORM_TYPE_NOT_SET;
+    if (!wg_transform_get_status(decoder->wg_transform, &accepts_input))
+        return E_FAIL;
+    *flags = accepts_input ? MFT_INPUT_STATUS_ACCEPT_DATA : 0;
+    return S_OK;
+#else
     FIXME("iface %p, id %lu, flags %p stub!\n", iface, id, flags);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI transform_GetOutputStatus(IMFTransform *iface, DWORD *flags)
@@ -504,8 +538,33 @@ static HRESULT WINAPI transform_ProcessEvent(IMFTransform *iface, DWORD id, IMFM
 
 static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
 {
+#ifdef __LIBERNT__
+    struct wma_decoder *decoder = impl_from_IMFTransform(iface);
+    HRESULT hr;
+
+    TRACE("iface %p, message %#x, param %p.\n", iface, message, (void *)param);
+
+    switch (message)
+    {
+    case MFT_MESSAGE_COMMAND_DRAIN:
+        if (!decoder->wg_transform)
+            return MF_E_TRANSFORM_TYPE_NOT_SET;
+        return wg_transform_drain(decoder->wg_transform);
+
+    case MFT_MESSAGE_COMMAND_FLUSH:
+        if (!decoder->wg_transform)
+            return MF_E_TRANSFORM_TYPE_NOT_SET;
+        if (SUCCEEDED(hr = wg_transform_flush(decoder->wg_transform)))
+            wg_sample_queue_flush(decoder->wg_sample_queue, true);
+        return hr;
+
+    default:
+        return S_OK;
+    }
+#else
     FIXME("iface %p, message %#x, param %p stub!\n", iface, message, (void *)param);
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)

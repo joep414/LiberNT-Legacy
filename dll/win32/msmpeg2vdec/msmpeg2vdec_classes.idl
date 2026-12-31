@@ -1,7 +1,7 @@
 /*
  * PROJECT:     ReactOS Media Foundation decoders
  * FILE:        dll/win32/msmpeg2vdec/msmpeg2vdec_classes.idl
- * PURPOSE:     COM classes of the H.264 and AAC decoders
+ * PURPOSE:     COM classes of the decoders
  *
  * SPDX-FileCopyrightText: 2026 Ahmed ARIF
  * SPDX-License-Identifier: GPL-3.0-only
@@ -26,3 +26,27 @@ coclass CMSAACDecMFT {}
     uuid(e3aaf548-c9a4-4c6e-234d-5ada374b0000)
 ]
 coclass CMSVPxDecoder {}
+
+[
+    threading(both),
+    uuid(2d709e52-123f-49b5-9cbc-9af5cde28fb9)
+]
+coclass CMSMPEGDecoderMFT {}
+
+[
+    threading(both),
+    uuid(70707b39-b2ca-4015-abea-f8447d22d88b)
+]
+coclass CMSMPEGAudDecMFT {}
+
+[
+    threading(both),
+    uuid(2eeb4adf-4578-4d10-bca7-bb955f56320a)
+]
+coclass CWMADecMediaObject {}
+
+[
+    threading(both),
+    uuid(82d353df-90bd-4382-8bc2-3f6192b76e34)
+]
+coclass CWMVDecMediaObject {}

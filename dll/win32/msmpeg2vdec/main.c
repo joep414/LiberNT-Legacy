@@ -1,7 +1,7 @@
 /*
  * PROJECT:     ReactOS Media Foundation decoders
  * FILE:        dll/win32/msmpeg2vdec/main.c
- * PURPOSE:     Class factories and registration of the H.264 and AAC decoders
+ * PURPOSE:     Class factories and registration of the decoders
  *
  * SPDX-FileCopyrightText: 2026 Ahmed ARIF
  * SPDX-License-Identifier: GPL-3.0-only
@@ -11,7 +11,9 @@
 
 #include "mfapi.h"
 #include "mferror.h"
+#include "mfidl.h"
 #include "rpcproxy.h"
+#include "wmcodecdsp.h"
 
 #include "wine/debug.h"
 
@@ -51,6 +53,7 @@ struct class_factory
 {
     IClassFactory IClassFactory_iface;
     HRESULT (*create_instance)(REFIID riid, void **out);
+    HRESULT (*create_aggregated)(IUnknown *outer, IUnknown **out);
 };
 
 static inline struct class_factory *impl_from_IClassFactory(IClassFactory *iface)
@@ -93,10 +96,14 @@ static HRESULT WINAPI class_factory_CreateInstance(IClassFactory *iface, IUnknow
     TRACE("iface %p, outer %p, iid %s, out %p.\n", iface, outer, debugstr_guid(iid), out);
 
     *out = NULL;
-    if (outer)
+    if (outer && (!factory->create_aggregated || !IsEqualGUID(iid, &IID_IUnknown)))
         return CLASS_E_NOAGGREGATION;
 
-    if (SUCCEEDED(hr = factory->create_instance(&IID_IUnknown, (void **)&unknown)))
+    if (factory->create_aggregated)
+        hr = factory->create_aggregated(outer, &unknown);
+    else
+        hr = factory->create_instance(&IID_IUnknown, (void **)&unknown);
+    if (SUCCEEDED(hr))
     {
         hr = IUnknown_QueryInterface(unknown, iid, out);
         IUnknown_Release(unknown);
@@ -122,6 +129,26 @@ static const IClassFactoryVtbl class_factory_vtbl =
 static struct class_factory h264_decoder_factory = {{&class_factory_vtbl}, h264_decoder_create};
 static struct class_factory aac_decoder_factory = {{&class_factory_vtbl}, aac_decoder_create};
 static struct class_factory vpx_decoder_factory = {{&class_factory_vtbl}, vpx_decoder_create};
+static struct class_factory mpeg_video_decoder_factory = {{&class_factory_vtbl}, mpeg_video_decoder_create};
+static struct class_factory mpeg_audio_decoder_factory = {{&class_factory_vtbl}, mpeg_audio_decoder_create};
+static struct class_factory wma_decoder_factory = {{&class_factory_vtbl}, NULL, wma_decoder_create};
+static struct class_factory wmv_decoder_factory = {{&class_factory_vtbl}, NULL, wmv_decoder_create};
+
+static const struct
+{
+    const CLSID *clsid;
+    struct class_factory *factory;
+}
+class_factories[] =
+{
+    {&CLSID_MSH264DecoderMFT, &h264_decoder_factory},
+    {&CLSID_MSAACDecMFT, &aac_decoder_factory},
+    {&CLSID_MSVPxDecoder, &vpx_decoder_factory},
+    {&CLSID_MSMPEGDecoderMFT, &mpeg_video_decoder_factory},
+    {&CLSID_MSMPEGAudDecMFT, &mpeg_audio_decoder_factory},
+    {&CLSID_CWMADecMediaObject, &wma_decoder_factory},
+    {&CLSID_CWMVDecMediaObject, &wmv_decoder_factory},
+};
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
@@ -134,22 +161,22 @@ BOOL msmpeg2vdec_load_ffmpeg(VOID);
 
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
+    unsigned int i;
+
     TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
 
     *out = NULL;
-    if ((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) || IsEqualGUID(clsid, &CLSID_MSAACDecMFT) ||
-         IsEqualGUID(clsid, &CLSID_MSVPxDecoder)) &&
-        !msmpeg2vdec_load_ffmpeg())
+    for (i = 0; i < ARRAY_SIZE(class_factories); ++i)
     {
-        WARN("FFmpeg is not installed.\n");
-        return CLASS_E_CLASSNOTAVAILABLE;
+        if (!IsEqualGUID(clsid, class_factories[i].clsid))
+            continue;
+        if (!msmpeg2vdec_load_ffmpeg())
+        {
+            WARN("FFmpeg is not installed.\n");
+            return CLASS_E_CLASSNOTAVAILABLE;
+        }
+        return IClassFactory_QueryInterface(&class_factories[i].factory->IClassFactory_iface, iid, out);
     }
-    if (IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT))
-        return IClassFactory_QueryInterface(&h264_decoder_factory.IClassFactory_iface, iid, out);
-    if (IsEqualGUID(clsid, &CLSID_MSAACDecMFT))
-        return IClassFactory_QueryInterface(&aac_decoder_factory.IClassFactory_iface, iid, out);
-    if (IsEqualGUID(clsid, &CLSID_MSVPxDecoder))
-        return IClassFactory_QueryInterface(&vpx_decoder_factory.IClassFactory_iface, iid, out);
 
     FIXME("Unknown class %s.\n", debugstr_guid(clsid));
     return CLASS_E_CLASSNOTAVAILABLE;

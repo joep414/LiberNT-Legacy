@@ -1980,6 +1980,66 @@ HRESULT vpx_decoder_create(REFIID riid, void **out)
     IMFTransform_Release(&decoder->IMFTransform_iface);
     return hr;
 }
+
+static const GUID *const mpeg_video_decoder_input_types[] =
+{
+    &MFVideoFormat_MPEG2,
+    &MFVideoFormat_MPG1,
+};
+
+static const GUID *const mpeg_video_decoder_output_types[] =
+{
+    &MFVideoFormat_NV12,
+    &MFVideoFormat_YV12,
+    &MFVideoFormat_IYUV,
+    &MFVideoFormat_I420,
+    &MFVideoFormat_YUY2,
+};
+
+HRESULT mpeg_video_decoder_create(REFIID riid, void **out)
+{
+    const MFVIDEOFORMAT output_format =
+    {
+        .dwSize = sizeof(MFVIDEOFORMAT),
+        .videoInfo = {.dwWidth = 1920, .dwHeight = 1080},
+        .guidFormat = MFVideoFormat_I420,
+    };
+    const MFVIDEOFORMAT input_format =
+    {
+        .dwSize = sizeof(MFVIDEOFORMAT),
+        .guidFormat = MFVideoFormat_MPEG2,
+    };
+    struct video_decoder *decoder;
+    HRESULT hr;
+
+    TRACE("riid %s, out %p.\n", debugstr_guid(riid), out);
+
+    if (FAILED(hr = check_video_transform_support(&input_format, &output_format)))
+    {
+        ERR("MPEG video decoding is not available, hr %#lx.\n", hr);
+        return hr;
+    }
+
+    if (FAILED(hr = video_decoder_create_with_types(mpeg_video_decoder_input_types, ARRAY_SIZE(mpeg_video_decoder_input_types),
+            mpeg_video_decoder_output_types, ARRAY_SIZE(mpeg_video_decoder_output_types), NULL, &decoder)))
+        return hr;
+
+    decoder->input_info.dwFlags = MFT_INPUT_STREAM_WHOLE_SAMPLES | MFT_INPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER
+            | MFT_INPUT_STREAM_FIXED_SAMPLE_SIZE;
+    decoder->input_info.cbSize = 0x1000;
+    decoder->output_info.dwFlags = MFT_OUTPUT_STREAM_WHOLE_SAMPLES | MFT_OUTPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER
+            | MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE;
+    decoder->output_info.cbSize = 1920 * 1088 * 2;
+
+    decoder->wg_transform_attrs.output_plane_align = 15;
+    decoder->wg_transform_attrs.allow_format_change = TRUE;
+
+    TRACE("Created MPEG video transform %p.\n", &decoder->IMFTransform_iface);
+
+    hr = IMFTransform_QueryInterface(&decoder->IMFTransform_iface, riid, out);
+    IMFTransform_Release(&decoder->IMFTransform_iface);
+    return hr;
+}
 #endif
 
 extern GUID MFVideoFormat_IV50;
@@ -2043,12 +2103,16 @@ static const GUID *const wmv_decoder_output_types[] =
     &MFVideoFormat_YUY2,
     &MFVideoFormat_UYVY,
     &MFVideoFormat_YVYU,
+#ifndef __LIBERNT__ /* The FFmpeg backend does not convert to these. */
     &MFVideoFormat_NV11,
+#endif
     &MFVideoFormat_RGB32,
     &MFVideoFormat_RGB24,
     &MFVideoFormat_RGB565,
     &MFVideoFormat_RGB555,
+#ifndef __LIBERNT__
     &MFVideoFormat_RGB8,
+#endif
 };
 
 HRESULT wmv_decoder_create(IUnknown *outer, IUnknown **out)

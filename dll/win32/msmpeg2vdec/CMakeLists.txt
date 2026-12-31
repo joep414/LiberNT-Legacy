@@ -24,7 +24,8 @@ list(APPEND SOURCE
     rsrc.rc
     ${WINEGSTREAMER_DIR}/aac_decoder.c
     ${WINEGSTREAMER_DIR}/video_decoder.c
-    ${WINEGSTREAMER_DIR}/wg_sample.c)
+    ${WINEGSTREAMER_DIR}/wg_sample.c
+    ${WINEGSTREAMER_DIR}/wma_decoder.c)
 
 add_library(msmpeg2vdec MODULE
     ${SOURCE}
@@ -37,7 +38,7 @@ target_include_directories(msmpeg2vdec PRIVATE "${FFMPEG_ROOT}/include")
 target_compile_definitions(msmpeg2vdec PRIVATE __WINESRC__)
 set_module_type(msmpeg2vdec win32dll)
 target_link_libraries(msmpeg2vdec strmbase mfuuid dx10guid dmoguids strmiids wmcodecdspuuid uuid wine wine_dll_canunload wine_dll_register)
-add_importlibs(msmpeg2vdec mf mfplat ole32 oleaut32 user32 msvcrt kernel32 ntdll)
+add_importlibs(msmpeg2vdec mf mfplat msdmo ole32 oleaut32 user32 msvcrt kernel32 ntdll)
 add_dependencies(msmpeg2vdec wineheaders dxsdk ffmpeg)
 add_cd_file(TARGET msmpeg2vdec DESTINATION libernt/system32 FOR all)
 set_wine_module(msmpeg2vdec)

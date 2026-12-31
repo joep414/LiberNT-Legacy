@@ -1045,8 +1045,10 @@ windows/system32/wkssvc.dll
 windows/system32/wlanapi.dll
 windows/system32/wldap32.dll
 windows/system32/wldp.dll
+windows/system32/wmadmod.dll
 windows/system32/wmi.dll
 windows/system32/wmvcore.dll
+windows/system32/wmvdecod.dll
 windows/system32/wow64.dll
 windows/system32/wow64base.dll
 windows/system32/wow64con.dll
@@ -1541,8 +1543,10 @@ windows/syswow64/wkscli.dll
 windows/syswow64/wlanapi.dll
 windows/syswow64/wldap32.dll
 windows/syswow64/wldp.dll
+windows/syswow64/wmadmod.dll
 windows/syswow64/wmi.dll
 windows/syswow64/wmvcore.dll
+windows/syswow64/wmvdecod.dll
 windows/syswow64/ws2_32.dll
 windows/syswow64/ws2help.dll
 windows/syswow64/wscript.exe

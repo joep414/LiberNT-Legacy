@@ -454,9 +454,11 @@ set(COMPAT_RUNTIME_MODULES
     wlanapi
     wldap32
     wldp
+    wmadmod
     wmi
     wmiutils
     wmvcore
+    wmvdecod
     wofutil
     ws2_32
     ws2help

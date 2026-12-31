@@ -137,11 +137,11 @@ ExternalProject_Add(ffmpeg
         --disable-everything
         --enable-swresample
         --enable-d3d11va
-        --enable-decoder=h264,aac,aac_latm,vp9,av1
-        --enable-parser=h264,aac,aac_latm,mpegaudio,vp9,av1
-        --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,av1_d3d11va,av1_d3d11va2
-        --enable-demuxer=mov,avi,wav,asf,mpegps,mp3,aac,h264
-        --enable-bsf=h264_mp4toannexb,aac_adtstoasc,null
+        --enable-decoder=h264,aac,aac_latm,vp9,av1,wmav1,wmav2,wmapro,wmalossless,wmavoice,wmv1,wmv2,wmv3,vc1,msmpeg4v1,msmpeg4v2,msmpeg4v3,mpeg1video,mpeg2video,mp1float,mp2float
+        --enable-parser=h264,aac,aac_latm,mpegaudio,mpegvideo,vp9,av1,vc1
+        --enable-hwaccel=h264_d3d11va,h264_d3d11va2,vp9_d3d11va,vp9_d3d11va2,av1_d3d11va,av1_d3d11va2,mpeg2_d3d11va,mpeg2_d3d11va2
+        --enable-demuxer=mov,avi,wav,asf,mpegps,mpegts,mpegvideo,mp3,aac,h264
+        --enable-bsf=h264_mp4toannexb,aac_adtstoasc,extract_extradata,null
         --enable-protocol=file
     BUILD_COMMAND ${FFMPEG_MAKE} -j${_ffmpeg_jobs}
     INSTALL_COMMAND ${FFMPEG_MAKE} install

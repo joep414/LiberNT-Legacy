@@ -13,6 +13,7 @@
 
 #include "mfapi.h"
 #include "mferror.h"
+#include "wmcodecdsp.h"
 
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
@@ -43,6 +44,7 @@ struct transform
     CRITICAL_SECTION cs;
     struct wg_transform_attrs attrs;
     BOOL video;
+    BOOL windows_media_video;
 
     AVCodecContext *context;
     AVFrame *frame;
@@ -64,6 +66,7 @@ struct transform
 
     GUID output_subtype;
     MFVideoInfo output_info;
+    BOOL output_bottom_up;
     UINT32 stream_width;
     UINT32 stream_height;
     MFVideoArea stream_aperture;
@@ -92,6 +95,29 @@ static const GUID *const video_output_subtypes[] =
     &MFVideoFormat_IYUV,
     &MFVideoFormat_I420,
     &MFVideoFormat_YUY2,
+    &MFVideoFormat_UYVY,
+    &MFVideoFormat_YVYU,
+    &MFVideoFormat_RGB32,
+    &MFVideoFormat_RGB24,
+    &MFVideoFormat_RGB565,
+    &MFVideoFormat_RGB555,
+};
+
+extern const GUID MEDIASUBTYPE_VC1S;
+
+static const struct
+{
+    const GUID *subtype;
+    enum AVCodecID codec_id;
+}
+windows_media_video_codecs[] =
+{
+    {&MFVideoFormat_WMV1, AV_CODEC_ID_WMV1},
+    {&MFVideoFormat_WMV2, AV_CODEC_ID_WMV2},
+    {&MFVideoFormat_WMV3, AV_CODEC_ID_WMV3},
+    {&MFVideoFormat_WVC1, AV_CODEC_ID_VC1},
+    {&MEDIASUBTYPE_WMVA,  AV_CODEC_ID_VC1},
+    {&MEDIASUBTYPE_VC1S,  AV_CODEC_ID_VC1},
 };
 
 static struct transform *get_transform(wg_transform_t handle)
@@ -119,13 +145,47 @@ static BOOL is_h264_subtype(const GUID *subtype)
     return IsEqualGUID(subtype, &MFVideoFormat_H264) || IsEqualGUID(subtype, &MFVideoFormat_H264_ES);
 }
 
+static enum AVCodecID get_windows_media_video_codec_id(const GUID *subtype)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(windows_media_video_codecs); ++i)
+        if (IsEqualGUID(subtype, windows_media_video_codecs[i].subtype))
+            return windows_media_video_codecs[i].codec_id;
+    return AV_CODEC_ID_NONE;
+}
+
+static enum AVCodecID get_windows_media_audio_codec_id(DWORD format_tag)
+{
+    switch (format_tag)
+    {
+    case WAVE_FORMAT_MSAUDIO1: return AV_CODEC_ID_WMAV1;
+    case WAVE_FORMAT_WMAUDIO2: return AV_CODEC_ID_WMAV2;
+    case WAVE_FORMAT_WMAUDIO3: return AV_CODEC_ID_WMAPRO;
+    case WAVE_FORMAT_WMAUDIO_LOSSLESS: return AV_CODEC_ID_WMALOSSLESS;
+    default: return AV_CODEC_ID_NONE;
+    }
+}
+
+/* The data that follows WAVEFORMATEX in MPEG1WAVEFORMAT starts with the layer. */
+static enum AVCodecID get_mpeg_audio_codec_id(const BYTE *user_data, UINT32 size)
+{
+    if (size >= sizeof(WORD) && (user_data[0] | user_data[1] << 8) == ACM_MPEG_LAYER1)
+        return AV_CODEC_ID_MP1;
+    return AV_CODEC_ID_MP2;
+}
+
 static enum AVCodecID get_video_codec_id(const GUID *subtype)
 {
     if (is_h264_subtype(subtype))
         return AV_CODEC_ID_H264;
     if (IsEqualGUID(subtype, &MFVideoFormat_VP90))
         return AV_CODEC_ID_VP9;
-    return AV_CODEC_ID_NONE;
+    if (IsEqualGUID(subtype, &MFVideoFormat_MPG1))
+        return AV_CODEC_ID_MPEG1VIDEO;
+    if (IsEqualGUID(subtype, &MFVideoFormat_MPEG2))
+        return AV_CODEC_ID_MPEG2VIDEO;
+    return get_windows_media_video_codec_id(subtype);
 }
 
 static void clear_queue(struct transform *transform)
@@ -221,10 +281,23 @@ static HRESULT set_h264_extradata(AVCodecContext *context, const BYTE *data, UIN
     return hr;
 }
 
-static HRESULT get_video_output(IMFMediaType *type, GUID *subtype, MFVideoInfo *info, MFRatio *aspect)
+/* The size of an RGB pixel, or 0 for a YUV subtype. */
+static UINT32 get_rgb_pixel_size(const GUID *subtype)
 {
+    if (IsEqualGUID(subtype, &MFVideoFormat_RGB32))
+        return 4;
+    if (IsEqualGUID(subtype, &MFVideoFormat_RGB24))
+        return 3;
+    if (IsEqualGUID(subtype, &MFVideoFormat_RGB565) || IsEqualGUID(subtype, &MFVideoFormat_RGB555))
+        return 2;
+    return 0;
+}
+
+static HRESULT get_video_output(IMFMediaType *type, GUID *subtype, MFVideoInfo *info, MFRatio *aspect,
+        BOOL *bottom_up)
+{
+    UINT32 size, stride;
     UINT64 ratio;
-    UINT32 size;
     HRESULT hr;
 
     memset(info, 0, sizeof(*info));
@@ -244,6 +317,10 @@ static HRESULT get_video_output(IMFMediaType *type, GUID *subtype, MFVideoInfo *
     if (FAILED(IMFMediaType_GetBlob(type, &MF_MT_MINIMUM_DISPLAY_APERTURE, (BYTE *)&info->MinimumDisplayAperture,
             sizeof(info->MinimumDisplayAperture), &size)))
         memset(&info->MinimumDisplayAperture, 0, sizeof(info->MinimumDisplayAperture));
+
+    /* Only RGB pictures can be stored bottom-up. */
+    *bottom_up = get_rgb_pixel_size(subtype) && SUCCEEDED(IMFMediaType_GetUINT32(type, &MF_MT_DEFAULT_STRIDE, &stride))
+            && (INT32)stride < 0;
 
     aspect->Numerator = aspect->Denominator = 1;
     if (SUCCEEDED(IMFMediaType_GetUINT64(type, &MF_MT_PIXEL_ASPECT_RATIO, &ratio)) && (ratio >> 32) && (UINT32)ratio)
@@ -377,10 +454,11 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
         return MF_E_INVALIDMEDIATYPE;
     }
     if (FAILED(hr = get_video_output(output_type, &transform->output_subtype, &transform->output_info,
-            &transform->stream_aspect)))
+            &transform->stream_aspect, &transform->output_bottom_up)))
         return hr;
 
     transform->video = TRUE;
+    transform->windows_media_video = get_windows_media_video_codec_id(&subtype) != AV_CODEC_ID_NONE;
     transform->stream_width = transform->output_info.dwWidth;
     transform->stream_height = transform->output_info.dwHeight;
     transform->stream_aperture = transform->output_info.MinimumDisplayAperture;
@@ -408,13 +486,34 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
     else if (hr == S_OK)
         context->thread_count = 1;
 
-    if (codec_id == AV_CODEC_ID_H264
+    if ((codec_id == AV_CODEC_ID_H264 || codec_id == AV_CODEC_ID_MPEG1VIDEO || codec_id == AV_CODEC_ID_MPEG2VIDEO)
             && SUCCEEDED(IMFMediaType_GetAllocatedBlob(input_type, &MF_MT_MPEG_SEQUENCE_HEADER, &header, &header_size)))
     {
-        hr = set_h264_extradata(context, header, header_size);
+        if (codec_id == AV_CODEC_ID_H264)
+            hr = set_h264_extradata(context, header, header_size);
+        else
+            hr = set_extradata(context, header, header_size);
         CoTaskMemFree(header);
         if (FAILED(hr))
             return hr;
+    }
+
+    if (transform->windows_media_video)
+    {
+        /* These streams do not carry their size, and keep the codec's settings in the media type. */
+        context->codec_tag = subtype.Data1;
+        if (SUCCEEDED(IMFMediaType_GetUINT64(input_type, &MF_MT_FRAME_SIZE, &ratio)))
+        {
+            context->width = ratio >> 32;
+            context->height = (UINT32)ratio;
+        }
+        if (SUCCEEDED(IMFMediaType_GetAllocatedBlob(input_type, &MF_MT_USER_DATA, &header, &header_size)))
+        {
+            hr = set_extradata(context, header, header_size);
+            CoTaskMemFree(header);
+            if (FAILED(hr))
+                return hr;
+        }
     }
 
     if ((ret = avcodec_open2(context, codec, NULL)) < 0)
@@ -476,8 +575,8 @@ static HRESULT set_audio_output(struct transform *transform, IMFMediaType *type)
 
 static HRESULT create_audio(struct transform *transform, IMFMediaType *input_type, IMFMediaType *output_type)
 {
-    UINT32 payload = 0, channels = 0, rate = 0, size = 0, config = 0;
-    enum AVCodecID codec_id = AV_CODEC_ID_AAC;
+    UINT32 payload = 0, channels = 0, rate = 0, size = 0, config = 0, value;
+    enum AVCodecID codec_id = AV_CODEC_ID_AAC, windows_media_id;
     AVCodecContext *context = NULL;
     const AVCodec *codec = NULL;
     BYTE *user_data;
@@ -498,7 +597,16 @@ static HRESULT create_audio(struct transform *transform, IMFMediaType *input_typ
         size = 0;
     }
 
-    if (IsEqualGUID(&subtype, &MFAudioFormat_AAC))
+    windows_media_id = get_windows_media_audio_codec_id(subtype.Data1);
+    if (windows_media_id != AV_CODEC_ID_NONE)
+        codec_id = windows_media_id;
+    else if (IsEqualGUID(&subtype, &MFAudioFormat_MPEG))
+    {
+        /* Every frame describes itself, so none of the user data is for the decoder. */
+        codec_id = get_mpeg_audio_codec_id(user_data, size);
+        config = size;
+    }
+    else if (IsEqualGUID(&subtype, &MFAudioFormat_AAC))
     {
         /* The user data holds the HEAACWAVEINFO fields that follow WAVEFORMATEX,
          * then the AudioSpecificConfig. */
@@ -529,6 +637,16 @@ static HRESULT create_audio(struct transform *transform, IMFMediaType *input_typ
             context->sample_rate = rate;
         if (channels)
             av_channel_layout_default(&context->ch_layout, channels);
+        if (windows_media_id != AV_CODEC_ID_NONE)
+        {
+            context->codec_tag = subtype.Data1;
+            if (SUCCEEDED(IMFMediaType_GetUINT32(input_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &value)))
+                context->block_align = value;
+            if (SUCCEEDED(IMFMediaType_GetUINT32(input_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &value)))
+                context->bit_rate = (INT64)value * 8;
+            if (SUCCEEDED(IMFMediaType_GetUINT32(input_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &value)))
+                context->bits_per_coded_sample = value;
+        }
         if (!payload && size > config)
             hr = set_extradata(context, user_data + config, size - config);
     }
@@ -538,11 +656,11 @@ static HRESULT create_audio(struct transform *transform, IMFMediaType *input_typ
 
     if ((ret = avcodec_open2(context, codec, NULL)) < 0)
     {
-        ERR("Failed to open the AAC decoder, error %d.\n", ret);
+        ERR("Failed to open the %s decoder, error %d.\n", codec->name, ret);
         return E_FAIL;
     }
 
-    TRACE("Created AAC decoder %p, payload %u, %u Hz, %u channels.\n", transform, payload, rate, channels);
+    TRACE("Created %s decoder %p, payload %u, %u Hz, %u channels.\n", codec->name, transform, payload, rate, channels);
     return S_OK;
 }
 
@@ -617,6 +735,10 @@ HRESULT wg_transform_push_data(wg_transform_t handle, struct wg_sample *sample)
             memcpy(packet->data, wg_sample_data(sample), sample->size);
             if (sample->flags & WG_SAMPLE_FLAG_HAS_PTS)
                 packet->pts = sample->pts;
+            /* The times of a Windows Media stream with B frames may be in decoding order. With both
+             * set, libavcodec uses the ones that keep the pictures in order. */
+            if (transform->windows_media_video)
+                packet->dts = packet->pts;
             if (sample->flags & WG_SAMPLE_FLAG_HAS_DURATION)
                 packet->duration = sample->duration;
             if (sample->flags & WG_SAMPLE_FLAG_SYNC_POINT)
@@ -743,6 +865,60 @@ static void interleave_chroma_row(BYTE *dst, const BYTE *u, const BYTE *v, UINT3
     }
 }
 
+static BYTE clamp_component(int value)
+{
+    return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+/* Converts a row of BT.601 video range samples. */
+static void convert_rgb_row(BYTE *dst, const BYTE *y, const BYTE *u, const BYTE *v, UINT32 width, const GUID *subtype)
+{
+    UINT32 pixel_size = get_rgb_pixel_size(subtype), i;
+    BOOL rgb555 = IsEqualGUID(subtype, &MFVideoFormat_RGB555);
+    int luma, red = 0, green = 0, blue = 0;
+    BYTE r, g, b;
+
+    for (i = 0; i < width; ++i, dst += pixel_size)
+    {
+        if (!(i & 1))
+        {
+            int cb = u[i / 2] - 128, cr = v[i / 2] - 128;
+
+            red = 409 * cr + 128;
+            green = -100 * cb - 208 * cr + 128;
+            blue = 516 * cb + 128;
+        }
+        luma = 298 * (y[i] - 16);
+        r = clamp_component((luma + red) >> 8);
+        g = clamp_component((luma + green) >> 8);
+        b = clamp_component((luma + blue) >> 8);
+
+        if (pixel_size == 2)
+            *(WORD *)dst = rgb555 ? (r >> 3) << 10 | (g >> 3) << 5 | b >> 3 : (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        else
+        {
+            dst[0] = b;
+            dst[1] = g;
+            dst[2] = r;
+            if (pixel_size == 4)
+                dst[3] = 0;
+        }
+    }
+}
+
+static void pack_uyvy_row(BYTE *dst, const BYTE *y, const BYTE *u, const BYTE *v, UINT32 width)
+{
+    UINT32 i;
+
+    for (i = 0; i < width; i += 2, dst += 4)
+    {
+        dst[0] = u[i / 2];
+        dst[1] = y[i];
+        dst[2] = v[i / 2];
+        dst[3] = y[min(i + 1, width - 1)];
+    }
+}
+
 static void pack_yuy2_row(BYTE *dst, const BYTE *y, const BYTE *u, const BYTE *v, UINT32 width)
 {
     UINT32 i;
@@ -762,21 +938,57 @@ static void pack_yuy2_row(BYTE *dst, const BYTE *y, const BYTE *u, const BYTE *v
     }
 }
 
+/* Writes a format that keeps each picture row in one row of memory. */
+static void copy_packed_frame(const GUID *subtype, const AVFrame *frame, BYTE *data, INT32 pitch,
+        UINT32 width, UINT32 height, UINT32 plane_height)
+{
+    BOOL rgb = get_rgb_pixel_size(subtype) != 0;
+    const BYTE *y, *u, *v;
+    UINT32 row, src;
+
+    for (row = 0; row < plane_height; ++row, data += pitch)
+    {
+        src = min(row, height - 1);
+        y = frame->data[0] + (int)src * frame->linesize[0];
+        u = frame->data[1] + (int)(src / 2) * frame->linesize[1];
+        v = frame->data[2] + (int)(src / 2) * frame->linesize[2];
+
+        if (rgb)
+            convert_rgb_row(data, y, u, v, width, subtype);
+        else if (IsEqualGUID(subtype, &MFVideoFormat_UYVY))
+            pack_uyvy_row(data, y, u, v, width);
+        else if (IsEqualGUID(subtype, &MFVideoFormat_YVYU))
+            pack_yuy2_row(data, y, v, u, width);
+        else
+            pack_yuy2_row(data, y, u, v, width);
+    }
+}
+
 /* Lays out planes like Wine's GStreamer transform: rows padded to the plane
  * alignment, plus any padding the output type's display aperture requests. */
 static HRESULT copy_video_frame(struct transform *transform, const AVFrame *frame, struct wg_sample *sample)
 {
     const MFVideoArea *aperture = &transform->output_info.MinimumDisplayAperture;
-    BOOL yuy2 = IsEqualGUID(&transform->output_subtype, &MFVideoFormat_YUY2);
+    UINT32 rgb_size = get_rgb_pixel_size(&transform->output_subtype);
+    BOOL packed = rgb_size || IsEqualGUID(&transform->output_subtype, &MFVideoFormat_YUY2)
+            || IsEqualGUID(&transform->output_subtype, &MFVideoFormat_UYVY)
+            || IsEqualGUID(&transform->output_subtype, &MFVideoFormat_YVYU);
     BOOL nv12 = IsEqualGUID(&transform->output_subtype, &MFVideoFormat_NV12);
     UINT32 align = transform->attrs.output_plane_align, width = frame->width, height = frame->height;
-    UINT32 chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
     UINT32 plane_width = (width + align) & ~align, plane_height = (height + align) & ~align;
-    UINT32 pitch, chroma_pitch, chroma_rows, size, row;
+    UINT32 pitch, chroma_pitch, chroma_rows, chroma_width, chroma_height, row_size, size, row;
     BYTE *data = wg_sample_data(sample), *u_plane, *v_plane;
     LONG extra;
 
-    if (!is_mf_video_area_empty(aperture))
+    if (!transform->attrs.allow_format_change && transform->output_info.dwWidth && transform->output_info.dwHeight)
+    {
+        /* The client was not told about another size and laid out its buffer for this one. */
+        plane_width = transform->output_info.dwWidth;
+        plane_height = transform->output_info.dwHeight;
+        width = min(width, plane_width);
+        height = min(height, plane_height);
+    }
+    else if (!is_mf_video_area_empty(aperture))
     {
         if ((extra = (LONG)transform->output_info.dwWidth - aperture->OffsetX.value - aperture->Area.cx) > 0)
             plane_width = max(plane_width, width + extra);
@@ -784,42 +996,49 @@ static HRESULT copy_video_frame(struct transform *transform, const AVFrame *fram
             plane_height = max(plane_height, height + extra);
     }
 
-    if (sample->stride < 0)
+    chroma_width = (width + 1) / 2;
+    chroma_height = (height + 1) / 2;
+
+    if (rgb_size)
+        row_size = width * rgb_size;
+    else
+        row_size = packed ? chroma_width * 4 : width;
+
+    if (sample->stride < 0 && !rgb_size)
     {
-        FIXME("Bottom-up output is not supported.\n");
+        FIXME("Bottom-up YUV output is not supported.\n");
         return E_NOTIMPL;
     }
     if (sample->stride)
-        pitch = sample->stride;
+        pitch = abs(sample->stride);
+    else if (rgb_size)
+        pitch = (plane_width * rgb_size + 3) & ~3u;
     else
-        pitch = ((yuy2 ? plane_width * 2 : plane_width) + align) & ~align;
+        pitch = ((packed ? ((plane_width + 1) & ~1u) * 2 : plane_width) + align) & ~align;
 
     chroma_rows = (plane_height + 1) / 2;
     chroma_pitch = nv12 ? pitch : pitch / 2;
-    if (yuy2)
+    if (packed)
         size = pitch * plane_height;
     else if (nv12)
         size = pitch * (plane_height + chroma_rows);
     else
         size = pitch * plane_height + 2 * chroma_pitch * chroma_rows;
 
-    if (pitch < (yuy2 ? width * 2 : width) || (!yuy2 && chroma_pitch < (nv12 ? chroma_width * 2 : chroma_width))
+    if (pitch < row_size || (!packed && chroma_pitch < (nv12 ? chroma_width * 2 : chroma_width))
             || sample->max_size < size)
     {
         ERR("Output buffer is too small, pitch %u, size %u, need %ux%u.\n", pitch, sample->max_size, width, height);
         return MF_E_BUFFERTOOSMALL;
     }
 
-    if (yuy2)
+    if (packed)
     {
-        for (row = 0; row < plane_height; ++row)
-        {
-            UINT32 src = min(row, height - 1);
-
-            pack_yuy2_row(data + row * pitch, frame->data[0] + src * frame->linesize[0],
-                    frame->data[1] + (src / 2) * frame->linesize[1],
-                    frame->data[2] + (src / 2) * frame->linesize[2], width);
-        }
+        if (sample->stride ? sample->stride < 0 : transform->output_bottom_up)
+            copy_packed_frame(&transform->output_subtype, frame, data + pitch * (plane_height - 1), -(INT32)pitch,
+                    width, height, plane_height);
+        else
+            copy_packed_frame(&transform->output_subtype, frame, data, pitch, width, height, plane_height);
     }
     else
     {
@@ -886,6 +1105,13 @@ static HRESULT read_video(struct transform *transform, struct wg_sample *sample)
     if (frame->duration > 0)
     {
         sample->duration = frame->duration;
+        sample->flags |= WG_SAMPLE_FLAG_HAS_DURATION;
+    }
+    else if (transform->windows_media_video && (sample->flags & WG_SAMPLE_FLAG_HAS_PTS)
+            && transform->frame_rate.Numerator)
+    {
+        /* These streams usually time only the start of a picture. */
+        sample->duration = (UINT64)transform->frame_rate.Denominator * MF_TIME_BASE / transform->frame_rate.Numerator;
         sample->flags |= WG_SAMPLE_FLAG_HAS_DURATION;
     }
     sample->flags |= WG_SAMPLE_FLAG_SYNC_POINT;
@@ -1315,6 +1541,7 @@ HRESULT wg_transform_set_output_type(wg_transform_t handle, IMFMediaType *media_
 {
     struct transform *transform = get_transform(handle);
     MFVideoInfo info;
+    BOOL bottom_up;
     MFRatio aspect;
     GUID subtype;
     HRESULT hr;
@@ -1325,8 +1552,9 @@ HRESULT wg_transform_set_output_type(wg_transform_t handle, IMFMediaType *media_
 
     if (!transform->video)
         hr = set_audio_output(transform, media_type);
-    else if (SUCCEEDED(hr = get_video_output(media_type, &subtype, &info, &aspect)))
+    else if (SUCCEEDED(hr = get_video_output(media_type, &subtype, &info, &aspect, &bottom_up)))
     {
+        transform->output_bottom_up = bottom_up;
         transform->output_subtype = subtype;
         transform->output_info = info;
         transform->stream_aspect = aspect;
@@ -1390,8 +1618,14 @@ HRESULT check_video_transform_support(const MFVIDEOFORMAT *input, const MFVIDEOF
 
 HRESULT check_audio_transform_support(const WAVEFORMATEX *input, const WAVEFORMATEX *output)
 {
-    if (input->wFormatTag != WAVE_FORMAT_MPEG_HEAAC && input->wFormatTag != WAVE_FORMAT_RAW_AAC1
-            && input->wFormatTag != WAVE_FORMAT_MPEG_ADTS_AAC)
+    enum AVCodecID codec_id = get_windows_media_audio_codec_id(input->wFormatTag);
+
+    if (input->wFormatTag == WAVE_FORMAT_MPEG_HEAAC || input->wFormatTag == WAVE_FORMAT_RAW_AAC1
+            || input->wFormatTag == WAVE_FORMAT_MPEG_ADTS_AAC)
+        codec_id = AV_CODEC_ID_AAC;
+    if (input->wFormatTag == WAVE_FORMAT_MPEG)
+        codec_id = AV_CODEC_ID_MP2;
+    if (codec_id == AV_CODEC_ID_NONE)
         return MF_E_INVALIDMEDIATYPE;
-    return avcodec_find_decoder(AV_CODEC_ID_AAC) ? S_OK : MF_E_TOPO_CODEC_NOT_FOUND;
+    return avcodec_find_decoder(codec_id) ? S_OK : MF_E_TOPO_CODEC_NOT_FOUND;
 }

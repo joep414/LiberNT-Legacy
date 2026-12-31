@@ -68,6 +68,9 @@ struct aac_decoder
     struct aac_config config;
     IMFMediaType *input_type;
     IMFMediaType *output_type;
+#ifdef __LIBERNT__
+    BOOL mpeg_audio;
+#endif
 
     wg_transform_t wg_transform;
     struct wg_sample_queue *wg_sample_queue;
@@ -90,6 +93,52 @@ static HRESULT try_create_wg_transform(struct aac_decoder *decoder)
 
     return wg_transform_create_mf(decoder->input_type, decoder->output_type, &attrs, &decoder->wg_transform);
 }
+
+#ifdef __LIBERNT__
+/* The longest MPEG audio frame has this many samples. */
+#define MPEG_AUDIO_FRAME_SAMPLES 1152
+
+static UINT32 mpeg_audio_output_size(struct aac_decoder *decoder)
+{
+    UINT32 channels, bits;
+
+    if (!decoder->output_type
+            || FAILED(IMFMediaType_GetUINT32(decoder->output_type, &MF_MT_AUDIO_NUM_CHANNELS, &channels))
+            || FAILED(IMFMediaType_GetUINT32(decoder->output_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &bits)))
+        return 0;
+    return MPEG_AUDIO_FRAME_SAMPLES * channels * bits / 8;
+}
+
+static HRESULT mpeg_audio_create_input_type(IMFMediaType **type)
+{
+    HRESULT hr;
+
+    if (FAILED(hr = MFCreateMediaType(type)))
+        return hr;
+    if (FAILED(hr = IMFMediaType_SetGUID(*type, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio))
+            || FAILED(hr = IMFMediaType_SetGUID(*type, &MF_MT_SUBTYPE, &MFAudioFormat_MPEG))
+            || FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_COMPRESSED, TRUE)))
+    {
+        IMFMediaType_Release(*type);
+        *type = NULL;
+    }
+    return hr;
+}
+
+/* Only the subtype is needed, the frames describe the rest. */
+static HRESULT mpeg_audio_check_input_type(IMFMediaType *type)
+{
+    GUID major, subtype;
+    UINT32 channels;
+
+    if (FAILED(IMFMediaType_GetMajorType(type, &major)) || !IsEqualGUID(&major, &MFMediaType_Audio)
+            || FAILED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)) || !IsEqualGUID(&subtype, &MFAudioFormat_MPEG))
+        return MF_E_INVALIDMEDIATYPE;
+    if (SUCCEEDED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_NUM_CHANNELS, &channels)) && channels > 2)
+        return MF_E_INVALIDMEDIATYPE;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI transform_QueryInterface(IMFTransform *iface, REFIID iid, void **out)
 {
@@ -173,6 +222,10 @@ static HRESULT WINAPI transform_GetInputStreamInfo(IMFTransform *iface, DWORD id
         return MF_E_INVALIDSTREAMNUMBER;
 
     memset(info, 0, sizeof(*info));
+#ifdef __LIBERNT__
+    if (impl_from_IMFTransform(iface)->mpeg_audio)
+        return S_OK;
+#endif
     info->dwFlags = MFT_INPUT_STREAM_WHOLE_SAMPLES | MFT_INPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER
             | MFT_INPUT_STREAM_FIXED_SAMPLE_SIZE | MFT_INPUT_STREAM_HOLDS_BUFFERS;
 
@@ -189,6 +242,10 @@ static HRESULT WINAPI transform_GetOutputStreamInfo(IMFTransform *iface, DWORD i
     memset(info, 0, sizeof(*info));
     info->dwFlags = MFT_INPUT_STREAM_WHOLE_SAMPLES;
     info->cbSize = 0xc000;
+#ifdef __LIBERNT__
+    if (impl_from_IMFTransform(iface)->mpeg_audio)
+        info->cbSize = mpeg_audio_output_size(impl_from_IMFTransform(iface));
+#endif
 
     return S_OK;
 }
@@ -240,6 +297,10 @@ static HRESULT WINAPI transform_GetInputAvailableType(IMFTransform *iface, DWORD
     *type = NULL;
     if (id)
         return MF_E_INVALIDSTREAMNUMBER;
+#ifdef __LIBERNT__
+    if (decoder->mpeg_audio)
+        return index ? MF_E_NO_MORE_TYPES : mpeg_audio_create_input_type(type);
+#endif
     for (format = decoder->input_types; index > 0 && count > 0; index--, count--)
         format = NEXT_WAVEFORMATEXTENSIBLE(format);
     return count ? MFCreateAudioMediaType(&format->Format, (IMFAudioMediaType **)type) : MF_E_NO_MORE_TYPES;
@@ -305,6 +366,16 @@ static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWOR
         return hr;
     if (FAILED(hr = IMFMediaType_SetUINT32(media_type, &MF_MT_FIXED_SIZE_SAMPLES, 1)))
         goto done;
+#ifdef __LIBERNT__
+    if (decoder->mpeg_audio)
+    {
+        IMFMediaType_DeleteItem(media_type, &MF_MT_FIXED_SIZE_SAMPLES);
+        IMFMediaType_DeleteItem(media_type, &MF_MT_AUDIO_PREFER_WAVEFORMATEX);
+        IMFMediaType_DeleteItem(media_type, &MF_MT_USER_DATA);
+        hr = IMFMediaType_SetUINT32(media_type, &MF_MT_AUDIO_CHANNEL_MASK,
+                channel_count == 1 ? SPEAKER_FRONT_CENTER : KSAUDIO_SPEAKER_STEREO);
+    }
+#endif
 
 done:
     if (SUCCEEDED(hr))
@@ -390,6 +461,12 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
         return S_OK;
     }
 
+#ifdef __LIBERNT__
+    if (decoder->mpeg_audio)
+        hr = mpeg_audio_check_input_type(type);
+    else
+    {
+#endif
     if (FAILED(hr = MFCreateWaveFormatExFromMFMediaType(type, (WAVEFORMATEX **)&wfx, &size,
             MFWaveFormatExConvertFlag_ForceExtensible)))
         return hr;
@@ -398,6 +475,9 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
         format = NEXT_WAVEFORMATEXTENSIBLE(format);
     hr = count && valid_aac_config(type, wfx, size, &config) ? S_OK : MF_E_INVALIDMEDIATYPE;
     CoTaskMemFree(wfx);
+#ifdef __LIBERNT__
+    }
+#endif
     if (FAILED(hr) || (flags & MFT_SET_TYPE_TEST_ONLY))
         return hr;
 
@@ -665,23 +745,15 @@ static HEAACWAVEINFO aac_decoder_input_types[] =
 #undef MAKE_HEAACWAVEINFO
 };
 
-HRESULT aac_decoder_create(REFIID riid, void **ret)
+static HRESULT audio_decoder_create(const WAVEFORMATEXTENSIBLE *input_types, UINT input_type_count, void **ret)
 {
     struct aac_decoder *decoder;
     HRESULT hr;
 
-    TRACE("riid %s, ret %p.\n", debugstr_guid(riid), ret);
-
-    if (FAILED(hr = check_audio_transform_support(&aac_decoder_input_types[0].wfx, &aac_decoder_output_types[0].Format)))
-    {
-        ERR_(winediag)("GStreamer doesn't support AAC decoding, please install appropriate plugins\n");
-        return hr;
-    }
-
     if (!(decoder = calloc(1, sizeof(*decoder))))
         return E_OUTOFMEMORY;
-    decoder->input_types = (WAVEFORMATEXTENSIBLE *)aac_decoder_input_types;
-    decoder->input_type_count = ARRAY_SIZE(aac_decoder_input_types);
+    decoder->input_types = (WAVEFORMATEXTENSIBLE *)input_types;
+    decoder->input_type_count = input_type_count;
 
     if (FAILED(hr = MFCreateAttributes(&decoder->attributes, 1))
             || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MFT_SUPPORT_DYNAMIC_FORMAT_CHANGE, FALSE))
@@ -700,3 +772,42 @@ HRESULT aac_decoder_create(REFIID riid, void **ret)
     TRACE("Created decoder %p\n", *ret);
     return S_OK;
 }
+
+HRESULT aac_decoder_create(REFIID riid, void **ret)
+{
+    HRESULT hr;
+
+    TRACE("riid %s, ret %p.\n", debugstr_guid(riid), ret);
+
+    if (FAILED(hr = check_audio_transform_support(&aac_decoder_input_types[0].wfx, &aac_decoder_output_types[0].Format)))
+    {
+        ERR_(winediag)("GStreamer doesn't support AAC decoding, please install appropriate plugins\n");
+        return hr;
+    }
+
+    return audio_decoder_create((const WAVEFORMATEXTENSIBLE *)aac_decoder_input_types,
+            ARRAY_SIZE(aac_decoder_input_types), ret);
+}
+
+#ifdef __LIBERNT__
+HRESULT mpeg_audio_decoder_create(REFIID riid, void **ret)
+{
+    static const WAVEFORMATEX input_format = {.wFormatTag = WAVE_FORMAT_MPEG};
+    struct aac_decoder *decoder;
+    HRESULT hr;
+
+    TRACE("riid %s, ret %p.\n", debugstr_guid(riid), ret);
+
+    if (FAILED(hr = check_audio_transform_support(&input_format, &aac_decoder_output_types[0].Format)))
+    {
+        ERR("MPEG audio decoding is not available, hr %#lx.\n", hr);
+        return hr;
+    }
+    if (FAILED(hr = audio_decoder_create(NULL, 0, ret)))
+        return hr;
+
+    decoder = impl_from_IMFTransform(*ret);
+    decoder->mpeg_audio = TRUE;
+    return S_OK;
+}
+#endif
