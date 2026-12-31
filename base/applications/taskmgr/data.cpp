@@ -2984,6 +2984,17 @@ static void ResolveExtra(ProcRow& p)
             machine = native;
         StringCchCopyW(x->arch, _countof(x->arch), TmMachineName(machine));
 
+        ULONG needed = 0;
+        if (got && StrStrIW(path, L"\\ntvdm.exe") &&
+            NtQueryInformationProcess(h, ProcessCommandLineInformation, NULL, 0, &needed) == STATUS_INFO_LENGTH_MISMATCH)
+        {
+            UNICODE_STRING* line = (UNICODE_STRING*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, needed + sizeof(WCHAR));
+            if (line && NT_SUCCESS(NtQueryInformationProcess(h, ProcessCommandLineInformation, line, needed, &needed)) &&
+                line->Buffer && TmWin16Program(path, line->Buffer, x->path, _countof(x->path)))
+                StringCchCopyW(x->arch, _countof(x->arch), L"16-bit");
+            if (line) HeapFree(GetProcessHeap(), 0, line);
+        }
+
         CloseHandle(h);
     }
 
@@ -3039,7 +3050,7 @@ static void ResolveExtra(ProcRow& p)
     }
 
     if (!x->desc[0])
-        StringCchCopyW(x->desc, _countof(x->desc), p.image);
+        StringCchCopyW(x->desc, _countof(x->desc), lstrcmpW(x->arch, L"16-bit") ? p.image : PathFindFileNameW(x->path));
 }
 
 /* company name of an exe (startup page) */

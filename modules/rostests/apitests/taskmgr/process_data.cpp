@@ -50,6 +50,18 @@ START_TEST(process_data)
         { IMAGE_FILE_MACHINE_RISCV64, L"RISCV64" },
         { IMAGE_FILE_MACHINE_UNKNOWN, L"" }
     };
+    static const struct { const WCHAR *Image, *CommandLine, *Program; } Programs[] =
+    {
+        { L"C:\\Windows\\system32\\ntvdm.exe", L"\"C:\\Windows\\system32\\ntvdm.exe\" -a \"C:\\Old games\\a.exe\" b \"c\"",
+          L"C:\\Old games\\a.exe" },
+        { L"c:\\windows\\SYSTEM32\\NTVDM.EXE", L"\"x\" -a \"d:\\setup.exe\" ", L"d:\\setup.exe" },
+        { L"C:\\Windows\\system32\\ntvdm.exe", L"ntvdm.exe", NULL },
+        { L"C:\\Windows\\system32\\ntvdm.exe", L"\"ntvdm.exe\" -a \"unfinished", NULL },
+        { L"C:\\Windows\\system32\\ntvdm.exe", L"\"ntvdm.exe\" -a \"\"", NULL },
+        { L"C:\\Windows\\system32\\notntvdm.exe", L"\"x\" -a \"d:\\setup.exe\"", NULL },
+        { L"C:\\Windows\\notepad.exe", L"\"x\" -a \"d:\\setup.exe\"", NULL }
+    };
+    WCHAR Program[MAX_PATH];
     Vec<SidName> Cache;
     Vec<ProcExtra *> Extras;
     ProcExtra Known, Pending, Wanted;
@@ -59,6 +71,15 @@ START_TEST(process_data)
         ok(!lstrcmpW(TmMachineName(Machines[i].Machine), Machines[i].Name), "machine %#x: %s\n",
            Machines[i].Machine, wine_dbgstr_w(TmMachineName(Machines[i].Machine)));
     }
+
+    for (UINT i = 0; i < _countof(Programs); i++)
+    {
+        BOOL Found = TmWin16Program(Programs[i].Image, Programs[i].CommandLine, Program, _countof(Program));
+        ok(Found == (Programs[i].Program != NULL), "command line %u: found %d\n", i, Found);
+        if (Found && Programs[i].Program)
+            ok(!lstrcmpW(Program, Programs[i].Program), "command line %u: %s\n", i, wine_dbgstr_w(Program));
+    }
+    ok(!TmWin16Program(Programs[0].Image, Programs[0].CommandLine, Program, 5), "a path was cut\n");
 
     CheckName(Cache, WinLocalSystemSid, FALSE, L"0-18", 1);
     CheckName(Cache, WinLocalSystemSid, FALSE, L"0-18", 0);
