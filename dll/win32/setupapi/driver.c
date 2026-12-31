@@ -649,13 +649,13 @@ AddDriverToList(
     ASSERT(pId == InfIds + Length - 1);
 
     /* Read SectionName */
-    SectionName = MyMalloc(LINE_LEN);
+    SectionName = MyMalloc(LINE_LEN * sizeof(WCHAR));
     if (!SectionName)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         goto cleanup;
     }
-    ZeroMemory(SectionName, LINE_LEN);
+    ZeroMemory(SectionName, LINE_LEN * sizeof(WCHAR));
     Result = SetupGetStringFieldW(
         &ContextDevice,
         1,
@@ -666,13 +666,13 @@ AddDriverToList(
         goto cleanup;
 
     /* Read DriverDescription */
-    DriverDescription = MyMalloc(LINE_LEN);
+    DriverDescription = MyMalloc(LINE_LEN * sizeof(WCHAR));
     if (!DriverDescription)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         goto cleanup;
     }
-    ZeroMemory(DriverDescription, LINE_LEN);
+    ZeroMemory(DriverDescription, LINE_LEN * sizeof(WCHAR));
     Result = SetupGetStringFieldW(
         &ContextDevice,
         0, /* Field index */
@@ -728,7 +728,7 @@ GetVersionInformationFromInfFile(
         NULL, /* Context */
         hInf,
         Version, ClassGUID,
-        guidW, sizeof(guidW),
+        guidW, ARRAYSIZE(guidW),
         NULL /* Required size */))
     {
         goto cleanup;

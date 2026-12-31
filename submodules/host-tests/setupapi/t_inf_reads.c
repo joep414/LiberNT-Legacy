@@ -111,12 +111,72 @@ static FILETIME ToFileTime(ULONGLONG Time)
 DWORD WINAPI GetLastError(VOID) { return LastError; }
 VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
-LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size) { return FailAllocations ? NULL : calloc(1, Size ? Size : 1); }
-LPVOID WINAPI HeapReAlloc(HANDLE Heap, DWORD Flags, LPVOID Memory, SIZE_T Size) { return realloc(Memory, Size); }
-BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory) { free(Memory); return TRUE; }
-LPVOID WINAPI MyMalloc(DWORD Size) { return malloc(Size); }
-VOID WINAPI MyFree(LPVOID Memory) { free(Memory); }
-LPVOID WINAPI MyRealloc(LPVOID Memory, DWORD Size) { return realloc(Memory, Size); }
+
+/* New memory holds what was there before, and the bytes after a block belong to someone else */
+#define GUARD_SIZE 2048
+#define BLOCK_HEADER 16
+
+static PVOID AllocateBlock(SIZE_T Size)
+{
+    PUCHAR Block = malloc(BLOCK_HEADER + Size + GUARD_SIZE);
+
+    if (!Block)
+        exit(1);
+    *(SIZE_T *)Block = Size;
+    memset(Block + BLOCK_HEADER, 0xCC, Size);
+    memset(Block + BLOCK_HEADER + Size, 0xAB, GUARD_SIZE);
+    return Block + BLOCK_HEADER;
+}
+
+static VOID FreeBlock(PVOID Memory)
+{
+    PUCHAR Block = (PUCHAR)Memory - BLOCK_HEADER;
+    ULONG Changed = 0;
+
+    if (!Memory)
+        return;
+    for (ULONG i = 0; i < GUARD_SIZE; i++)
+        Changed += Block[BLOCK_HEADER + *(SIZE_T *)Block + i] != 0xAB;
+    CHECK(Changed == 0);
+    free(Block);
+}
+
+static PVOID ResizeBlock(DWORD Flags, PVOID Memory, SIZE_T Size)
+{
+    PUCHAR Block = (PUCHAR)Memory - BLOCK_HEADER;
+    SIZE_T OldSize = Memory ? *(SIZE_T *)Block : 0;
+    PVOID New;
+
+    if (Flags & HEAP_REALLOC_IN_PLACE_ONLY)
+    {
+        if (Size > OldSize)
+            return NULL;
+        *(SIZE_T *)Block = Size;
+        memset((PUCHAR)Memory + Size, 0xAB, GUARD_SIZE);
+        return Memory;
+    }
+    New = AllocateBlock(Size);
+    if (Memory)
+        memcpy(New, Memory, min(Size, OldSize));
+    if ((Flags & HEAP_ZERO_MEMORY) && Size > OldSize)
+        memset((PUCHAR)New + OldSize, 0, Size - OldSize);
+    FreeBlock(Memory);
+    return New;
+}
+
+LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
+{
+    PVOID Memory = FailAllocations ? NULL : AllocateBlock(Size);
+
+    if (Memory && (Flags & HEAP_ZERO_MEMORY))
+        memset(Memory, 0, Size);
+    return Memory;
+}
+LPVOID WINAPI HeapReAlloc(HANDLE Heap, DWORD Flags, LPVOID Memory, SIZE_T Size) { return ResizeBlock(Flags, Memory, Size); }
+BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory) { FreeBlock(Memory); return TRUE; }
+LPVOID WINAPI MyMalloc(DWORD Size) { return AllocateBlock(Size); }
+VOID WINAPI MyFree(LPVOID Memory) { FreeBlock(Memory); }
+LPVOID WINAPI MyRealloc(LPVOID Memory, DWORD Size) { return ResizeBlock(0, Memory, Size); }
 
 static LONG LockDepth;
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { CHECK(LockDepth == 0); LockDepth++; }
@@ -303,6 +363,94 @@ BOOL WINAPI SetupDiGetActualSectionToInstallW(HINF Inf, PCWSTR Section, PWSTR Ac
     return TRUE;
 }
 
+LPWSTR WINAPI lstrcpynW(LPWSTR Buffer, LPCWSTR String, int Size)
+{
+    int i;
+
+    for (i = 0; i + 1 < Size && String[i]; i++)
+        Buffer[i] = String[i];
+    if (Size > 0)
+        Buffer[i] = UNICODE_NULL;
+    return Buffer;
+}
+
+VOID WINAPI GetNativeSystemInfo(LPSYSTEM_INFO Info)
+{
+    memset(Info, 0, sizeof(*Info));
+    Info->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_INTEL;
+}
+
+static SP_DEVINSTALL_PARAMS_W InstallParams;
+
+BOOL WINAPI SetupDiGetDeviceInstallParamsW(HDEVINFO Set, PSP_DEVINFO_DATA Device, PSP_DEVINSTALL_PARAMS_W Params)
+{
+    *Params = InstallParams;
+    return TRUE;
+}
+
+BOOL WINAPI SetupDiSetDeviceInstallParamsW(HDEVINFO Set, PSP_DEVINFO_DATA Device, PSP_DEVINSTALL_PARAMS_W Params)
+{
+    InstallParams = *Params;
+    return TRUE;
+}
+
+BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(HDEVINFO Set, PSP_DEVINFO_DATA Device, DWORD Property, PDWORD Type,
+                                              PBYTE Buffer, DWORD Size, PDWORD Required)
+{
+    static const WCHAR HardwareIds[] = L"TEST_DEVICE\0";
+
+    if (Property != SPDRP_HARDWAREID)
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+    memcpy(Buffer, HardwareIds, sizeof(HardwareIds));
+    if (Required)
+        *Required = sizeof(HardwareIds);
+    return TRUE;
+}
+
+BOOL WINAPI GetFileTime(HANDLE Handle, LPFILETIME Creation, LPFILETIME Access, LPFILETIME Write)
+{
+    if (Write)
+        *Write = ToFileTime(((struct TestFile *)Handle)->Written);
+    return TRUE;
+}
+
+static ULONG SearchDrivers(PCWSTR Directory, PWSTR Description, PWSTR Section)
+{
+    struct DeviceInfoSet Set = { .magic = SETUP_DEVICE_INFO_SET_MAGIC, .HKLM = HKEY_LOCAL_MACHINE };
+    struct DeviceInfo Device = { 0 };
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    ULONG Count = 0;
+
+    InitializeListHead(&Set.DriverListHead);
+    InitializeListHead(&Device.DriverListHead);
+    Data.Reserved = (ULONG_PTR)&Device;
+    memset(&InstallParams, 0, sizeof(InstallParams));
+    InstallParams.cbSize = sizeof(InstallParams);
+    wcscpy(InstallParams.DriverPath, Directory);
+    CHECK(SetupDiBuildDriverInfoList((HDEVINFO)&Set, &Data, SPDIT_COMPATDRIVER));
+    while (!IsListEmpty(&Device.DriverListHead))
+    {
+        struct DriverInfoElement *Driver = CONTAINING_RECORD(RemoveHeadList(&Device.DriverListHead),
+                                                             struct DriverInfoElement, ListEntry);
+        wcscpy(Description, Driver->Details.DrvDescription);
+        wcscpy(Section, Driver->Details.SectionName);
+        DestroyDriverInfoElement(Driver);
+        Count++;
+    }
+    return Count;
+}
+
+static struct TestFile *WriteMediaFile(PCWSTR Path, const char *Text)
+{
+    struct TestFile *File = WriteFileAt(L"media.tmp", Text, Now - 30 * DAY, Now - 40 * DAY);
+
+    wcscpy(File->Path, Path);
+    return File;
+}
+
 static ULONG ListInfs(PCWSTR Directory, DWORD Style)
 {
     static WCHAR Buffer[4096];
@@ -313,6 +461,24 @@ static ULONG ListInfs(PCWSTR Directory, DWORD Style)
     for (PCWSTR Name = Buffer; Required > 1 && *Name; Name += wcslen(Name) + 1)
         Count++;
     return Count;
+}
+
+/* The list must end even when it is empty: its reader walks the names until it meets an empty one */
+static VOID CheckEmptyList(PCWSTR Directory)
+{
+    WCHAR Buffer[8];
+    DWORD Required = 0;
+
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    CHECK(SetupGetInfFileListW(Directory, INF_STYLE_WIN4, Buffer, ARRAYSIZE(Buffer), &Required));
+    CHECK(Required == 1);
+    CHECK(Buffer[0] == UNICODE_NULL);
+    CHECK(Buffer[1] == 0xCCCC);
+
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    CHECK(SetupGetInfFileListW(Directory, INF_STYLE_WIN4, Buffer, 0, &Required));
+    CHECK(Buffer[0] == 0xCCCC);
+    CHECK(SetupGetInfFileListW(Directory, INF_STYLE_WIN4, NULL, 0, &Required) && Required == 1);
 }
 
 static DWORD FindSection(PCWSTR HardwareIds, PWSTR Section)
@@ -338,6 +504,37 @@ static ULONG MostReads(VOID)
         Files[i].Reads = 0;
     }
     return Most;
+}
+
+#define DRIVER_INF(guid, description, section) \
+    SIGNATURE "ClassGuid=" guid "\r\nProvider=Lnt\r\nDriverVer=11/15/2026,1.0.0.0\r\n" \
+    "[Manufacturer]\r\nLnt=Models\r\n[Models]\r\n\"" description "\"=" section ",TEST_DEVICE\r\n"
+#define NET_GUID "{4d36e972-e325-11ce-bfc1-08002be10318}"
+#define TEXT_40 "0123456789012345678901234567890123456789"
+#define TEXT_200 TEXT_40 TEXT_40 TEXT_40 TEXT_40 TEXT_40
+
+static VOID TestMediaSearch(VOID)
+{
+    WCHAR Description[LINE_LEN], Section[LINE_LEN];
+
+    /* The only .inf file of a disc is often the one that starts its setup program */
+    WriteMediaFile(L"D:\\autorun.inf", "[autorun]\r\nopen=setup.exe\r\n");
+    CheckEmptyList(L"D:\\");
+    CheckEmptyList(L"E:\\");
+    CHECK(SearchDrivers(L"D:\\", Description, Section) == 0);
+    CHECK(SearchDrivers(L"E:\\", Description, Section) == 0);
+
+    WriteMediaFile(L"F:\\net.inf", DRIVER_INF(NET_GUID, "Adapter", "Install"));
+    CHECK(SearchDrivers(L"F:\\", Description, Section) == 1);
+    CHECK(!wcscmp(Description, L"Adapter") && !wcscmp(Section, L"Install"));
+
+    WriteMediaFile(L"G:\\long.inf", DRIVER_INF(NET_GUID, TEXT_200, TEXT_200));
+    CHECK(SearchDrivers(L"G:\\", Description, Section) == 1);
+    CHECK(wcslen(Description) == 200 && wcslen(Section) == 200);
+
+    /* A class that is no GUID makes the file useless, whatever its length */
+    WriteMediaFile(L"H:\\class.inf", DRIVER_INF("{4d36e972" TEXT_40 "}", "Adapter", "Install"));
+    CHECK(SearchDrivers(L"H:\\", Description, Section) == 0);
 }
 
 int main(void)
@@ -418,6 +615,8 @@ int main(void)
     CHECK(ListInfs(NULL, INF_STYLE_WIN4) == BASE_INFS + 3);
     CHECK(File->Reads == 2);
     FailAllocations = 0;
+
+    TestMediaSearch();
 
     CHECK(LockDepth == 0);
     printf("%u checks, %u failures\n", Checks, Failures);

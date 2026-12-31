@@ -2455,6 +2455,10 @@ SetupGetInfFileListW(
     TRACE("%s %lx %p %ld %p\n", debugstr_w(DirectoryPath), InfStyle,
         ReturnBuffer, ReturnBufferSize, RequiredSize);
 
+    /* The list ends with an empty name, also when no file belongs in it */
+    if (ReturnBuffer && ReturnBufferSize)
+        *ReturnBuffer = 0;
+
     if (InfStyle & ~(INF_STYLE_OLDNT | INF_STYLE_WIN4 | INF_STYLE_CACHE_ENABLE | INF_STYLE_CACHE_DISABLE))
     {
         if (RequiredSize) *RequiredSize = 1;
