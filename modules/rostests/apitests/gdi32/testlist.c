@@ -35,6 +35,7 @@ extern void func_EngReleaseSemaphore(void);
 extern void func_EnumFontFamilies(void);
 extern void func_FontFolder(void);
 extern void func_FontLinkBaseline(void);
+extern void func_FontDelete(void);
 extern void func_FontFallback(void);
 extern void func_FontFallbackModes(void);
 extern void func_FontSmoothingType(void);
@@ -158,6 +159,7 @@ const struct test winetest_testlist[] =
     { "EnumFontFamilies", func_EnumFontFamilies },
     { "FontFolder", func_FontFolder },
     { "FontLinkBaseline", func_FontLinkBaseline },
+    { "FontDelete", func_FontDelete },
     { "FontFallback", func_FontFallback },
     { "FontFallbackModes", func_FontFallbackModes },
     { "FontSmoothingType", func_FontSmoothingType },

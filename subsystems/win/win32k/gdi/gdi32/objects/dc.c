@@ -1535,6 +1535,10 @@ GdiSelectFontUnrecorded(
     if (hfontOld == hfont)
         return hfontOld;
 
+    /* Only a DC that already has a deleted font can go on using it */
+    if ((GdiHandleTable[GDI_HANDLE_GET_INDEX(hfont)].Type >> 24) & GDI_ENTRY_DELETING)
+        return NULL;
+
     /* Set the new font and update dirty flags */
     pdcattr->hlfntNew = hfont;
     pdcattr->ulDirty_ &= ~SLOW_WIDTHS;

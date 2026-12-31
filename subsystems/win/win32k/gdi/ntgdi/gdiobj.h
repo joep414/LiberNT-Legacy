@@ -171,6 +171,11 @@ NTAPI
 GDIOBJ_vDereferenceObject(
     POBJ pobj);
 
+VOID
+NTAPI
+GDIOBJ_vReleaseObject(
+    POBJ pobj);
+
 PGDIOBJ
 NTAPI
 GDIOBJ_LockObject(

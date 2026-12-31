@@ -608,14 +608,15 @@ DC_hSelectFont(
     PLFONT plfntNew;
     HFONT hlfntOld;
 
+    /* Get the current selected font */
+    hlfntOld = pdc->dclevel.plfnt->BaseObject.hHmgr;
+
     // Legacy crap that will die with font engine rewrite
     if (!NT_SUCCESS(TextIntRealizeFont(hlfntNew, NULL)))
     {
+        pdc->pdcattr->hlfntNew = hlfntOld;
         return NULL;
     }
-
-    /* Get the current selected font */
-    hlfntOld = pdc->dclevel.plfnt->BaseObject.hHmgr;
 
     /* Check if a new font should be selected */
     if (hlfntNew != hlfntOld)

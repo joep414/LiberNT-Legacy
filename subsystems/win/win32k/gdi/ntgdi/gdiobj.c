@@ -774,6 +774,36 @@ GDIOBJ_vDereferenceObject(POBJ pobj)
     }
 }
 
+/* Drops a reference to an object that can have a pending deletion. The last user deletes it. */
+VOID
+NTAPI
+GDIOBJ_vReleaseObject(POBJ pobj)
+{
+    ULONG ulIndex = GDI_HANDLE_GET_INDEX(pobj->hHmgr);
+    ULONG cRefs;
+
+    ASSERT(ulIndex != 0);
+    do
+    {
+        cRefs = ReadULongAcquire(&gpaulRefCount[ulIndex]);
+        ASSERT((cRefs & REF_MASK_COUNT) > 0);
+        if ((cRefs & REF_MASK_COUNT) == 1)
+        {
+            if ((cRefs & REF_MASK_VALID) == 0)
+            {
+                GDIOBJ_vDereferenceObject(pobj);
+                return;
+            }
+            if (gpentHmgr[ulIndex].Flags & GDI_ENTRY_DELETING)
+            {
+                GDIOBJ_vDeleteObject(pobj);
+                return;
+            }
+        }
+    }
+    while ((ULONG)InterlockedCompareExchange((PLONG)&gpaulRefCount[ulIndex], cRefs - 1, cRefs) != cRefs);
+}
+
 POBJ
 NTAPI
 GDIOBJ_ReferenceObjectByHandle(
@@ -1318,6 +1348,14 @@ GreDeleteObject(HGDIOBJ hobj)
     {
         GDIOBJ_vDereferenceObject(pentry->einfo.pobj);
         return FALSE;
+    }
+
+    /* A DC goes on drawing with a deleted font until another one is selected */
+    if (GDI_HANDLE_GET_TYPE(hobj) == GDI_OBJECT_TYPE_FONT)
+    {
+        InterlockedOr8((CHAR*)&pentry->Flags, GDI_ENTRY_DELETING);
+        GDIOBJ_vReleaseObject(pentry->einfo.pobj);
+        return TRUE;
     }
 
     /* TODO: a brush still held by a DC stays valid until the DC releases it; it is invalidated here */

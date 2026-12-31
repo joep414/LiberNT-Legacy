@@ -117,6 +117,7 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
+    FontDelete.c
     FontFallback.c
     FontFallbackModes.c
     FontLinkCjk.c
