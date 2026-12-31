@@ -10,7 +10,7 @@
 #include "subsystems/win/win32k/gdi/eng/pdevobj.c"
 #include <hostrt.h>
 
-typedef enum { FailDriver, FailMemory, FailEnable, FailSurface, FailDirectDraw, FailDesktop, FailCount } FAILURE;
+typedef enum { FailDriver, FailMemory, FailEnable, FailSurface, FailDesktop, FailCount } FAILURE;
 
 static FAILURE Failure;
 static LONG Held;
@@ -23,7 +23,23 @@ static PDEVOBJ Global;
 PMDEVOBJ gpmdev;
 PGDI_HANDLE_TABLE GdiHandleTable;
 HSURF gahsurfHatch[HS_DDI_MAX];
-DRVFN gpDxFuncs[DXG_INDEX_DxDdEnumLockedSurfaceRect + 1];
+
+/* Only a device with a surface has DirectDraw, and it loses it with its driver */
+VOID DDRAW_vAttachDevice(PPDEVOBJ ppdev)
+{
+    HOST_CHECK(ppdev->pSurface != NULL && ppdev->pDirectDraw == NULL);
+    ppdev->pDirectDraw = (PVOID)&Held;
+}
+VOID DDRAW_vDetachDevice(PPDEVOBJ ppdev) { ppdev->pDirectDraw = NULL; }
+VOID DDRAW_vLoseSurfaces(PPDEVOBJ ppdev) { }
+VOID DDRAW_vExchangeDevices(PPDEVOBJ ppdev, PPDEVOBJ ppdev2)
+{
+    PVOID First = ppdev->pDirectDraw;
+
+    ppdev->pDirectDraw = ppdev2->pDirectDraw;
+    ppdev2->pDirectDraw = First;
+}
+BOOL NTAPI EngIsSemaphoreOwnedByCurrentThread(HSEMAPHORE Semaphore) { return Held > 0; }
 
 VOID NTAPI UserQueueDisplayConfigurationUpdate(VOID) { HOST_CHECK(Held == 0); Updates++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
@@ -69,7 +85,6 @@ static DHPDEV APIENTRY EnablePdev(DEVMODEW *Mode, LPWSTR Address, ULONG Patterns
     return (DHPDEV)&Enabled;
 }
 
-static BOOLEAN APIENTRY EnableDirectDraw(HDEV Hdev, BOOLEAN Enable) { return Failure != FailDirectDraw; }
 static VOID APIENTRY CompletePdev(DHPDEV Dhpdev, HDEV Hdev) { }
 static VOID APIENTRY DisablePdev(DHPDEV Dhpdev) { Disabled++; }
 static VOID APIENTRY DisableSurface(DHPDEV Dhpdev) { Surfaces--; }
@@ -117,6 +132,8 @@ static VOID TestMoveToOpenPdev(PDEVMODEW Mode)
     Open.pSurface = &Surface;
     Open.pldev = &Driver;
     Open.pfn = Driver.pfn;
+    InitializeListHead(&Open.DeviceBitmapList);
+    InitializeListHead(&Global.DeviceBitmapList);
     gppdevList = &Open;
     Enabled = 0;
     HOST_CHECK(PDEVOBJ_bMoveToDisplay(&Global, &Joining, Mode));
@@ -187,7 +204,6 @@ int main(void)
     DEVMODEW Mode;
     ULONG Flags;
 
-    gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw].pfn = (PFN)EnableDirectDraw;
     Driver.pfn.EnablePDEV = EnablePdev;
     Driver.pfn.CompletePDEV = CompletePdev;
     Driver.pfn.DisablePDEV = DisablePdev;

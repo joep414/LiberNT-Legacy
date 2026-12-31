@@ -37,6 +37,7 @@ HDC FASTCALL IntGetScreenDC(VOID) { return (HDC)1; }
 ULONGLONG APIENTRY EngGetTickCount(VOID) { return 1000; }
 LONG NTAPI KeSetEvent(PKEVENT Event, KPRIORITY Increment, BOOLEAN Wait) { return 0; }
 VOID NTAPI KeClearEvent(PKEVENT Event) { }
+VOID FASTCALL IntExposedPaintThreadWaits(PTHREADINFO pti) { HOST_CHECK(pti == &Thread); }
 
 VOID FASTCALL UserReferenceObject(PVOID Object)
 {

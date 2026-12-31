@@ -17,7 +17,7 @@ static ULONGLONG Used[2];
 BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
 PETHREAD NTAPI PsGetCurrentThread(VOID) { return (PETHREAD)(ULONG_PTR)0x1000; }
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { (void)BaseAddress; (void)Length; }
-VOID DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { (void)Adapter; (void)Allocation; (void)Flush; }
+BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { (void)Adapter; (void)Allocation; (void)Flush; return TRUE; }
 ULONG DxgkPresentGetScanoutPinCount(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION Allocation) { (void)Adapter; (void)Allocation; return 0; }
 PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID BaseAddress) { PHYSICAL_ADDRESS A; A.QuadPart = (LONGLONG)(ULONG_PTR)BaseAddress; return A; }
 

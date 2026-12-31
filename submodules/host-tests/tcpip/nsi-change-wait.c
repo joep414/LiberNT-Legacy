@@ -66,11 +66,13 @@ static BOOL change_pending, change_unavailable;
 static struct { DWORD Result; DWORD Timeout; } Steps[8];
 static UINT StepCount, Step, Hashes, Completed;
 static ULONG CurrentHash = 1;
-static BOOL Locked;
+static BOOL Locked, Snapshot;
 
 static BOOL module_equal(const NPI_MODULEID *a, const NPI_MODULEID *b) { return a->Id == b->Id; }
 static void EnterCriticalSection(CRITICAL_SECTION *cs) { HOST_CHECK(!Locked); Locked = TRUE; }
 static void LeaveCriticalSection(CRITICAL_SECTION *cs) { HOST_CHECK(Locked); Locked = FALSE; }
+static void enterInterfaceSnapshot(void) { HOST_CHECK(Locked && !Snapshot); Snapshot = TRUE; }
+static void leaveInterfaceSnapshot(void) { HOST_CHECK(Locked && Snapshot); Snapshot = FALSE; }
 static int NtCancelIoFile(HANDLE file, IO_STATUS_BLOCK *iosb) { return 0; }
 static int NtClose(HANDLE file) { return 0; }
 static void change_request(void) { if (!change_unavailable) change_pending = TRUE; }
@@ -79,7 +81,7 @@ static DWORD table_hash(const NPI_MODULEID *module, UINT table, ULONG *result) {
 
 static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout)
 {
-    HOST_CHECK(!Locked);
+    HOST_CHECK(!Locked && !Snapshot);
     HOST_CHECK(count == (change_pending ? 3 : 2));
     HOST_CHECK(Step < StepCount);
     HOST_CHECK(Steps[Step].Timeout == timeout);

@@ -9,6 +9,13 @@
 #include "subsystems/win/win32k/gdi/ntgdi/rect.c"
 #include <hostrt.h>
 
+/* Only a build with remote assistance shows the key */
+#ifdef REMOTE_ASSISTANCE
+#define KEY_LINES 1
+#else
+#define KEY_LINES 0
+#endif
+
 static BOOLEAN HaveKey;
 static ULONG LinesDrawn, FontsMade;
 static RECTL Clip;
@@ -114,17 +121,17 @@ int main(void)
     /* A paint far from the text does not look for the key, there is room for its line */
     HaveKey = TRUE;
     HOST_CHECK(Paint(0, 0, 1024, 100) == 0);
-    HOST_CHECK(Paint(0, 768 - 5 - 100 * (LONG)Lines - 100, 1024, 769 - 5 - 100 * (LONG)Lines - 100) == Lines + 1);
+    HOST_CHECK(Paint(0, 768 - 5 - 100 * (LONG)Lines - 100, 1024, 769 - 5 - 100 * (LONG)Lines - 100) == Lines + KEY_LINES);
     LineHeight = 16;
     gspv.ncm.lfCaptionFont.lfHeight = gspv.ncm.lfMenuFont.lfHeight = -12;
-    HOST_CHECK(Paint(0, 0, 1024, 768) == Lines + 1);
+    HOST_CHECK(Paint(0, 0, 1024, 768) == Lines + KEY_LINES);
     HOST_CHECK(Paint(0, 0, 1024, 600) == 0);
 
     /* The place is only changed by a thread that keeps all others out */
     Exclusive = FALSE;
     HOST_CHECK(Paint(0, 0, 1024, 600) == 0);
     LineHeight = 32;
-    HOST_CHECK(Paint(0, 0, 1024, 768) == Lines + 1);
+    HOST_CHECK(Paint(0, 0, 1024, 768) == Lines + KEY_LINES);
     LineHeight = 16;
     HOST_CHECK(Paint(0, 0, 1024, 600) == 0);
     Exclusive = TRUE;
