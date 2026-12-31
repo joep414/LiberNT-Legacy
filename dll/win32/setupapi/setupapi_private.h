@@ -568,6 +568,9 @@ BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root, H
 
 BOOL SETUP_InstallClassProperties(HINF InfHandle, PCWSTR SectionName);
 
+/* Private copy style: the file belongs to a device driver, which may replace a protected system file at the next reboot */
+#define SP_COPY_DEVICE_INSTALL 0x80000000
+
 BOOL SETUPAPI_InstallFromInfSectionWithIncludes(HWND owner, HINF hinf, PCWSTR section, UINT flags,
                                                 HKEY key_root, PCWSTR src_root, UINT copy_flags,
                                                 PSP_FILE_CALLBACK_W callback, PVOID context,

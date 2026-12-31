@@ -1171,6 +1171,44 @@ static BOOL is_lz_compressed_file( LPCWSTR file )
 }
 #endif
 
+#ifdef __LIBERNT__
+/* An application's setup must not replace a protected system file, neither now nor at the next reboot.
+ * A caller with the right to replace it, such as the trusted installer, still can. */
+static BOOL is_protected_target( LPCWSTR target, DWORD style )
+{
+    static const SID_IDENTIFIER_AUTHORITY nt_authority = { SECURITY_NT_AUTHORITY };
+    static const DWORD rids[] = { SECURITY_SERVICE_ID_BASE_RID, 956008885, 3418522649U, 1831038044, 1853292631,
+                                  2271478464U };
+    DWORD_PTR descriptor[(sizeof(SECURITY_DESCRIPTOR_RELATIVE) + SECURITY_MAX_SID_SIZE) / sizeof(DWORD_PTR) + 1];
+    BYTE installer[SECURITY_MAX_SID_SIZE];
+    PSID owner = NULL;
+    BOOL defaulted;
+    DWORD length, i;
+    HANDLE file;
+
+    if (style & SP_COPY_DEVICE_INSTALL)
+        return FALSE;
+    file = CreateFileW(target, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(file);
+        return FALSE;
+    }
+    if (GetLastError() != ERROR_ACCESS_DENIED)
+        return FALSE;
+
+    /* SfcIsFileProtected does not cover the INF files, which SYSTEM may write: the owner decides */
+    if (!GetFileSecurityW(target, OWNER_SECURITY_INFORMATION, descriptor, sizeof(descriptor), &length) ||
+        !GetSecurityDescriptorOwner(descriptor, &owner, &defaulted) || !owner)
+        return FALSE;
+    InitializeSid(installer, (PSID_IDENTIFIER_AUTHORITY)&nt_authority, ARRAYSIZE(rids));
+    for (i = 0; i < ARRAYSIZE(rids); i++)
+        *GetSidSubAuthority(installer, i) = rids[i];
+    return EqualSid(owner, installer);
+}
+#endif
+
 static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
                            PSP_FILE_CALLBACK_W handler, PVOID context )
 {
@@ -1247,6 +1285,14 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
             LZClose(hSource);
         SetLastError(ERROR_SUCCESS);
         return FALSE;
+    }
+    if (is_protected_target(target, style))
+    {
+        WARN("keeping protected file %s\n", debugstr_w(target));
+        if (compressed)
+            LZClose(hSource);
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
     /* An explicit overwrite decision must survive the remaining copy checks. */
     style &= ~SP_COPY_NOOVERWRITE;
@@ -1691,6 +1737,14 @@ static BOOL queue_copy_file( const WCHAR *source, const WCHAR *dest,
 
     if (!do_file_copyW(source, dest, op->style, handler, context) && GetLastError() != ERROR_SUCCESS)
     {
+#ifdef __LIBERNT__
+        /* The file may be in a cabinet, which would be extracted over the target */
+        if (op->media->tag && is_protected_target(dest, op->style))
+        {
+            WARN("keeping protected file %s\n", debugstr_w(dest));
+            return TRUE;
+        }
+#endif
         if (!op->media->tag || !extract_cabinet_file(op->media->tag, op->media->root, op->src_file, dest))
             return FALSE;
         op->media->cabinet = TRUE;

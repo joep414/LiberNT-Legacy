@@ -2497,7 +2497,7 @@ SetupDiInstallDriverFiles(
         }
         ret = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
             SelectedDriver->InfFileDetails->hInf, SectionName,
-            SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER,
+            SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER | SP_COPY_DEVICE_INSTALL,
             InstallFilesCallback, &Files,
             DeviceInfoSet, DeviceInfoData);
         if (!ret)
@@ -2507,7 +2507,7 @@ SetupDiInstallDriverFiles(
         lstrcatW(SectionName, DotCoInstallers);
         ret = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
             SelectedDriver->InfFileDetails->hInf, SectionName,
-            SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER,
+            SPINST_FILES, NULL, SourceDirectory, SP_COPY_NEWER | SP_COPY_DEVICE_INSTALL,
             InstallFilesCallback, &Files,
             DeviceInfoSet, DeviceInfoData);
         if (!ret)

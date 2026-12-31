@@ -91,6 +91,7 @@ extern void func_SetupDiInstallClassExA(void);
 extern void func_SetupDiInterfaceSubkeys(void);
 extern void func_SetupDiOpenDeviceInterface(void);
 extern void func_SetupInstallFile(void);
+extern void func_SetupInstallProtectedFile(void);
 extern void func_SetupInstallRegisterDlls(void);
 extern void func_AddRegRegistryView(void);
 extern void func_SysButtonDevices(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
     { "SetupDiInterfaceSubkeys", func_SetupDiInterfaceSubkeys },
     { "SetupDiOpenDeviceInterface", func_SetupDiOpenDeviceInterface },
     { "SetupInstallFile", func_SetupInstallFile },
+    { "SetupInstallProtectedFile", func_SetupInstallProtectedFile },
     { "SetupInstallRegisterDlls", func_SetupInstallRegisterDlls },
     { "AddRegRegistryView", func_AddRegRegistryView },
     { "SysButtonDevices", func_SysButtonDevices },

@@ -78,6 +78,7 @@ list(APPEND SOURCE
     SetupDiGetActualModelsSection.c
     SetupDiGetDeviceInterfaceDetail.c
     SetupInstallFile.c
+    SetupInstallProtectedFile.c
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c

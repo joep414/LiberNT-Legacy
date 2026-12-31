@@ -7112,7 +7112,7 @@ SetupDiRegisterCoDeviceInstallers(
         }
         Result = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
             SelectedDriver->InfFileDetails->hInf, SectionName,
-            DoAction, hKey, SETUPAPI_GetInfSourceDirectory(SelectedDriver->InfFileDetails, SourceBuffer), SP_COPY_NEWER,
+            DoAction, hKey, SETUPAPI_GetInfSourceDirectory(SelectedDriver->InfFileDetails, SourceBuffer), SP_COPY_NEWER | SP_COPY_DEVICE_INSTALL,
             SetupDefaultQueueCallbackW, Context,
             DeviceInfoSet, DeviceInfoData);
         if (!Result)
@@ -7662,7 +7662,7 @@ ApplyDeviceExtension(
     {
         Result = SETUPAPI_InstallFromInfSectionWithIncludes(NULL, Details->hInf, SectionName, DoAction, DriverKey,
                                                             SETUPAPI_GetInfSourceDirectory(Details, SourceBuffer),
-                                                            SP_COPY_NEWER, InstallQueueCallback, QueueContext,
+                                                            SP_COPY_NEWER | SP_COPY_DEVICE_INSTALL, InstallQueueCallback, QueueContext,
                                                             DeviceInfoSet, DeviceInfoData);
         RegCloseKey(DriverKey);
     }
@@ -7922,7 +7922,7 @@ SetupDiInstallDevice(
     *pSectionName = '\0';
     Result = SETUPAPI_InstallFromInfSectionWithIncludes(InstallParams.hwndParent,
         SelectedDriver->InfFileDetails->hInf, SectionName,
-        DoAction, hKey, SETUPAPI_GetInfSourceDirectory(SourceInfFileDetails, SourceBuffer), SP_COPY_NEWER,
+        DoAction, hKey, SETUPAPI_GetInfSourceDirectory(SourceInfFileDetails, SourceBuffer), SP_COPY_NEWER | SP_COPY_DEVICE_INSTALL,
         InstallQueueCallback, &QueueContext,
         DeviceInfoSet, DeviceInfoData);
     if (!Result)
