@@ -787,6 +787,39 @@ IoEnumerateRegisteredFiltersList(
     return STATUS_SUCCESS;
 }
 
+/* Gives a storage device a fresh VPB when the volume it was mounted on is gone */
+static
+VOID
+IopReplaceVpb(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PVPB OldVpb,
+    _In_ PVPB NewVpb)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopVpbSpinLock, &OldIrql);
+
+    /* Some file systems replace it themselves while they verify */
+    if (DeviceObject->Vpb == OldVpb)
+    {
+        NewVpb->Type = IO_TYPE_VPB;
+        NewVpb->Size = sizeof(VPB);
+        NewVpb->Flags = OldVpb->Flags & VPB_REMOVE_PENDING;
+        NewVpb->RealDevice = DeviceObject;
+        DeviceObject->Vpb = NewVpb;
+        IoGetDevObjExtension(DeviceObject)->Vpb = NewVpb;
+        NewVpb = NULL;
+    }
+
+    /* The old volume still names the old VPB, so its file system frees it */
+    ASSERT(OldVpb->ReferenceCount > 0);
+    OldVpb->ReferenceCount--;
+
+    KeReleaseSpinLock(&IopVpbSpinLock, OldIrql);
+
+    if (NewVpb != NULL) ExFreePoolWithTag(NewVpb, TAG_VPB);
+}
+
 NTSTATUS
 NTAPI
 IoVerifyVolume(
@@ -798,7 +831,7 @@ IoVerifyVolume(
     PDEVICE_OBJECT FileSystem;
     NTSTATUS Status;
     KEVENT Event;
-    PVPB Vpb;
+    PVPB Vpb, NewVpb;
     PIRP Irp;
 
     PAGED_CODE();
@@ -813,6 +846,7 @@ IoVerifyVolume(
     if (!IopReferenceVerifyVpb(DeviceObject, &FileSystem, &Vpb))
     {
         Status = IopMountVolume(DeviceObject, AllowRawMount, TRUE, FALSE, &Vpb);
+        if (NT_SUCCESS(Status) && Vpb != NULL) IopDereferenceVpbAndFree(Vpb);
 
         KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
 
@@ -849,7 +883,28 @@ IoVerifyVolume(
         Status = IoStatusBlock.Status;
     }
 
-    IopDereferenceVpbAndFree(Vpb);
+    if (Status == STATUS_WRONG_VOLUME)
+    {
+        NewVpb = ExAllocatePoolZero(NonPagedPool, sizeof(VPB), TAG_VPB);
+        if (NewVpb == NULL)
+        {
+            IopDereferenceVpbAndFree(Vpb);
+            KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        IopReplaceVpb(DeviceObject, Vpb, NewVpb);
+
+        /* The caller learns that its volume is gone; an open that is retried reports why a mount failed */
+        if (NT_SUCCESS(IopMountVolume(DeviceObject, AllowRawMount, TRUE, FALSE, &NewVpb)) && NewVpb != NULL)
+        {
+            IopDereferenceVpbAndFree(NewVpb);
+        }
+    }
+    else
+    {
+        IopDereferenceVpbAndFree(Vpb);
+    }
 
     KeSetEvent(&DeviceObject->DeviceLock, IO_NO_INCREMENT, FALSE);
 

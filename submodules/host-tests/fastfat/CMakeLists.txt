@@ -8,6 +8,7 @@ host_c_test(NAME fastfat.flush SOURCE t_flush.c COMPONENT fastfat)
 host_c_test(NAME fastfat.removal SOURCE t_removal.c COMPONENT fastfat)
 host_c_test(NAME fastfat.deferred SOURCE t_deferred.c COMPONENT fastfat)
 host_c_test(NAME fastfat.cache SOURCE t_cache.c COMPONENT ntoskrnl)
+host_c_test(NAME fastfat.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT fastfat)
 
 # As in ../cdfs: only clang at -O2 loses what a guarded block stored, like the i386 driver
 find_program(HOST_TEST_CLANG NAMES clang)

@@ -2996,6 +2996,13 @@ Return Value:
 
             Vpb->DeviceObject = NULL;
 
+            //
+            //  The device has another Vpb by now, from the swap above or from the
+            //  I/O system after a failed verify.  Either way ours is left to us.
+            //
+
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
+
             IoReleaseVpbSpinLock( SavedIrql );
 
             FatDeleteVcb( IrpContext, Vcb );
