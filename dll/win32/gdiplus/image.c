@@ -379,7 +379,7 @@ GpStatus WINGDIPAPI GdipBitmapGetPixel(GpBitmap* bitmap, INT x, INT y,
     }
 
     if (bitmap->format & PixelFormatIndexed)
-        *color = bitmap->image.palette->Entries[index];
+        *color = index < bitmap->image.palette->Count ? bitmap->image.palette->Entries[index] : 0xff000000;
     else
         *color = a<<24|r<<16|g<<8|b;
 
@@ -1540,11 +1540,36 @@ GpStatus WINGDIPAPI GdipCreateBitmapFromFile(GDIPCONST WCHAR* filename,
     return stat;
 }
 
+/* Give an indexed bitmap the color table of a DIB */
+static GpStatus set_dib_palette(GpBitmap *bitmap, const BITMAPINFO *info)
+{
+    const RGBQUAD *colors = (const RGBQUAD *)((const BYTE *)info + info->bmiHeader.biSize);
+    UINT i, count = 1 << info->bmiHeader.biBitCount;
+    ColorPalette *palette;
+    GpStatus status;
+
+    if (info->bmiHeader.biClrUsed && info->bmiHeader.biClrUsed < count)
+        count = info->bmiHeader.biClrUsed;
+
+    palette = calloc(1, FIELD_OFFSET(ColorPalette, Entries[count]));
+    if (!palette)
+        return OutOfMemory;
+
+    palette->Count = count;
+    for (i = 0; i < count; i++)
+        palette->Entries[i] = 0xff000000 | colors[i].rgbRed << 16 | colors[i].rgbGreen << 8 | colors[i].rgbBlue;
+
+    status = GdipSetImagePalette(&bitmap->image, palette);
+    free(palette);
+    return status;
+}
+
 GpStatus WINGDIPAPI GdipCreateBitmapFromGdiDib(GDIPCONST BITMAPINFO* info,
                                                VOID *bits, GpBitmap **bitmap)
 {
     DWORD height, stride;
     PixelFormat format;
+    GpStatus status;
     BYTE *scan0;
 
     TRACE("(%p, %p, %p)\n", info, bits, bitmap);
@@ -1610,7 +1635,17 @@ GpStatus WINGDIPAPI GdipCreateBitmapFromGdiDib(GDIPCONST BITMAPINFO* info,
             return InvalidParameter;
     }
 
-    return GdipCreateBitmapFromScan0(info->bmiHeader.biWidth, height, stride, format, scan0, bitmap);
+    status = GdipCreateBitmapFromScan0(info->bmiHeader.biWidth, height, stride, format, scan0, bitmap);
+    if (status == Ok && (format & PixelFormatIndexed))
+    {
+        status = set_dib_palette(*bitmap, info);
+        if (status != Ok)
+        {
+            GdipDisposeImage(&(*bitmap)->image);
+            *bitmap = NULL;
+        }
+    }
+    return status;
 }
 
 /* FIXME: no icm */
@@ -5982,31 +6017,7 @@ GpStatus WINGDIPAPI GdipCreateBitmapFromHBITMAP(HBITMAP hbm, HPALETTE hpal, GpBi
         /* According to the tests hpal is ignored */
         if (retval == Ok && pbmi->bmiHeader.biBitCount <= 8)
         {
-            ColorPalette *palette;
-            int i, num_palette_entries;
-
-            num_palette_entries = pbmi->bmiHeader.biClrUsed;
-            if (!num_palette_entries)
-                num_palette_entries = 1 << pbmi->bmiHeader.biBitCount;
-
-            palette = calloc(1, sizeof(ColorPalette) + sizeof(ARGB) * (num_palette_entries - 1));
-            if (!palette)
-                retval = OutOfMemory;
-            else
-            {
-                palette->Flags = 0;
-                palette->Count = num_palette_entries;
-
-                for (i=0; i<num_palette_entries; i++)
-                {
-                    palette->Entries[i] = 0xff000000 | pbmi->bmiColors[i].rgbRed << 16 |
-                                          pbmi->bmiColors[i].rgbGreen << 8 | pbmi->bmiColors[i].rgbBlue;
-                }
-
-                retval = GdipSetImagePalette(&(*bitmap)->image, palette);
-            }
-
-            free(palette);
+            retval = set_dib_palette(*bitmap, pbmi);
         }
 
         if (retval != Ok)

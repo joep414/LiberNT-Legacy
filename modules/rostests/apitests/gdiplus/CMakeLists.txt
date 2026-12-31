@@ -10,6 +10,7 @@ list(APPEND SOURCE
     FontFamilyLookup.c
     FontFamilyName.c
     MetafileRecordCount.c
+    GdiDibPalette.c
     PenPixels.c
     PenUnit.c
     ScaleOnScreen.c

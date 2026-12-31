@@ -12,6 +12,7 @@ extern void func_FlattenPathNoTolerance(void);
 extern void func_FontFamilyLookup(void);
 extern void func_FontFamilyName(void);
 extern void func_MetafileRecordCount(void);
+extern void func_GdiDibPalette(void);
 extern void func_PenPixels(void);
 extern void func_PenUnit(void);
 extern void func_ScaleOnScreen(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
     { "FontFamilyLookup", func_FontFamilyLookup },
     { "FontFamilyName", func_FontFamilyName },
     { "MetafileRecordCount", func_MetafileRecordCount },
+    { "GdiDibPalette", func_GdiDibPalette },
     { "PenPixels", func_PenPixels },
     { "PenUnit", func_PenUnit },
     { "ScaleOnScreen", func_ScaleOnScreen },
