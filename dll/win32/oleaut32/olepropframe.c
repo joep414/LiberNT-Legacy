@@ -36,6 +36,8 @@ typedef struct {
     IPropertyPageSite IPropertyPageSite_iface;
     LCID lcid;
     LONG ref;
+    IPropertyPage *page;
+    HWND hwnd;
 } PropertyPageSite;
 
 static inline PropertyPageSite *impl_from_IPropertyPageSite(IPropertyPageSite *iface)
@@ -45,24 +47,43 @@ static inline PropertyPageSite *impl_from_IPropertyPageSite(IPropertyPageSite *i
 
 static INT_PTR CALLBACK property_sheet_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    IPropertyPage *property_page = (IPropertyPage*)GetWindowLongPtrW(hwnd, DWLP_USER);
+    PropertyPageSite *site = (PropertyPageSite *)GetWindowLongPtrW(hwnd, DWLP_USER);
+    HRESULT hr;
 
     switch(msg) {
     case WM_INITDIALOG: {
         RECT rect;
 
-        property_page = (IPropertyPage*)((LPPROPSHEETPAGEW)lparam)->lParam;
+        site = (PropertyPageSite *)((LPPROPSHEETPAGEW)lparam)->lParam;
+        site->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)site);
 
         GetClientRect(hwnd, &rect);
-        IPropertyPage_Activate(property_page, hwnd, &rect, TRUE);
-        IPropertyPage_Show(property_page, SW_SHOW);
-
-        SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)property_page);
+        IPropertyPage_Activate(site->page, hwnd, &rect, TRUE);
+        IPropertyPage_Show(site->page, SW_SHOW);
         return FALSE;
     }
+    case WM_NOTIFY:
+        if (!site)
+            return FALSE;
+
+        switch(((NMHDR *)lparam)->code) {
+        case PSN_KILLACTIVE:
+            /* The changes are applied when the page is left, and the page stays when that fails. */
+            hr = IPropertyPage_Apply(site->page);
+            SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, FAILED(hr));
+            return TRUE;
+        case PSN_APPLY:
+            hr = IPropertyPage_Apply(site->page);
+            SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, FAILED(hr) ? PSNRET_INVALID_NOCHANGEPAGE : PSNRET_NOERROR);
+            return TRUE;
+        }
+        return FALSE;
     case WM_DESTROY:
-        IPropertyPage_Show(property_page, SW_HIDE);
-        IPropertyPage_Deactivate(property_page);
+        if (site) {
+            IPropertyPage_Deactivate(site->page);
+            site->hwnd = NULL;
+        }
         return FALSE;
     default:
         return FALSE;
@@ -109,7 +130,18 @@ static ULONG WINAPI PropertyPageSite_Release(IPropertyPageSite* iface)
 static HRESULT WINAPI PropertyPageSite_OnStatusChange(
         IPropertyPageSite *iface, DWORD dwFlags)
 {
+    PropertyPageSite *this = impl_from_IPropertyPageSite(iface);
+
     TRACE("%p, %lx.\n", iface, dwFlags);
+
+    if (this->hwnd) {
+        HWND sheet = GetParent(this->hwnd);
+
+        if (dwFlags & PROPPAGESTATUS_DIRTY)
+            PropSheet_Changed(sheet, this->hwnd);
+        else if (dwFlags & PROPPAGESTATUS_CLEAN)
+            PropSheet_UnChanged(sheet, this->hwnd);
+    }
     return S_OK;
 }
 
@@ -133,8 +165,8 @@ static HRESULT WINAPI PropertyPageSite_GetPageContainer(
 static HRESULT WINAPI PropertyPageSite_TranslateAccelerator(
         IPropertyPageSite* iface, MSG *pMsg)
 {
-    FIXME("(%p, %p)\n", iface, pMsg);
-    return E_NOTIMPL;
+    TRACE("(%p, %p)\n", iface, pMsg);
+    return S_FALSE;
 }
 
 static IPropertyPageSiteVtbl PropertyPageSiteVtbl = {
@@ -160,8 +192,7 @@ HRESULT WINAPI OleCreatePropertyFrameIndirect(LPOCPFIPARAMS lpParams)
         WORD class;
         WORD title;
     } *dialogs;
-    IPropertyPage **property_page;
-    PropertyPageSite *property_page_site;
+    PropertyPageSite **sites, *site;
     HRESULT res;
     ULONG i;
     HMODULE hcomctl;
@@ -237,6 +268,7 @@ HRESULT WINAPI OleCreatePropertyFrameIndirect(LPOCPFIPARAMS lpParams)
 
     memset(&property_sheet, 0, sizeof(property_sheet));
     property_sheet.dwSize = sizeof(property_sheet);
+    property_sheet.hwndParent = lpParams->hWndOwner;
     if(lpParams->lpszCaption) {
         property_sheet.dwFlags = PSH_PROPTITLE;
         property_sheet.pszCaption = lpParams->lpszCaption;
@@ -244,13 +276,13 @@ HRESULT WINAPI OleCreatePropertyFrameIndirect(LPOCPFIPARAMS lpParams)
 
     property_sheet.phpage = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
             lpParams->cPages*sizeof(HPROPSHEETPAGE));
-    property_page = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-            lpParams->cPages*sizeof(IPropertyPage*));
+    sites = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+            lpParams->cPages*sizeof(*sites));
     dialogs = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
             lpParams->cPages*sizeof(*dialogs));
-    if(!property_sheet.phpage || !property_page || !dialogs) {
+    if(!property_sheet.phpage || !sites || !dialogs) {
         HeapFree(GetProcessHeap(), 0, property_sheet.phpage);
-        HeapFree(GetProcessHeap(), 0, property_page);
+        HeapFree(GetProcessHeap(), 0, sites);
         HeapFree(GetProcessHeap(), 0, dialogs);
         return E_OUTOFMEMORY;
     }
@@ -262,33 +294,31 @@ HRESULT WINAPI OleCreatePropertyFrameIndirect(LPOCPFIPARAMS lpParams)
 
     for(i=0; i<lpParams->cPages; i++) {
         PROPPAGEINFO page_info;
+        IPropertyPage *page;
 
         res = CoCreateInstance(&lpParams->lpPages[i], NULL, CLSCTX_INPROC_SERVER,
-                &IID_IPropertyPage, (void**)&property_page[i]);
+                &IID_IPropertyPage, (void**)&page);
         if(FAILED(res))
             continue;
 
-        property_page_site = HeapAlloc(GetProcessHeap(), 0, sizeof(PropertyPageSite));
-        if(!property_page_site)
+        site = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*site));
+        if(!site) {
+            IPropertyPage_Release(page);
             continue;
-        property_page_site->IPropertyPageSite_iface.lpVtbl = &PropertyPageSiteVtbl;
-        property_page_site->ref = 1;
-        property_page_site->lcid = lpParams->lcid;
+        }
+        site->IPropertyPageSite_iface.lpVtbl = &PropertyPageSiteVtbl;
+        site->ref = 1;
+        site->lcid = lpParams->lcid;
+        site->page = page;
+        sites[i] = site;
 
-        res = IPropertyPage_SetPageSite(property_page[i],
-                &property_page_site->IPropertyPageSite_iface);
-        IPropertyPageSite_Release(&property_page_site->IPropertyPageSite_iface);
+        res = IPropertyPage_SetPageSite(page, &site->IPropertyPageSite_iface);
         if(FAILED(res))
             continue;
-
-        res = IPropertyPage_SetObjects(property_page[i],
-                lpParams->cObjects, lpParams->lplpUnk);
-        if(FAILED(res))
-            WARN("SetObjects() failed, hr %#lx.\n", res);
 
         memset(&page_info, 0, sizeof(page_info));
         page_info.cb = sizeof(page_info);
-        res = IPropertyPage_GetPageInfo(property_page[i], &page_info);
+        res = IPropertyPage_GetPageInfo(page, &page_info);
         if(FAILED(res))
             continue;
 
@@ -296,22 +326,35 @@ HRESULT WINAPI OleCreatePropertyFrameIndirect(LPOCPFIPARAMS lpParams)
         dialogs[i].template.cy = MulDiv(page_info.size.cy, 8, font_height);
 
         property_sheet_page.pResource = &dialogs[i].template;
-        property_sheet_page.lParam = (LPARAM)property_page[i];
+        property_sheet_page.lParam = (LPARAM)site;
         property_sheet_page.pszTitle = page_info.pszTitle;
 
         property_sheet.phpage[property_sheet.nPages++] =
             CreatePropertySheetPageW(&property_sheet_page);
+        CoTaskMemFree(page_info.pszTitle);
+        CoTaskMemFree(page_info.pszDocString);
+        CoTaskMemFree(page_info.pszHelpFile);
+    }
+
+    for(i=0; i<lpParams->cPages; i++) {
+        if(!sites[i])
+            continue;
+        res = IPropertyPage_SetObjects(sites[i]->page, lpParams->cObjects, lpParams->lplpUnk);
+        if(FAILED(res))
+            WARN("SetObjects() failed, hr %#lx.\n", res);
     }
 
     PropertySheetW(&property_sheet);
 
     for(i=0; i<lpParams->cPages; i++) {
-        if(property_page[i])
-            IPropertyPage_Release(property_page[i]);
+        if(!sites[i])
+            continue;
+        IPropertyPage_Release(sites[i]->page);
+        IPropertyPageSite_Release(&sites[i]->IPropertyPageSite_iface);
     }
 
     HeapFree(GetProcessHeap(), 0, dialogs);
-    HeapFree(GetProcessHeap(), 0, property_page);
+    HeapFree(GetProcessHeap(), 0, sites);
     HeapFree(GetProcessHeap(), 0, property_sheet.phpage);
     return S_OK;
 }
