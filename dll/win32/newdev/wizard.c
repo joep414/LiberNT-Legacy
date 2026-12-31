@@ -260,6 +260,9 @@ FindDriverProc(
 
     DevInstData = (PDEVINSTDATA)lpParam;
 
+    /* A drive without a disk has no driver to offer; the search must not stop to ask for one */
+    SetThreadErrorMode(GetThreadErrorMode() | SEM_FAILCRITICALERRORS, NULL);
+
     result = ScanFoldersForDriver(DevInstData);
 
     if (result)

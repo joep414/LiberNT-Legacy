@@ -11,6 +11,7 @@
 
 #include <windef.h>
 #include <winbase.h>
+#include <errhandlingapi.h>
 #include <winreg.h>
 #include <wingdi.h>
 #include <winuser.h>

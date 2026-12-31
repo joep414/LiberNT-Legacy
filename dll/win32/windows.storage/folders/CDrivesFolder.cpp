@@ -659,8 +659,19 @@ static inline HRESULT GetRawDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cc
     return HResultFromWin32(GetLastError());
 }
 
-static HRESULT GetDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cchMax)
+// A floppy drive has no known space: a read would start its motor and hold the window up, also without a disk
+static BOOL GetDriveSpace(PCWSTR DrivePath, PULARGE_INTEGER pFree, PULARGE_INTEGER pTotal)
 {
+    pFree->QuadPart = pTotal->QuadPart = 0;
+    return !IsFloppyDrive(DrivePath) && GetVolumeInformationW(DrivePath, NULL, 0, NULL, NULL, NULL, NULL, 0) &&
+           GetDiskFreeSpaceExW(DrivePath, pFree, pTotal, NULL);
+}
+
+static HRESULT GetDriveLabel(PCWSTR DrivePath, LPWSTR szLabel, UINT cchMax, BOOL bEdit)
+{
+    if (!bEdit && IsFloppyDrive(DrivePath))
+        return S_FALSE; // The name must not start the motor of the drive
+
     HRESULT hr = getLabelForDriveFromAutoRun(DrivePath, szLabel, cchMax);
     return hr == S_OK ? S_OK : GetRawDriveLabel(DrivePath, szLabel, cchMax);
 }
@@ -1231,18 +1242,10 @@ HRESULT WINAPI CDrivesFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1
         case IDS_SHV_COLUMN_DISK_CAPACITY:
         case IDS_SHV_COLUMN_DISK_AVAILABLE:
         {
-            ULARGE_INTEGER Drive1Available, Drive1Total, Drive2Available, Drive2Total;
-            BOOL bValid1 = FALSE, bValid2 = FALSE;
-
-            if (GetVolumeInformationA(pszDrive1, NULL, 0, NULL, NULL, NULL, NULL, 0))
-                bValid1 = GetDiskFreeSpaceExA(pszDrive1, &Drive1Available, &Drive1Total, NULL);
-            else
-                Drive1Available.QuadPart = Drive1Total.QuadPart = 0;
-
-            if (GetVolumeInformationA(pszDrive2, NULL, 0, NULL, NULL, NULL, NULL, 0))
-                bValid2 = GetDiskFreeSpaceExA(pszDrive2, &Drive2Available, &Drive2Total, NULL);
-            else
-                Drive2Available.QuadPart = Drive2Total.QuadPart = 0;
+            ULARGE_INTEGER Drive1Available = {}, Drive1Total = {}, Drive2Available = {}, Drive2Total = {};
+            WCHAR szPath1[8], szPath2[8];
+            BOOL bValid1 = GetDrivePath(pidl1, szPath1) >= 0 && GetDriveSpace(szPath1, &Drive1Available, &Drive1Total);
+            BOOL bValid2 = GetDrivePath(pidl2, szPath2) >= 0 && GetDriveSpace(szPath2, &Drive2Available, &Drive2Total);
 
             LARGE_INTEGER Diff;
             if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_DISK_CAPACITY) /* Size */
@@ -1564,7 +1567,7 @@ HRESULT WINAPI CDrivesFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFla
                 pszLabel += wsprintfW(pszPath, L"(%c:) ", szDrive[0]);
         }
 
-        if (GetDriveLabel(szDrive, pszLabel, MAX_PATH - 7) != S_OK && !bEditLabel)
+        if (GetDriveLabel(szDrive, pszLabel, MAX_PATH - 7, bEditLabel) != S_OK && !bEditLabel)
         {
             UINT ResId = 0, DrvType = GetCachedDriveType(szDrive);
             if (DrvType == DRIVE_REMOVABLE)
@@ -1773,9 +1776,8 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
             case IDS_SHV_COLUMN_DISK_AVAILABLE:
                 psd->str.cStr[0] = 0x00;
                 psd->str.uType = STRRET_CSTR;
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, NULL, 0))
+                if (GetDriveSpace(szDrive, &ulFreeBytes, &ulTotalBytes))
                 {
-                    GetDiskFreeSpaceExW(szDrive, &ulFreeBytes, &ulTotalBytes, NULL);
                     if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_DISK_CAPACITY)
                         StrFormatByteSize64A(ulTotalBytes.QuadPart, psd->str.cStr, MAX_PATH);
                     else
@@ -1786,7 +1788,8 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
             case IDS_SHV_COLUMN_FILESYSTEM:
             {
                 WCHAR szFileSystem[MAX_PATH];
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, szFileSystem, _countof(szFileSystem)))
+                if (!IsFloppyDrive(szDrive) &&
+                    GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, szFileSystem, _countof(szFileSystem)))
                     hr = SHSetStrRet(&psd->str, szFileSystem);
                 else
                     hr = SHSetStrRetEmpty(&psd->str);
@@ -1803,8 +1806,7 @@ HRESULT WINAPI CDrivesFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, S
             {
                 WCHAR szText[MAX_PATH], szFree[64], szTotal[64], szFormat[64];
                 szText[0] = UNICODE_NULL;
-                if (GetVolumeInformationW(szDrive, NULL, 0, NULL, NULL, NULL, NULL, 0) &&
-                    GetDiskFreeSpaceExW(szDrive, &ulFreeBytes, &ulTotalBytes, NULL) && ulTotalBytes.QuadPart)
+                if (GetDriveSpace(szDrive, &ulFreeBytes, &ulTotalBytes) && ulTotalBytes.QuadPart)
                 {
                     if (MyComputerSFHeader[iColumn].colnameid == IDS_SHV_COLUMN_PERCENTFULL)
                     {

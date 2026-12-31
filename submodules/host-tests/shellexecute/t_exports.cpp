@@ -117,7 +117,7 @@ static void TestLongForms()
     CHECK_TEXT(HostStart.Title, L"title");
     HostResetStart();
     HOST_CHECK(RealShellExecuteExW(NULL, NULL, PROBE, NULL, NULL, NULL, NULL, NULL, SW_SHOWNA, NULL, 3) == (HINSTANCE)42);
-    HOST_CHECK(HostStart.Flags == (CREATE_SEPARATE_WOW_VDM | CREATE_UNICODE_ENVIRONMENT));
+    HOST_CHECK(HostStart.Flags == (CREATE_SEPARATE_WOW_VDM | CREATE_UNICODE_ENVIRONMENT | CREATE_DEFAULT_ERROR_MODE));
     HostResetStart();
     HOST_CHECK(RealShellExecuteExA(NULL, NULL, "C:\\none.exe", NULL, NULL, NULL, NULL, NULL, SW_SHOWNA, &Process, 1) == (HINSTANCE)SE_ERR_FNF);
     HOST_CHECK(!Process && !HostMessages);

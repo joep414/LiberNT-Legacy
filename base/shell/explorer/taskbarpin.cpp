@@ -218,7 +218,7 @@ TaskbarPin_Launch(PCWSTR pszSource, HMONITOR hMonitor, HANDLE *phProcess)
         Startup.hStdOutput = hMonitor;
         Startup.wShowWindow = (WORD)ShowCommand;
         PROCESS_INFORMATION Process = {};
-        BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, 0, NULL, Directory.IsEmpty() ? NULL : Directory.GetString(), &Startup, &Process);
+        BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, Directory.IsEmpty() ? NULL : Directory.GetString(), &Startup, &Process);
         DWORD Error = Started ? ERROR_SUCCESS : GetLastError();
         CommandLine.ReleaseBuffer();
         if (Started)
@@ -784,7 +784,7 @@ TaskbarPin_LaunchCommand(PCWSTR pszCommand, HMONITOR hMonitor, HANDLE *phProcess
     Startup.dwFlags = STARTF_SHELLPRIVATE;
     Startup.hStdOutput = hMonitor;
     PROCESS_INFORMATION Process = {};
-    BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL, &Startup, &Process);
     DWORD Error = Started ? ERROR_SUCCESS : GetLastError();
     CommandLine.ReleaseBuffer();
     if (!Started)

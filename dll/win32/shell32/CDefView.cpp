@@ -447,6 +447,7 @@ private:
     BOOL  m_FillListIsRefresh;
     ULONG m_FillListGeneration;
     BOOL m_ChangeAddedDuringFill;
+    HRESULT m_FillResult = S_OK;
     DWORD m_dwPositionCookie;
     struct ITEM_POSITION
     {
@@ -544,6 +545,7 @@ public:
     static LRESULT CALLBACK HostGridProc(HWND List, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
                                          DWORD_PTR Data);
     void PaintHostHeader(HWND Header, HDC Target);
+    BOOL GetEmptyMessage(PWSTR Message, INT Size);
     void PaintHostEmptyState(HDC Target, const RECT &Client);
     static LRESULT CALLBACK HostHeaderProc(HWND Header, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
                                            DWORD_PTR Data);
@@ -1504,7 +1506,8 @@ const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, I
         StrRetToStrNW(tile.name, _countof(tile.name), &details.str, NULL);
 
     WCHAR drive[MAX_PATH];
-    if (IsComputerDriveItem(pidl) && _ILGetDrive(pidl, drive, _countof(drive)))
+    /* A read of a floppy drive starts its motor and holds the window up, also without a disk */
+    if (IsComputerDriveItem(pidl) && _ILGetDrive(pidl, drive, _countof(drive)) && !IsDriveFloppyW(drive))
         tile.hasSpace = GetDiskFreeSpaceExW(drive, &tile.freeBytes, &tile.totalBytes, NULL) && tile.totalBytes.QuadPart;
 
     if (!m_ComputerTiles.Add(tile))
@@ -3330,6 +3333,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     if (Complete)
     {
         m_pEnumIDList.Release();
+        m_FillResult = hr;
         FinishFillList();
         return hr == S_FALSE ? S_OK : hr;
     }
@@ -3355,6 +3359,7 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
     ClearComputerTiles();
     m_FillComplete = FALSE;
     m_FillListIsRefresh = IsRefreshCommand;
+    m_FillResult = S_OK;
     if (IsComputerTileView())
         m_ComputerNeedsFinalArrange = true;
 
@@ -4804,7 +4809,7 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
 
             if ((m_FolderSettings.fFlags & FWF_DESKTOP) || !m_FillComplete ||
                 m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID ||
-                !LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Markup->szMarkup, _countof(Markup->szMarkup)))
+                !GetEmptyMessage(Markup->szMarkup, _countof(Markup->szMarkup)))
                 return FALSE;
             Markup->dwFlags = EMF_CENTERED;
             return TRUE;
@@ -6700,6 +6705,18 @@ void CDefView::PaintHostHeader(HWND Header, HDC Target)
     DeleteDC(Dc);
 }
 
+/* A folder that could not be read, such as a drive without a disk, says why instead of that it is empty */
+BOOL CDefView::GetEmptyMessage(PWSTR Message, INT Size)
+{
+    if (HRESULT_FACILITY(m_FillResult) == FACILITY_WIN32 && FAILED(m_FillResult) &&
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+                       NULL, HRESULT_CODE(m_FillResult), 0, Message, Size, NULL))
+    {
+        return TRUE;
+    }
+    return LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, Size) > 0;
+}
+
 void CDefView::PaintHostEmptyState(HDC Target, const RECT &Client)
 {
     const UINT Dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
@@ -6708,14 +6725,14 @@ void CDefView::PaintHostEmptyState(HDC Target, const RECT &Client)
     const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
     HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
     RECT Area = Client, Label;
-    WCHAR Message[128], Module[MAX_PATH];
+    WCHAR Message[512], Module[MAX_PATH];
     HICON Icon = NULL;
     HFONT ListFont = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0), Body = NULL;
     LOGFONTW Face;
     HGDIOBJ OldFont;
     INT Top;
 
-    if (!LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
+    if (!GetEmptyMessage(Message, _countof(Message)))
         return;
     if (Header && ::IsWindowVisible(Header))
     {

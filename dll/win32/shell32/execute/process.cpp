@@ -331,7 +331,8 @@ DWORD CExecution::StartProcess(PCWSTR Program, CStringW &CommandLine, DWORD Inpu
     Request.CommandLine = CommandLine.GetBuffer();
     Request.Environment = Environment;
     Request.Directory = PathIsDirectoryW(m_Directory) ? (PCWSTR)m_Directory : NULL;
-    Request.Flags = CREATE_UNICODE_ENVIRONMENT;
+    /* The error mode of the caller is its own: Explorer hides the hard error messages, programs show them */
+    Request.Flags = CREATE_UNICODE_ENVIRONMENT | CREATE_DEFAULT_ERROR_MODE;
     if (!Has(SEE_MASK_NO_CONSOLE))
         Request.Flags |= CREATE_NEW_CONSOLE;
     if (Has(SEE_MASK_FLAG_SEPVDM))

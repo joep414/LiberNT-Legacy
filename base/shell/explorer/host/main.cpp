@@ -238,6 +238,9 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, INT nCm
     UNREFERENCED_PARAMETER(lpCmdLine);
     UNREFERENCED_PARAMETER(nCmdShow);
 
+    /* An empty drive is an answer to the shell, not a reason to stop and ask the user for a disc */
+    SetErrorMode(SEM_FAILCRITICALERRORS);
+
     /* The shell consumes physical system metrics and must opt out of DPI virtualization before it creates windows */
     if (!IsProcessDPIAware())
         SetProcessDPIAware();

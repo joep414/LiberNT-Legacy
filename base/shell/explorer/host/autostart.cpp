@@ -57,7 +57,7 @@ StartCommand(LPWSTR CommandLine, LPCWSTR Directory, HANDLE *Process)
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
 
-    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, NORMAL_PRIORITY_CLASS, NULL, Directory, &Startup, &Info))
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, NORMAL_PRIORITY_CLASS | CREATE_DEFAULT_ERROR_MODE, NULL, Directory, &Startup, &Info))
         return FALSE;
     CloseHandle(Info.hThread);
     if (Process)

@@ -268,13 +268,13 @@ static void TestStartInformation()
     Request.nShow = SW_SHOWMINNOACTIVE;
     Request.Run();
     HOST_CHECK(HostStart.Show == SW_SHOWMINNOACTIVE && (HostStart.StartFlags & STARTF_USESHOWWINDOW));
-    HOST_CHECK(HostStart.Flags == (CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT));
+    HOST_CHECK(HostStart.Flags == (CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT | CREATE_DEFAULT_ERROR_MODE));
     HOST_CHECK(!HostOpenHandles && !Request.hProcess && !HostWaits);
 
     Request.fMask |= SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_SEPVDM | SEE_MASK_HOTKEY | SEE_MASK_WAITFORINPUTIDLE | SEE_MASK_NOCLOSEPROCESS;
     Request.dwHotKey = 0x241;
     Request.Run();
-    HOST_CHECK(HostStart.Flags == (CREATE_SEPARATE_WOW_VDM | CREATE_UNICODE_ENVIRONMENT));
+    HOST_CHECK(HostStart.Flags == (CREATE_SEPARATE_WOW_VDM | CREATE_UNICODE_ENVIRONMENT | CREATE_DEFAULT_ERROR_MODE));
     HOST_CHECK((HostStart.StartFlags & STARTF_USEHOTKEY) && HostStart.Input == UlongToHandle(0x241) && HostWaits == 1);
     HOST_CHECK(Request.hProcess == (HANDLE)0x100 && HostOpenHandles == 1);
     HostOpenHandles = 0;
