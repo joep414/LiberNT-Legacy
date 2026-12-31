@@ -316,18 +316,28 @@ ValidatePort(
         case 0x3C0: return (Size == 1) && IsWrite;
         case 0x3C1: return (Size == 1) && !IsWrite;
         case 0x3C2: return (Size == 1) && IsWrite;
-        case 0x3C4: return IsWrite;
+        case 0x3C4: return IsWrite || (Size == 1);
         case 0x3C5: return (Size <= 2);
         case 0x3C7: return (Size == 1) && IsWrite;
         case 0x3CC: return (Size == 1) && !IsWrite;
-        case 0x3CE: return IsWrite;
+        case 0x3CE: return IsWrite || (Size == 1);
         case 0x3CF: return (Size <= 2);
-        case 0x3D4: return IsWrite;
+        case 0x3D4: return IsWrite || (Size <= 2);
         case 0x3D5: return (Size <= 2);
         case 0x3C6: return (Size == 1);
         case 0x3C8: return (Size == 1) && IsWrite;
         case 0x3C9: return (Size == 1);
         case 0x3DA: return (Size == 1) && !IsWrite;
+
+        // Window to the registers of some adapters, accessed in words
+        case 0x3D0:
+        case 0x3D2:
+            if (Size == 2) return TRUE;
+            break;
+
+        // PIT channel 1, which delay loops latch and read
+        case TIMER_CHANNEL1_DATA_PORT: return (Size == 1) && !IsWrite;
+        case TIMER_CONTROL_PORT: return (Size == 1) && IsWrite;
 
         // OVMF debug messages used by VBox / QEMU
         // https://www.virtualbox.org/svn/vbox/trunk/src/VBox/Devices/EFI/Firmware/OvmfPkg/README
