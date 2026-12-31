@@ -55,6 +55,7 @@ list(APPEND SOURCE
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
+    InvalidInfHandle.c
     LegacyDeviceParent.c
     NestedNeedsSection.c
     NetInterfaceNames.c

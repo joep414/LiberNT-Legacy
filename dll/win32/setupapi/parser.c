@@ -24,6 +24,7 @@
 #include "setupapi_private.h"
 
 #include <ndk/obfuncs.h>
+#include <pseh/pseh2.h>
 
 /* Unicode constants */
 static const WCHAR Class[]  = {'C','l','a','s','s',0};
@@ -36,6 +37,8 @@ static const WCHAR ClassGUID[]  = {'C','l','a','s','s','G','U','I','D',0};
 #define MAX_STRING_LEN        (MAX_INF_STRING_LENGTH+1)
 
 /* inf file structure definitions */
+
+#define INF_FILE_SIGNATURE 0x46464E49  /* "INFF" */
 
 struct field
 {
@@ -59,6 +62,7 @@ struct section
 
 struct inf_file
 {
+    DWORD            signature;       /* INF_FILE_SIGNATURE while the file is open */
     struct inf_file *next;            /* next appended file */
     WCHAR           *strings;         /* buffer for string data (section names and field values) */
     WCHAR           *string_pos;      /* position of next available string in buffer */
@@ -973,6 +977,7 @@ static void free_inf_file( struct inf_file *file )
 {
     unsigned int i;
 
+    file->signature = 0;
     for (i = 0; i < file->nb_sections; i++) HeapFree( GetProcessHeap(), 0, file->sections[i] );
     HeapFree( GetProcessHeap(), 0, file->filename );
     HeapFree( GetProcessHeap(), 0, file->driver_store_dir );
@@ -983,6 +988,33 @@ static void free_inf_file( struct inf_file *file )
     HeapFree( GetProcessHeap(), 0, file->fields );
     HeapFree( GetProcessHeap(), 0, file->strings );
     HeapFree( GetProcessHeap(), 0, file );
+}
+
+
+/* Applications can carry a private INF library and pass its handles to us by
+ * mistake. Those point to memory of another layout, so check before use. */
+static struct inf_file *get_inf_file( HINF hinf )
+{
+    struct inf_file *file = NULL;
+
+    if (hinf && hinf != INVALID_HANDLE_VALUE)
+    {
+        _SEH2_TRY
+        {
+            if (((struct inf_file *)hinf)->signature == INF_FILE_SIGNATURE) file = hinf;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            file = NULL;
+        }
+        _SEH2_END;
+    }
+    if (!file)
+    {
+        WARN( "%p is not an INF handle\n", hinf );
+        SetLastError( ERROR_INVALID_HANDLE );
+    }
+    return file;
 }
 
 
@@ -997,6 +1029,7 @@ HINF PARSER_clone_inf(HINF hinf)
 
     copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*copy));
     if (!copy) goto failed;
+    copy->signature = INF_FILE_SIGNATURE;
     copy->strings_section = source->strings_section;
     copy->strings = HeapAlloc(GetProcessHeap(), 0, (chars ? chars : 1) * sizeof(WCHAR));
     if (!copy->strings) goto failed;
@@ -1183,6 +1216,8 @@ static struct inf_file *parse_file( HANDLE handle, UINT *error_line, DWORD style
         err = ERROR_NOT_ENOUGH_MEMORY;
         goto done;
     }
+
+    file->signature = INF_FILE_SIGNATURE;
 
     /* we won't need more strings space than the size of the file,
      * so we can preallocate it here
@@ -1591,6 +1626,7 @@ BOOL WINAPI SetupOpenAppendInfFileA( PCSTR name, HINF parent_hinf, UINT *error )
 {
     HINF child_hinf;
 
+    if (!get_inf_file( parent_hinf )) return FALSE;
     if (!name) return SetupOpenAppendInfFileW( NULL, parent_hinf, error );
     child_hinf = SetupOpenInfFileA( name, NULL, INF_STYLE_WIN4, error );
     if (child_hinf == INVALID_HANDLE_VALUE) return FALSE;
@@ -1607,6 +1643,7 @@ BOOL WINAPI SetupOpenAppendInfFileW( PCWSTR name, HINF parent_hinf, UINT *error 
 {
     HINF child_hinf;
 
+    if (!get_inf_file( parent_hinf )) return FALSE;
     if (!name)
     {
         INFCONTEXT context;
@@ -1652,11 +1689,9 @@ HINF WINAPI SetupOpenMasterInf( VOID )
  */
 void WINAPI SetupCloseInfFile( HINF hinf )
 {
-    struct inf_file *file = hinf;
+    struct inf_file *file = get_inf_file( hinf );
 
-    if (!hinf || (hinf == INVALID_HANDLE_VALUE)) return;
-
-    free_inf_file( file );
+    if (file) free_inf_file( file );
 }
 
 
@@ -1669,9 +1704,11 @@ BOOL WINAPI SetupEnumInfSectionsA( HINF hinf, UINT index, PSTR buffer, UINT size
 BOOL WINAPI SetupEnumInfSectionsA( HINF hinf, UINT index, PSTR buffer, DWORD size, DWORD *need )
 #endif
 {
-    struct inf_file *file = hinf;
+    struct inf_file *file = get_inf_file( hinf );
 
-    for (file = hinf; file; file = file->next)
+    if (!file) return FALSE;
+
+    for (; file; file = file->next)
     {
         if (index < file->nb_sections)
         {
@@ -1708,9 +1745,11 @@ BOOL WINAPI SetupEnumInfSectionsW( HINF hinf, UINT index, PWSTR buffer, UINT siz
 BOOL WINAPI SetupEnumInfSectionsW( HINF hinf, UINT index, PWSTR buffer, DWORD size, DWORD *need )
 #endif
 {
-    struct inf_file *file = hinf;
+    struct inf_file *file = get_inf_file( hinf );
 
-    for (file = hinf; file; file = file->next)
+    if (!file) return FALSE;
+
+    for (; file; file = file->next)
     {
         if (index < file->nb_sections)
         {
@@ -1761,11 +1800,13 @@ LONG WINAPI SetupGetLineCountA( HINF hinf, PCSTR name )
  */
 LONG WINAPI SetupGetLineCountW( HINF hinf, PCWSTR section )
 {
-    struct inf_file *file = hinf;
+    struct inf_file *file = get_inf_file( hinf );
     int section_index;
     LONG ret = -1;
 
-    for (file = hinf; file; file = file->next)
+    if (!file) return -1;
+
+    for (; file; file = file->next)
     {
         if ((section_index = find_section( file, section )) == -1) continue;
         if (ret == -1) ret = 0;
@@ -1801,10 +1842,12 @@ BOOL WINAPI SetupGetLineByIndexA( HINF hinf, PCSTR section, DWORD index, INFCONT
  */
 BOOL WINAPI SetupGetLineByIndexW( HINF hinf, PCWSTR section, DWORD index, INFCONTEXT *context )
 {
-    struct inf_file *file = hinf;
+    struct inf_file *file = get_inf_file( hinf );
     int section_index;
 
-    for (file = hinf; file; file = file->next)
+    if (!file) return FALSE;
+
+    for (; file; file = file->next)
     {
         if ((section_index = find_section( file, section )) == -1) continue;
         if (index < file->sections[section_index]->nb_lines)
@@ -1860,10 +1903,12 @@ BOOL WINAPI SetupFindFirstLineA( HINF hinf, PCSTR section, PCSTR key, INFCONTEXT
  */
 BOOL WINAPI SetupFindFirstLineW( HINF hinf, PCWSTR section, PCWSTR key, INFCONTEXT *context )
 {
-    struct inf_file *file;
+    struct inf_file *file = get_inf_file( hinf );
     int section_index;
 
-    for (file = hinf; file; file = file->next)
+    if (!file) return FALSE;
+
+    for (; file; file = file->next)
     {
         if ((section_index = find_section( file, section )) == -1) continue;
         if (key)
@@ -2705,9 +2750,12 @@ BOOL EnumerateSectionsStartingWith(
     IN FIND_CALLBACK Callback,
     IN PVOID Context)
 {
-    struct inf_file *file = (struct inf_file *)hInf;
+    struct inf_file *file = get_inf_file(hInf);
     size_t len = strlenW(pStr);
     unsigned int i;
+
+    if (!file)
+        return FALSE;
 
     for (i = 0; i < file->nb_sections; i++)
     {
