@@ -656,13 +656,6 @@ KeSetDmaIoCoherency(
 );
 
 VOID
-KeSetGdtSelector(
-    _In_ ULONG Entry,
-    _In_ ULONG Value1,
-    _In_ ULONG Value2
-);
-
-VOID
 NTAPI
 KeProfileInterrupt(
     _In_ PKTRAP_FRAME TrapFrame

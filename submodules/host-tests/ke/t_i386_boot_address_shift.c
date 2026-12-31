@@ -15,16 +15,17 @@
 #define CODE_SEG(Name)
 #define IN
 #define _In_
+#define _Out_
 #define TRUE 1
 #define FALSE 0
 #define PAGE_SHIFT 12
 #define RPL_MASK 3
-#define DPRINT1(...) Warnings++
+#define DPRINT1(...) ((void)0)
 
 typedef void *PVOID;
 typedef uint8_t UCHAR;
 typedef uint16_t USHORT;
-typedef uint32_t ULONG;
+typedef uint32_t ULONG, *PULONG;
 typedef uintptr_t ULONG_PTR;
 typedef uint32_t PFN_NUMBER;
 typedef unsigned char BOOLEAN;
@@ -47,7 +48,6 @@ static KIDTENTRY TestIdt[1];
 static PVOID TranslatedAddress;
 static struct { PKTSS TSS; } TestPcr;
 static ULONG_PTR MmHighestUserAddress = 0x7FFEFFFF;
-static int Warnings;
 static int Failures;
 
 #define KeGetPcr() (&TestPcr)
@@ -101,14 +101,9 @@ static void SetDoubleFaultTss(PKGDTENTRY TssGdt)
 #include "i386_boot_address_double_fault.h"
 }
 
-static ULONG GetLdtBase(PUSHORT LdtDescriptor, ULONG *Limit)
-{
-    ULONG LdtBase, LdtLimit;
+typedef struct { KGDTENTRY LdtDescriptor; } KPROCESS, *PKPROCESS;
 
 #include "i386_boot_address_ldt_base.h"
-    *Limit = LdtLimit;
-    return LdtBase;
-}
 
 static void Check(const char *What, ULONG Expected, ULONG_PTR Actual)
 {
@@ -186,21 +181,17 @@ int main(int argc, char **argv)
             Entry.HighWord.Bits.Type = 0x12;
             Entry.HighWord.Bits.Dpl = 3;
             Entry.HighWord.Bits.Pres = 1;
-            Warnings = 0;
-            Check("valid", TRUE, PspIsDescriptorValid(&Entry));
-            Check("above the user addresses", Bases[i] + 0xFFF > MmHighestUserAddress, Warnings);
+            Check("only user addresses are valid", Bases[i] + 0xFFF <= MmHighestUserAddress, PspIsDescriptorValid(&Entry));
         }
         else if (!strcmp(argv[1], "ldt_base"))
         {
-            KGDTENTRY Entry = { .LimitLow = 0x1FFF };
-            USHORT Words[4];
-            ULONG Limit;
+            KPROCESS Process = { { .LimitLow = 0x1FFF } };
+            ULONG Size;
 
-            SetBase(&Entry, Bases[i]);
-            Entry.HighWord.Bits.LimitHi = 5;
-            memcpy(Words, &Entry, sizeof(Words));
-            Check("LDT base", Bases[i], GetLdtBase(Words, &Limit));
-            Check("LDT limit", 0x51FFF, Limit);
+            SetBase(&Process.LdtDescriptor, Bases[i]);
+            Process.LdtDescriptor.HighWord.Bits.LimitHi = 5;
+            Check("LDT base", Bases[i], (ULONG_PTR)KiGetProcessLdt(&Process, &Size));
+            Check("LDT size", 0x52000, Size);
         }
         else
         {

@@ -15,8 +15,21 @@ NTAPI
 PspDeleteLdt(
     PEPROCESS Process)
 {
+    PVOID Table;
+    ULONG Size;
+
+    PAGED_CODE();
+
     /* FIXME - LdtInformation must be null as long as we don't implement VDMs */
     ASSERT(Process->LdtInformation == NULL);
+    ASSERT(IsListEmpty(&Process->Pcb.ThreadListHead));
+
+    Table = KiGetProcessLdt(&Process->Pcb, &Size);
+    if (!Table) return;
+
+    RtlZeroMemory(&Process->Pcb.LdtDescriptor, sizeof(Process->Pcb.LdtDescriptor));
+    ExFreePoolWithTag(Table, TAG_LDT);
+    PsReturnProcessNonPagedPoolQuota(Process, Size);
 }
 
 VOID
@@ -73,20 +86,27 @@ PspQueryDescriptorThread(
     }
     else
     {
-        PUSHORT LdtDescriptor = (PUSHORT)&THREAD_TO_PROCESS(Thread)->Pcb.LdtDescriptor;
-        ULONG LdtBase, LdtLimit;
         ULONG Offset = DescriptorEntry.Selector & 0xFFFFFFF8;
+        PVOID Table;
+        ULONG Size;
 
-        LdtBase = LdtDescriptor[1] |
-                  ((LdtDescriptor[2] & 0xff) << 16) |
-                  ((LdtDescriptor[3] & ~0xff) << 16);
-        LdtLimit = LdtDescriptor[0] |
-                   ((LdtDescriptor[3] & 0xf) << 16);
+        Status = STATUS_SUCCESS;
 
-        if (!LdtBase) return STATUS_NO_LDT;
-        if (Offset + sizeof(LDT_ENTRY) - 1 > LdtLimit) return STATUS_ACCESS_VIOLATION;
+        KeEnterCriticalRegion();
+        ExAcquirePushLockShared(&KiLdtLock);
 
-        Descriptor = *(PLDT_ENTRY)(LdtBase + Offset);
+        Table = KiGetProcessLdt(&THREAD_TO_PROCESS(Thread)->Pcb, &Size);
+        if (!Table)
+            Status = STATUS_NO_LDT;
+        else if (Offset >= Size)
+            Status = STATUS_ACCESS_VIOLATION;
+        else
+            Descriptor = *(PLDT_ENTRY)((ULONG_PTR)Table + Offset);
+
+        ExReleasePushLockShared(&KiLdtLock);
+        KeLeaveCriticalRegion();
+
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     _SEH2_TRY

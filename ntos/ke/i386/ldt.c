@@ -11,7 +11,13 @@
 #define NDEBUG
 #include <debug.h>
 
-static KSPIN_LOCK LdtLock;
+typedef struct _KI_LDT_CHANGE
+{
+    PKPROCESS Process;
+    KGDTENTRY Descriptor;
+} KI_LDT_CHANGE, *PKI_LDT_CHANGE;
+
+EX_PUSH_LOCK KiLdtLock;
 static KSPIN_LOCK GdtLock;
 
 NTSTATUS
@@ -87,35 +93,117 @@ KeSetBaseGdtSelector(
 }
 
 VOID
-KeSetGdtSelector(
-    ULONG Entry,
-    ULONG Value1,
-    ULONG Value2)
+KiLoadProcessLdt(
+    _In_ PKPROCESS Process)
 {
-   KIRQL oldIrql;
-   PULONG Gdt;
+    ULONG_PTR Flags = __readeflags();
 
-   DPRINT("KeSetGdtSelector(Entry %x, Value1 %x, Value2 %x)\n",
-	   Entry, Value1, Value2);
+    _disable();
 
-   oldIrql = KeGetCurrentIrql();
-   if (oldIrql < DISPATCH_LEVEL)
-      KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
-   KeAcquireSpinLockAtDpcLevel(&GdtLock);
+    if (Process->LdtDescriptor.LimitLow)
+    {
+        ((PKGDTENTRY)KeGetPcr()->GDT)[KGDT_LDT / sizeof(KGDTENTRY)] = Process->LdtDescriptor;
+        Ke386SetLocalDescriptorTable(KGDT_LDT);
+    }
+    else
+    {
+        Ke386SetLocalDescriptorTable(0);
+    }
 
-   Gdt = (PULONG) KeGetPcr()->GDT;
-   Entry = (Entry & (~0x3)) / 4;
+    if (Flags & EFLAGS_INTERRUPT_MASK) _enable();
+}
 
-   Gdt[Entry] = Value1;
-   Gdt[Entry + 1] = Value2;
+PVOID
+KiGetProcessLdt(
+    _In_ PKPROCESS Process,
+    _Out_ PULONG Size)
+{
+    PKGDTENTRY Descriptor = &Process->LdtDescriptor;
+    ULONG_PTR Base;
 
-   DPRINT("%x %x\n",
-	   Gdt[Entry + 0],
-	   Gdt[Entry + 1]);
+    Base = Descriptor->BaseLow |
+           ((ULONG)Descriptor->HighWord.Bytes.BaseMid << 16) |
+           ((ULONG)Descriptor->HighWord.Bytes.BaseHi << 24);
 
-   KeReleaseSpinLockFromDpcLevel(&GdtLock);
-   if (oldIrql < DISPATCH_LEVEL)
-      KeLowerIrql(oldIrql);
+    *Size = Base ? (Descriptor->LimitLow | ((ULONG)Descriptor->HighWord.Bits.LimitHi << 16)) + 1 : 0;
+    return (PVOID)Base;
+}
+
+static
+ULONG_PTR
+NTAPI
+KiSetProcessLdt(
+    _In_ ULONG_PTR Argument)
+{
+    PKI_LDT_CHANGE Change = (PKI_LDT_CHANGE)Argument;
+
+    ASSERT(Change->Descriptor.LimitLow >= Change->Process->LdtDescriptor.LimitLow);
+
+    Change->Process->LdtDescriptor = Change->Descriptor;
+    if (KeGetCurrentThread()->ApcState.Process == Change->Process) KiLoadProcessLdt(Change->Process);
+
+    return 0;
+}
+
+static
+NTSTATUS
+KiGrowProcessLdt(
+    _In_ PEPROCESS Process,
+    _In_ ULONG Size)
+{
+    KI_LDT_CHANGE Change = { &Process->Pcb };
+    PVOID OldTable, NewTable;
+    ULONG OldSize;
+    NTSTATUS Status;
+
+    OldTable = KiGetProcessLdt(&Process->Pcb, &OldSize);
+    if (Size <= OldSize) return STATUS_SUCCESS;
+
+    Size = ROUND_TO_PAGES(Size);
+
+    Status = PsChargeProcessNonPagedPoolQuota(Process, Size - OldSize);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    NewTable = ExAllocatePoolZero(NonPagedPoolNx, Size, TAG_LDT);
+    if (!NewTable)
+    {
+        PsReturnProcessNonPagedPoolQuota(Process, Size - OldSize);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (OldTable) RtlCopyMemory(NewTable, OldTable, OldSize);
+
+    Change.Descriptor.LimitLow = (USHORT)(Size - 1);
+    Change.Descriptor.BaseLow = (USHORT)(ULONG_PTR)NewTable;
+    Change.Descriptor.HighWord.Bytes.BaseMid = (UCHAR)((ULONG_PTR)NewTable >> 16);
+    Change.Descriptor.HighWord.Bytes.Flags1 = 0x82;
+    Change.Descriptor.HighWord.Bytes.BaseHi = (UCHAR)((ULONG_PTR)NewTable >> 24);
+
+    KeIpiGenericCall(KiSetProcessLdt, (ULONG_PTR)&Change);
+
+    if (OldTable) ExFreePoolWithTag(OldTable, TAG_LDT);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+KiSetLdtEntry(
+    _In_ PEPROCESS Process,
+    _In_ ULONG Offset,
+    _In_ PLDT_ENTRY Entry)
+{
+    ULONG Size;
+    volatile ULONG *Target = (volatile ULONG *)((ULONG_PTR)KiGetProcessLdt(&Process->Pcb, &Size) + Offset);
+    ULONG Value[2];
+
+    ASSERT(Offset + sizeof(LDT_ENTRY) <= Size);
+    RtlCopyMemory(Value, Entry, sizeof(Value));
+
+    Target[1] = 0;
+    KeMemoryBarrier();
+    Target[0] = Value[0];
+    KeMemoryBarrier();
+    Target[1] = Value[1];
 }
 
 BOOLEAN PspIsDescriptorValid(PLDT_ENTRY ldt_entry)
@@ -152,94 +240,50 @@ BOOLEAN PspIsDescriptorValid(PLDT_ENTRY ldt_entry)
   if ((Base + SegLimit > (ULONG_PTR) MmHighestUserAddress) ||
       (Base > Base+SegLimit))
   {
-    DPRINT1("WARNING: Windows would mark this descriptor invalid!\n");
+    return FALSE;
   }
 
   return ( TRUE);
 }
 
-NTSTATUS NTAPI
-NtSetLdtEntries (ULONG Selector1,
-		 LDT_ENTRY LdtEntry1,
-		 ULONG Selector2,
-		 LDT_ENTRY LdtEntry2)
+NTSTATUS
+NTAPI
+NtSetLdtEntries(
+    _In_ ULONG Selector1,
+    _In_ LDT_ENTRY LdtEntry1,
+    _In_ ULONG Selector2,
+    _In_ LDT_ENTRY LdtEntry2)
 {
-  KIRQL oldIrql;
-  ULONG NewLdtSize = sizeof(LDT_ENTRY);
-  PUSHORT LdtDescriptor;
-  ULONG LdtBase;
-  ULONG LdtLimit;
+    PEPROCESS Process = PsGetCurrentProcess();
+    NTSTATUS Status;
 
-  if((Selector1 & ~0xffff) || (Selector2 & ~0xffff)) return STATUS_INVALID_LDT_DESCRIPTOR;
+    PAGED_CODE();
 
-  Selector1 &= ~0x7;
-  Selector2 &= ~0x7;
+    if ((Selector1 & ~0xffff) || (Selector2 & ~0xffff)) return STATUS_INVALID_LDT_DESCRIPTOR;
 
-  if((Selector1 && !PspIsDescriptorValid(&LdtEntry1)) ||
-     (Selector2 && !PspIsDescriptorValid(&LdtEntry2))) return STATUS_INVALID_LDT_DESCRIPTOR;
-  if(!(Selector1 || Selector2)) return STATUS_SUCCESS;
+    Selector1 &= ~0x7;
+    Selector2 &= ~0x7;
 
-  NewLdtSize += (Selector1 >= Selector2) ? Selector1 : Selector2;
-
-  KeAcquireSpinLock(&LdtLock, &oldIrql);
-
-  LdtDescriptor = (PUSHORT) &PsGetCurrentProcess()->Pcb.LdtDescriptor;
-  LdtBase = LdtDescriptor[1] |
-                  ((LdtDescriptor[2] & 0xff) << 16) |
-                  ((ULONG)(LdtDescriptor[3] & ~0xff) << 16);
-  LdtLimit = LdtDescriptor[0] |
-                   ((LdtDescriptor[3] & 0xf) << 16);
-
-  if(LdtLimit < (NewLdtSize - 1))
-  {
-    ULONG NewLdtBase = (ULONG) ExAllocatePool(NonPagedPool,
-                                              NewLdtSize);
-
-    if(!NewLdtBase)
+    if ((Selector1 && !PspIsDescriptorValid(&LdtEntry1)) ||
+        (Selector2 && !PspIsDescriptorValid(&LdtEntry2)))
     {
-      KeReleaseSpinLock(&LdtLock, oldIrql);
-      return STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_INVALID_LDT_DESCRIPTOR;
     }
 
-    if(LdtBase)
+    if (!Selector1 && !Selector2) return STATUS_SUCCESS;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KiLdtLock);
+
+    Status = KiGrowProcessLdt(Process, max(Selector1, Selector2) + sizeof(LDT_ENTRY));
+    if (NT_SUCCESS(Status))
     {
-      memcpy((PVOID) NewLdtBase, (PVOID) LdtBase, LdtLimit+1);
+        if (Selector1) KiSetLdtEntry(Process, Selector1, &LdtEntry1);
+        if (Selector2) KiSetLdtEntry(Process, Selector2, &LdtEntry2);
     }
 
-    LdtDescriptor[0] = (USHORT)((--NewLdtSize) & 0xffff);
-    LdtDescriptor[1] = (USHORT)(NewLdtBase & 0xffff);
-    LdtDescriptor[2] = (USHORT)(((NewLdtBase & 0xff0000) >> 16) | 0x8200);
-    LdtDescriptor[3] = (USHORT)(((NewLdtSize & 0xf0000) >> 16) |
-                                ((NewLdtBase & 0xff000000) >> 16));
+    ExReleasePushLockExclusive(&KiLdtLock);
+    KeLeaveCriticalRegion();
 
-    KeSetGdtSelector(KGDT_LDT,
-                     ((PULONG) LdtDescriptor)[0],
-                     ((PULONG) LdtDescriptor)[1]);
-
-    Ke386SetLocalDescriptorTable(KGDT_LDT);
-
-    if(LdtBase)
-    {
-      ExFreePool((PVOID) LdtBase);
-    }
-
-    LdtBase = NewLdtBase;
-  }
-
-  if(Selector1)
-  {
-    memcpy((char*)LdtBase + Selector1,
-           &LdtEntry1,
-           sizeof(LDT_ENTRY));
-  }
-
-  if(Selector2)
-  {
-    memcpy((char*)LdtBase + Selector2,
-           &LdtEntry2,
-           sizeof(LDT_ENTRY));
-  }
-
-  KeReleaseSpinLock(&LdtLock, oldIrql);
-  return STATUS_SUCCESS;
+    return Status;
 }

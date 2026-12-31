@@ -834,8 +834,10 @@ PspDeleteProcess(
         Process->WoW64Process = NULL;
     }
 
-    /* TODO: on x86 the process's LDT and its DOS-machine objects are no
-     * longer torn down here; that belongs in an architecture hook */
+    PspArchDeleteProcess(Process);
+
+    /* TODO: on x86 the process's DOS-machine objects are no longer torn
+     * down here; that belongs in an architecture hook */
     if (Process->HasAddressSpace)
     {
         MmDeleteProcessAddressSpace(Process);

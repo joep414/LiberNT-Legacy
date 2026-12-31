@@ -24,19 +24,9 @@ KiSwapProcess(
     InterlockedXor((PLONG)KiProcessActiveProcessors(NewProcess), SetMember);
     InterlockedXor((PLONG)KiProcessActiveProcessors(OldProcess), SetMember);
 
-    if (NewProcess->LdtDescriptor.LimitLow != OldProcess->LdtDescriptor.LimitLow)
+    if (*(PULONGLONG)&NewProcess->LdtDescriptor != *(PULONGLONG)&OldProcess->LdtDescriptor)
     {
-        if (NewProcess->LdtDescriptor.LimitLow)
-        {
-            KeSetGdtSelector(KGDT_LDT,
-                             ((PULONG)&NewProcess->LdtDescriptor)[0],
-                             ((PULONG)&NewProcess->LdtDescriptor)[1]);
-            Ke386SetLocalDescriptorTable(KGDT_LDT);
-        }
-        else
-        {
-            Ke386SetLocalDescriptorTable(0);
-        }
+        KiLoadProcessLdt(NewProcess);
     }
 
     __writecr3(KPROCESS_DTB0(NewProcess));

@@ -331,7 +331,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_double_fault.h SOURCE
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
     FUNCTIONS PspIsDescriptorValid)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt_base.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
-    BLOCKS "  LdtBase = LdtDescriptor[1]" "                   ((LdtDescriptor[3] & 0xf) << 16);")
+    FUNCTIONS KiGetProcessLdt)
 add_executable(ke_i386_boot_address_shift t_i386_boot_address_shift.c ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_types.h
     ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_gdt.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_kiinit.h
     ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_patpge.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_nmi.h
@@ -347,6 +347,31 @@ endforeach()
 
 host_c_test(NAME ke.cmbatt_time SOURCE t_cmbatt_time.c COMPONENT cmbatt)
 host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmbatt)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_gdt.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ndk/i386/ketypes.h
+    BLOCKS "typedef struct _KGDTENTRY" "} KGDTENTRY, *PKGDTENTRY;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_load.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
+    FUNCTIONS KiLoadProcessLdt?)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_swap.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/context.c
+    FUNCTIONS KiSwapProcess)
+add_executable(ke_i386_ldt_switch t_i386_ldt_switch.c ${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_gdt.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_load.h ${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_swap.h)
+target_compile_options(ke_i386_ldt_switch PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function)
+target_include_directories(ke_i386_ldt_switch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.i386_ldt_switch COMMAND ke_i386_ldt_switch)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_growth_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
+        BLOCKS "typedef struct _KI_LDT_CHANGE" "} KI_LDT_CHANGE, *PKI_LDT_CHANGE;"
+        FUNCTIONS KiGetProcessLdt KiSetProcessLdt KiGrowProcessLdt KiSetLdtEntry NtSetLdtEntries)
+    add_executable(ke_i386_ldt_growth t_i386_ldt_growth.c ${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_growth_code.h
+        ${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_switch_gdt.h ${CMAKE_CURRENT_BINARY_DIR}/i386_boot_address_ldt.h)
+    target_compile_options(ke_i386_ldt_growth PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-unused-variable
+                           -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
+    target_include_directories(ke_i386_ldt_growth PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME ke.i386_ldt_growth COMMAND ke_i386_ldt_growth)
+
+endif()
+
 
 host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 

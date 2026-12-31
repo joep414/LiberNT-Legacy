@@ -550,6 +550,7 @@ Ke386GetGdtEntryThread(
 );
 
 #define PspArchQueryDescriptorThread PspQueryDescriptorThread
+#define PspArchDeleteProcess PspDeleteLdt
 #define PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS PSP_INFO_EXACT(sizeof(DESCRIPTOR_TABLE_ENTRY))
 
 VOID
@@ -970,3 +971,14 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KiQueryEffectiveProcessorMhz(Number) (KiProcessorBlock[(Number)]->MHz)
 #define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
 #define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
+
+extern EX_PUSH_LOCK KiLdtLock;
+
+VOID
+KiLoadProcessLdt(
+    _In_ PKPROCESS Process);
+
+PVOID
+KiGetProcessLdt(
+    _In_ PKPROCESS Process,
+    _Out_ PULONG Size);

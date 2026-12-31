@@ -24,6 +24,7 @@
 #define TAG_KNMI                    'IMNK'
 
 #define TAG_KERNEL                  '  eK'
+#define TAG_LDT                     'tdLK'
 
 #define TAG_FLOATING_POINT_FX       'xFpF'
 

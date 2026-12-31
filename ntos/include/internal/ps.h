@@ -328,6 +328,10 @@ PspArchCopyLiveWow64Context(
     _Inout_ PWOW64_CONTEXT Context,
     _In_ BOOLEAN SetContext);
 
+#ifndef PspArchDeleteProcess
+#define PspArchDeleteProcess(Process) ((VOID)(Process))
+#endif
+
 #ifndef PspArchCopyWow64DebugRegisters
 #define PspArchCopyWow64DebugRegisters PspCopyNoWow64DebugRegisters
 
