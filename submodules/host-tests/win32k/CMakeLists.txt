@@ -55,6 +55,7 @@ host_c_test(NAME win32k.directdraw_object SOURCE t_directdraw_object.c COMPONENT
 host_c_test(NAME win32k.video_memory SOURCE t_video_memory.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_damage SOURCE t_pointer_damage.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_mask SOURCE t_pointer_mask.c COMPONENT win32k)
+host_c_test(NAME win32k.pointer_engine_wait SOURCE t_pointer_engine_wait.c COMPONENT win32k)
 host_c_test(NAME win32k.realize_palette SOURCE t_realize_palette.c COMPONENT win32k)
 host_c_test(NAME win32k.nearest_color SOURCE t_nearest_color.c COMPONENT win32k)
 host_c_test(NAME win32k.dib_flip SOURCE t_dib_flip.c COMPONENT win32k)

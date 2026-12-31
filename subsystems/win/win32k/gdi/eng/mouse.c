@@ -266,11 +266,8 @@ IntBeginMousePointerBatch(
     _In_ const RECTL *prclNew,
     _In_ BOOL bNew)
 {
-    UNREFERENCED_PARAMETER(prclOld);
-    UNREFERENCED_PARAMETER(bOld);
-    UNREFERENCED_PARAMETER(prclNew);
-    UNREFERENCED_PARAMETER(bNew);
-
+    /* The batch draws with the CPU: the driver's engine must first finish the drawing that it still has queued */
+    IntSynchronizeMousePointerRects(pso, prclOld, bOld, prclNew, bNew, 0);
     ppdev->Pointer.psoCursorBatch = pso;
 }
 

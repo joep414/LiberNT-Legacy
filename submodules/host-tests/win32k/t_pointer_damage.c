@@ -16,8 +16,11 @@ static ULONG Bits[64], Reports, HardwareMoves;
 static VOID APIENTRY
 SynchronizeSurface(SURFOBJ *pso, RECTL *prcl, FLONG fl)
 {
-    Reports++;
     HOST_CHECK(pso == &Surface.SurfObj);
+    /* The wait for the engine before the pointer is erased */
+    if (fl == 0)
+        return;
+    Reports++;
     HOST_CHECK(!Pdev.Pointer.Enabled);
     HOST_CHECK_MSG(fl == DSS_RESERVED, "reported with the flags %#x", (ULONG)fl);
     HOST_CHECK(prcl != &Pdev.Pointer.Exclude);
