@@ -1126,6 +1126,23 @@ static void DSOUND_WaveQueue(DirectSoundDevice *device, LPBYTE pos, DWORD bytes)
 	device->pad += bytes;
 }
 
+#ifdef __LIBERNT__
+/* The caller holds the lock of the buffer list */
+static BOOL DSOUND_IsPlaying(DirectSoundDevice *device)
+{
+	int i;
+
+	if (device->priolevel == DSSCL_WRITEPRIMARY)
+		return !device->stopped;
+
+	for (i = 0; i < device->nrofbuffers; i++)
+		if (device->buffers[i]->state == STATE_PLAYING)
+			return TRUE;
+
+	return FALSE;
+}
+#endif
+
 /**
  * Perform mixing for a Direct Sound device. That is, go through all the
  * secondary buffers (the sound bites currently playing) and mix them in
@@ -1142,6 +1159,9 @@ static void DSOUND_PerformMix(DirectSoundDevice *device)
 	DWORD block, pad_bytes, frames;
 	UINT32 pad_frames;
 	HRESULT hr;
+#ifdef __LIBERNT__
+	BOOL underrun;
+#endif
 
 	TRACE("(%p)\n", device);
 
@@ -1158,7 +1178,17 @@ static void DSOUND_PerformMix(DirectSoundDevice *device)
 	pad_bytes = pad_frames * block;
 	device->playpos += device->pad - pad_bytes;
 	device->playpos %= device->buflen;
+#ifdef __LIBERNT__
+	underrun = device->pad && !pad_frames;
+#endif
 	device->pad = pad_bytes;
+
+#ifdef __LIBERNT__
+	/* This thread was scheduled too late to keep the sound going. Mix further
+	 * ahead from now on, as far as the audio client's buffer allows. */
+	if (underrun && device->ac_frames < device->max_ac_frames && DSOUND_IsPlaying(device))
+		device->ac_frames = min(device->ac_frames + device->frag_frames, device->max_ac_frames);
+#endif
 
 	frames = device->ac_frames - pad_frames;
 	if(!frames){
@@ -1166,8 +1196,10 @@ static void DSOUND_PerformMix(DirectSoundDevice *device)
 		LeaveCriticalSection(&device->mixlock);
 		return;
 	}
+#ifndef __LIBERNT__
 	if (frames > device->frag_frames * 3)
 		frames = device->frag_frames * 3;
+#endif
 
 	if (device->priolevel != DSSCL_WRITEPRIMARY) {
 		int nfiller;

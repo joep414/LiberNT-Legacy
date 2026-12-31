@@ -73,6 +73,9 @@ struct DirectSoundDevice
     PWAVEFORMATEX               pwfx, primary_pwfx;
     LPBYTE                      buffer;
     DWORD                       writelead, buflen, ac_frames, frag_frames, playpos, pad, stopped;
+#ifdef __LIBERNT__
+    DWORD                       max_ac_frames;
+#endif
     LONG                        terminated;
     int                         nrofbuffers;
     IDirectSoundBufferImpl**    buffers;

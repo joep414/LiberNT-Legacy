@@ -350,6 +350,9 @@ HRESULT DSOUND_ReopenDevice(DirectSoundDevice *device, BOOL forcewave)
     device->volume = volume;
     device->frag_frames = frag_frames;
     device->ac_frames = aclen_frames;
+#ifdef __LIBERNT__
+    device->max_ac_frames = max(aclen_frames, acbuf_frames);
+#endif
 
     if (period_ms < 3)
         device->sleeptime = 5;
