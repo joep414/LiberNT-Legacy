@@ -37,6 +37,7 @@
 #include "d3d9on12.h"
 #include "wine/wined3d.h"
 #ifdef __LIBERNT__
+#include <libernt/d3d9_video_blt.h>
 #include <libernt/dxva_surface_fence.h>
 #endif
 
@@ -131,6 +132,7 @@ struct d3d9_device
 #ifdef __LIBERNT__
     SRWLOCK dxva_overlay_lock;
     IReactOSDxvaSurfaceFence *dxva_overlay_binding;
+    ILiberNTVideoBlt ILiberNTVideoBlt_iface;
 #endif
 };
 

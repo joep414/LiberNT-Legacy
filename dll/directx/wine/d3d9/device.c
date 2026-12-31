@@ -704,6 +704,10 @@ static const struct IDirect3DDevice9On12Vtbl d3d9on12_vtbl =
     d3d9on12_ReturnUnderlyingResource
 };
 
+#ifdef __LIBERNT__
+static const GUID libernt_d3d9_video_blt_guid = LIBERNT_D3D9_VIDEO_BLT_GUID_INIT;
+#endif
+
 static HRESULT WINAPI d3d9_device_QueryInterface(IDirect3DDevice9Ex *iface, REFIID riid, void **out)
 {
     TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
@@ -733,6 +737,15 @@ static HRESULT WINAPI d3d9_device_QueryInterface(IDirect3DDevice9Ex *iface, REFI
         *out = iface;
         return S_OK;
     }
+
+#ifdef __LIBERNT__
+    if (IsEqualGUID(riid, &libernt_d3d9_video_blt_guid))
+    {
+        IDirect3DDevice9Ex_AddRef(iface);
+        *out = &impl_from_IDirect3DDevice9Ex(iface)->ILiberNTVideoBlt_iface;
+        return S_OK;
+    }
+#endif
 
     if (IsEqualGUID(riid, &IID_IDirect3DDevice9On12))
     {
@@ -2221,10 +2234,16 @@ static HRESULT d3d9_device_present_dxva_overlay(struct d3d9_device *device,
 }
 #endif
 
+#ifdef __LIBERNT__
+static HRESULT d3d9_device_blt(struct d3d9_device *device, IDirect3DSurface9 *src_surface, const RECT *src_rect,
+        IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter, BOOL video_processor)
+{
+#else
 static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect3DSurface9 *src_surface,
         const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter)
 {
     struct d3d9_device *device = impl_from_IDirect3DDevice9Ex(iface);
+#endif
     struct d3d9_surface *src = unsafe_impl_from_IDirect3DSurface9(src_surface);
     struct d3d9_surface *dst = unsafe_impl_from_IDirect3DSurface9(dst_surface);
     struct wined3d_sub_resource_desc src_desc, dst_desc;
@@ -2235,8 +2254,8 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
     HRESULT hr = D3DERR_INVALIDCALL;
     RECT d, s;
 
-    TRACE("iface %p, src_surface %p, src_rect %s, dst_surface %p, dst_rect %s, filter %#x.\n",
-            iface, src_surface, wine_dbgstr_rect(src_rect), dst_surface, wine_dbgstr_rect(dst_rect), filter);
+    TRACE("device %p, src_surface %p, src_rect %s, dst_surface %p, dst_rect %s, filter %#x.\n",
+            device, src_surface, wine_dbgstr_rect(src_rect), dst_surface, wine_dbgstr_rect(dst_rect), filter);
 
 #ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_fallback(dst, 0)))
@@ -2277,14 +2296,16 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
     }
 
 #ifdef __LIBERNT__
-    if (!dst->texture && !(dst_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))
+    if (!video_processor && !dst->texture
+            && !(dst_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))
             && (src->texture || (src_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))))
     {
         WARN("Destination is an offscreen plain surface and the source is not.\n");
         goto done;
     }
 
-    if (!dst->texture && !(dst_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))
+    if (!video_processor && !dst->texture
+            && !(dst_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))
             && (src_rect->right - src_rect->left != dst_rect->right - dst_rect->left
             || src_rect->bottom - src_rect->top != dst_rect->bottom - dst_rect->top))
     {
@@ -2354,6 +2375,49 @@ done:
 #endif
     return hr;
 }
+
+#ifdef __LIBERNT__
+static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect3DSurface9 *src_surface,
+        const RECT *src_rect, IDirect3DSurface9 *dst_surface, const RECT *dst_rect, D3DTEXTUREFILTERTYPE filter)
+{
+    return d3d9_device_blt(impl_from_IDirect3DDevice9Ex(iface), src_surface, src_rect,
+            dst_surface, dst_rect, filter, FALSE);
+}
+
+static inline struct d3d9_device *impl_from_ILiberNTVideoBlt(ILiberNTVideoBlt *iface)
+{
+    return CONTAINING_RECORD(iface, struct d3d9_device, ILiberNTVideoBlt_iface);
+}
+
+static HRESULT WINAPI d3d9_video_blt_QueryInterface(ILiberNTVideoBlt *iface, REFIID riid, void **out)
+{
+    return IDirect3DDevice9Ex_QueryInterface(&impl_from_ILiberNTVideoBlt(iface)->IDirect3DDevice9Ex_iface, riid, out);
+}
+
+static ULONG WINAPI d3d9_video_blt_AddRef(ILiberNTVideoBlt *iface)
+{
+    return IDirect3DDevice9Ex_AddRef(&impl_from_ILiberNTVideoBlt(iface)->IDirect3DDevice9Ex_iface);
+}
+
+static ULONG WINAPI d3d9_video_blt_Release(ILiberNTVideoBlt *iface)
+{
+    return IDirect3DDevice9Ex_Release(&impl_from_ILiberNTVideoBlt(iface)->IDirect3DDevice9Ex_iface);
+}
+
+static HRESULT WINAPI d3d9_video_blt_Blt(ILiberNTVideoBlt *iface, IDirect3DSurface9 *source, const RECT *source_rect,
+        IDirect3DSurface9 *target, const RECT *target_rect, D3DTEXTUREFILTERTYPE filter)
+{
+    return d3d9_device_blt(impl_from_ILiberNTVideoBlt(iface), source, source_rect, target, target_rect, filter, TRUE);
+}
+
+static const ILiberNTVideoBltVtbl d3d9_video_blt_vtbl =
+{
+    d3d9_video_blt_QueryInterface,
+    d3d9_video_blt_AddRef,
+    d3d9_video_blt_Release,
+    d3d9_video_blt_Blt,
+};
+#endif
 
 static HRESULT WINAPI d3d9_device_ColorFill(IDirect3DDevice9Ex *iface,
         IDirect3DSurface9 *surface, const RECT *rect, D3DCOLOR color)
@@ -5152,6 +5216,9 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
 
     device->IDirect3DDevice9Ex_iface.lpVtbl = &d3d9_device_vtbl;
     device->IDirect3DDevice9On12_iface.lpVtbl = &d3d9on12_vtbl;
+#ifdef __LIBERNT__
+    device->ILiberNTVideoBlt_iface.lpVtbl = &d3d9_video_blt_vtbl;
+#endif
     device->device_parent.ops = &d3d9_wined3d_device_parent_ops;
     device->adapter_ordinal = adapter;
     device->refcount = 1;

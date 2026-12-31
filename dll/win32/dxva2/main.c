@@ -29,6 +29,7 @@
 #include "initguid.h"
 #include "dxva2api.h"
 #include "dxvahd.h"
+#include <libernt/d3d9_video_blt.h>
 
 #include "decoder.h"
 
@@ -391,10 +392,13 @@ static D3DCOLOR video_processor_get_background_color(const DXVA2_AYUVSample16 *a
     return D3DCOLOR_XRGB(r, g, b);
 }
 
+static const GUID libernt_d3d9_video_blt_guid = LIBERNT_D3D9_VIDEO_BLT_GUID_INIT;
+
 static HRESULT WINAPI video_processor_VideoProcessBlt(IDirectXVideoProcessor *iface, IDirect3DSurface9 *rt,
         const DXVA2_VideoProcessBltParams *params, const DXVA2_VideoSample *samples, UINT sample_count,
         HANDLE *complete_handle)
 {
+    ILiberNTVideoBlt *video_blt;
     IDirect3DDevice9 *device;
     unsigned int i;
     RECT dst_rect;
@@ -414,6 +418,10 @@ static HRESULT WINAPI video_processor_VideoProcessBlt(IDirectXVideoProcessor *if
         return hr;
     }
 
+    /* StretchRect does not scale into the surfaces that the processor service creates. */
+    if (FAILED(IDirect3DDevice9_QueryInterface(device, &libernt_d3d9_video_blt_guid, (void **)&video_blt)))
+        video_blt = NULL;
+
     IDirect3DDevice9_ColorFill(device, rt, &params->TargetRect, video_processor_get_background_color(&params->BackgroundColor));
 
     for (i = 0; i < sample_count; ++i)
@@ -423,13 +431,19 @@ static HRESULT WINAPI video_processor_VideoProcessBlt(IDirectXVideoProcessor *if
         if (!intersect_rect(&dst_rect, &dst_rect, &samples[i].DstRect))
             continue;
 
-        if (FAILED(hr = IDirect3DDevice9_StretchRect(device, samples[i].SrcSurface, &samples[i].SrcRect,
-                rt, &dst_rect, D3DTEXF_POINT)))
+        if (video_blt)
+            hr = ILiberNTVideoBlt_Blt(video_blt, samples[i].SrcSurface, &samples[i].SrcRect, rt, &dst_rect, D3DTEXF_POINT);
+        else
+            hr = IDirect3DDevice9_StretchRect(device, samples[i].SrcSurface, &samples[i].SrcRect,
+                    rt, &dst_rect, D3DTEXF_POINT);
+        if (FAILED(hr))
         {
             WARN("Failed to copy sample %u, hr %#lx.\n", i, hr);
         }
     }
 
+    if (video_blt)
+        ILiberNTVideoBlt_Release(video_blt);
     IDirect3DDevice9_Release(device);
 
     return S_OK;
