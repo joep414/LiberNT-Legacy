@@ -9,7 +9,7 @@ list(APPEND SOURCE
     queue.c
     sample.c)
 
-add_library(mfplat MODULE ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/mfplat.def ${CMAKE_CURRENT_BINARY_DIR}/mfplat_stubs.c)
+add_library(mfplat MODULE ${SOURCE} version.rc ${CMAKE_CURRENT_BINARY_DIR}/mfplat.def ${CMAKE_CURRENT_BINARY_DIR}/mfplat_stubs.c)
 set_module_type(mfplat win32dll)
 target_compile_definitions(mfplat PRIVATE __DO_ALIGN_DEFINES __WINESRC__)
 target_link_libraries(mfplat dmoguids mfuuid uuid wine)

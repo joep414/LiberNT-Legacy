@@ -4,7 +4,7 @@ list(APPEND SOURCE
     reader.c
     writer.c)
 
-add_library(mfreadwrite MODULE ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/mfreadwrite.def ${CMAKE_CURRENT_BINARY_DIR}/mfreadwrite_stubs.c)
+add_library(mfreadwrite MODULE ${SOURCE} version.rc ${CMAKE_CURRENT_BINARY_DIR}/mfreadwrite.def ${CMAKE_CURRENT_BINARY_DIR}/mfreadwrite_stubs.c)
 add_idl_reg_scripts(mfreadwrite registry mf_classes.idl)
 set_module_type(mfreadwrite win32dll)
 target_compile_definitions(mfreadwrite PRIVATE __WINESRC__)

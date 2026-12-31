@@ -5,7 +5,7 @@ list(APPEND SOURCE
     dmowrapper.c
     qasf_main.c)
 
-add_library(qasf MODULE ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/qasf.def ${CMAKE_CURRENT_BINARY_DIR}/qasf_stubs.c)
+add_library(qasf MODULE ${SOURCE} version.rc ${CMAKE_CURRENT_BINARY_DIR}/qasf.def ${CMAKE_CURRENT_BINARY_DIR}/qasf_stubs.c)
 add_idl_reg_scripts(qasf registry qasf_classes.idl)
 set_module_type(qasf win32dll)
 target_compile_definitions(qasf PRIVATE __WINESRC__)

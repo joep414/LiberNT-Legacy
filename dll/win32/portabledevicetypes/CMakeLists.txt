@@ -11,7 +11,7 @@ list(APPEND SOURCE
     private.h)
 
 add_library(portabledevicetypes MODULE
-    ${SOURCE}
+    ${SOURCE} version.rc
     ${CMAKE_CURRENT_BINARY_DIR}/portabledevicetypes.def)
 
 add_idl_reg_scripts(portabledevicetypes registry classes.idl)

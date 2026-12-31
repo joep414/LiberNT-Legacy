@@ -22,7 +22,7 @@ list(APPEND SOURCE
     topology_loader.c)
 
 set_source_files_properties(mf.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mf.rgs)
-add_library(mf MODULE ${SOURCE} mf.rc ${CMAKE_CURRENT_BINARY_DIR}/mf.def ${CMAKE_CURRENT_BINARY_DIR}/mf_stubs.c)
+add_library(mf MODULE ${SOURCE} version.rc mf.rc ${CMAKE_CURRENT_BINARY_DIR}/mf.def ${CMAKE_CURRENT_BINARY_DIR}/mf_stubs.c)
 add_idl_reg_scripts(mf registry mf.idl)
 set_module_type(mf win32dll)
 target_compile_definitions(mf PRIVATE __WINESRC__)

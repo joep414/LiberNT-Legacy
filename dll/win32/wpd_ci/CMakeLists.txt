@@ -7,7 +7,7 @@ list(APPEND SOURCE
     wpd_ci.c
     ${CMAKE_CURRENT_BINARY_DIR}/wpd_ci.def)
 
-add_library(wpd_ci MODULE ${SOURCE})
+add_library(wpd_ci MODULE ${SOURCE} version.rc)
 set_module_type(wpd_ci win32dll UNICODE)
 target_compile_definitions(wpd_ci PRIVATE __WINESRC__)
 target_link_libraries(wpd_ci uuid wine)

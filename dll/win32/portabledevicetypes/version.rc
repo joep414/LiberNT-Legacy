@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "Windows Portable Device (Parameter) Types Component"
+#define REACTOS_STR_INTERNAL_NAME "portabledevicetypes"
+#define REACTOS_STR_ORIGINAL_FILENAME "portabledevicetypes.dll"
+#include <libernt/version.rc>

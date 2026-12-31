@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "Media Foundation ReadWrite DLL"
+#define REACTOS_STR_INTERNAL_NAME "mfreadwrite"
+#define REACTOS_STR_ORIGINAL_FILENAME "mfreadwrite.dll"
+#include <libernt/version.rc>

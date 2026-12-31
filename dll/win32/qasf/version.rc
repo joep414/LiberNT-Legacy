@@ -1,0 +1,8 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "DirectShow ASF Support"
+#define REACTOS_STR_INTERNAL_NAME "qasf"
+#define REACTOS_STR_ORIGINAL_FILENAME "qasf.dll"
+/* The Windows Media components are ahead of the system version */
+#define REACTOS_FILEVERSION 12,0,26100,1
+#define REACTOS_STR_FILE_VERSION "12.0.26100.1"
+#include <libernt/version.rc>
