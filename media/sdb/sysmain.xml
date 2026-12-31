@@ -261,6 +261,10 @@
             <SHIM NAME="VMHorizonSetup">
                 <DLLFILE>aclayers.dll</DLLFILE>
             </SHIM>
+            <SHIM NAME="WMPlayerRemovableMedia">
+                <DLLFILE>aclayers.dll</DLLFILE>
+                <DESCRIPTION>Play unprotected files from discs, USB disks and network shares in old media players</DESCRIPTION>
+            </SHIM>
             <SHIM NAME="WRPMitigation">
                 <DLLFILE>aclayers.dll</DLLFILE>
                 <DESCRIPTION>Let setup programs believe that they replaced a protected system file</DESCRIPTION>
@@ -536,6 +540,24 @@
                 <LINK_DATE>0x4a9b2979</LINK_DATE>
             </MATCHING_FILE>
             <SHIM_REF NAME="IgnoreFreeLibrary" COMMAND_LINE="libpng12.dll" />
+        </EXE>
+
+        <!-- The shim checks the version of the player library itself -->
+        <EXE NAME="wmplayer.exe" APP_NAME="Windows Media Player 10" VENDOR="Microsoft">
+            <MATCHING_FILE NAME="*" COMPANY_NAME="Microsoft Corporation" />
+            <SHIM_REF NAME="WMPlayerRemovableMedia" />
+        </EXE>
+
+        <!-- The player for Windows XP. On newer versions it takes the media pipeline of Windows Vista instead -->
+        <EXE NAME="wmplayer.exe" APP_NAME="Windows Media Player 11 for Windows XP" VENDOR="Microsoft">
+            <MATCHING_FILE NAME="*" COMPANY_NAME="Microsoft Corporation" PRODUCT_VERSION="11.0.5721.*" />
+            <SHIM_REF NAME="WinXPSP3VersionLie">
+                <INCLUDE MODULE="wmp.dll" />
+            </SHIM_REF>
+            <!-- Its picture has no transparent parts, so it must not ask for a glass frame -->
+            <SHIM_REF NAME="IgnoreLoadLibrary" COMMAND_LINE="dwmapi.dll:0">
+                <INCLUDE MODULE="wmp.dll" />
+            </SHIM_REF>
         </EXE>
 
         <!-- X64 MSYS2 (CORE-20159) -->

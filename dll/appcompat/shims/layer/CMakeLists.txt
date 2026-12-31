@@ -10,6 +10,7 @@ list(APPEND SOURCE
     versionlie.c
     verifyversioninfolite.c
     vmhorizon.c
+    wmplayerreader.c
     wrpmitigation.c
     main.c
     layer.spec)
