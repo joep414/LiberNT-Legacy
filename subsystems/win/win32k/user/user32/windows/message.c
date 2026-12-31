@@ -532,6 +532,67 @@ MsgiKMToUMReply(PMSG KMMsg, PMSG UMMsg, LRESULT *Result)
   return TRUE;
 }
 
+/* The name in a device event is converted for the window when the message goes through the kernel,
+ * but not when a procedure is called directly. Returns where the name starts, or 0 without one. */
+static ULONG
+GetDeviceEventNameOffset(UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+  const DEV_BROADCAST_HDR *Header = (const DEV_BROADCAST_HDR *)lParam;
+  const DEV_BROADCAST_HANDLE *Handle = (const DEV_BROADCAST_HANDLE *)lParam;
+  ULONG Offset;
+
+  if (Msg != WM_DEVICECHANGE || !(wParam & 0x8000) || !Header) return 0;
+  switch (Header->dbch_devicetype)
+  {
+      case DBT_DEVTYP_DEVICEINTERFACE:
+          Offset = FIELD_OFFSET(DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_name);
+          break;
+      case DBT_DEVTYP_PORT:
+          Offset = FIELD_OFFSET(DEV_BROADCAST_PORT_W, dbcp_name);
+          break;
+      case DBT_DEVTYP_HANDLE:
+          Offset = FIELD_OFFSET(DEV_BROADCAST_HANDLE, dbch_data);
+          if (wParam != DBT_CUSTOMEVENT || Header->dbch_size <= Offset || Handle->dbch_nameoffset < 0 ||
+              (ULONG)Handle->dbch_nameoffset >= Header->dbch_size - Offset)
+              return 0;
+          Offset += Handle->dbch_nameoffset;
+          break;
+      default:
+          return 0;
+  }
+  return Header->dbch_size > Offset ? Offset : 0;
+}
+
+static DEV_BROADCAST_HDR *
+DeviceEventToUnicode(const DEV_BROADCAST_HDR *Ansi, ULONG Offset)
+{
+  const CHAR *Name = (const CHAR *)Ansi + Offset;
+  ULONG Length = strnlen(Name, Ansi->dbch_size - Offset), Size = 0;
+  DEV_BROADCAST_HDR *Unicode;
+
+  Unicode = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Offset + (Length + 1) * sizeof(WCHAR));
+  if (!Unicode) return NULL;
+  RtlCopyMemory(Unicode, Ansi, Offset);
+  RtlMultiByteToUnicodeN((PWCH)((PBYTE)Unicode + Offset), Length * sizeof(WCHAR), &Size, Name, Length);
+  Unicode->dbch_size = Offset + Size + sizeof(WCHAR);
+  return Unicode;
+}
+
+static DEV_BROADCAST_HDR *
+DeviceEventToAnsi(const DEV_BROADCAST_HDR *Unicode, ULONG Offset)
+{
+  const WCHAR *Name = (const WCHAR *)((const BYTE *)Unicode + Offset);
+  ULONG Length = wcsnlen(Name, (Unicode->dbch_size - Offset) / sizeof(WCHAR)), Size;
+  DEV_BROADCAST_HDR *Ansi;
+
+  /* As in Windows, the size stays that of the Unicode structure */
+  Ansi = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Unicode->dbch_size + sizeof(WCHAR));
+  if (!Ansi) return NULL;
+  RtlCopyMemory(Ansi, Unicode, Offset);
+  RtlUnicodeToMultiByteN((PCHAR)Ansi + Offset, Length * sizeof(WCHAR), &Size, Name, Length * sizeof(WCHAR));
+  return Ansi;
+}
+
 //
 //  Ansi to Unicode -> callout
 //
@@ -2765,6 +2826,8 @@ LRESULT WINAPI
 SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
   MSG AnsiMsg, UcMsg, KMMsg;
+  DEV_BROADCAST_HDR *DeviceEvent = NULL;
+  ULONG NameOffset;
   LRESULT Result;
   BOOL IsListValue;
   PWND Window;
@@ -2818,8 +2881,17 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
      return FALSE;
   }
 
+  NameOffset = GetDeviceEventNameOffset(Msg, wParam, lParam);
+  if (NameOffset)
+  {
+      DeviceEvent = DeviceEventToUnicode((const DEV_BROADCAST_HDR *)lParam, NameOffset);
+      if (!DeviceEvent) return FALSE;
+      UcMsg.lParam = (LPARAM)DeviceEvent;
+  }
+
   if (!MsgiUMToKMMessage(&UcMsg, &KMMsg, FALSE))
   {
+      if (DeviceEvent) RtlFreeHeap(GetProcessHeap(), 0, DeviceEvent);
       MsgiAnsiToUnicodeCleanup(&UcMsg, &AnsiMsg);
       return FALSE;
   }
@@ -2829,6 +2901,7 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
   Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, IsListValue);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
+  if (DeviceEvent) RtlFreeHeap(GetProcessHeap(), 0, DeviceEvent);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
 
   return Result;
@@ -2934,6 +3007,8 @@ SendMessageTimeoutA(
   PDWORD_PTR lpdwResult)
 {
   MSG AnsiMsg, UcMsg, KMMsg;
+  DEV_BROADCAST_HDR *DeviceEvent = NULL;
+  ULONG NameOffset;
   LRESULT Result;
   DOSENDMESSAGE dsm;
 
@@ -2964,8 +3039,17 @@ SendMessageTimeoutA(
       return FALSE;
   }
 
+  NameOffset = GetDeviceEventNameOffset(Msg, wParam, lParam);
+  if (NameOffset)
+  {
+      DeviceEvent = DeviceEventToUnicode((const DEV_BROADCAST_HDR *)lParam, NameOffset);
+      if (!DeviceEvent) return FALSE;
+      UcMsg.lParam = (LPARAM)DeviceEvent;
+  }
+
   if (!MsgiUMToKMMessage(&UcMsg, &KMMsg, FALSE))
   {
+      if (DeviceEvent) RtlFreeHeap(GetProcessHeap(), 0, DeviceEvent);
       MsgiAnsiToUnicodeCleanup(&UcMsg, &AnsiMsg);
       return FALSE;
   }
@@ -2979,6 +3063,7 @@ SendMessageTimeoutA(
                               TRUE);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
+  if (DeviceEvent) RtlFreeHeap(GetProcessHeap(), 0, DeviceEvent);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
 
   if (lpdwResult) *lpdwResult = Result;
@@ -3256,6 +3341,8 @@ User32CallWindowProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
   BOOL IsTimerCallback;
   DWORD CallbackWParamData = 0;
   PCLIENTINFO pci = GetWin32ClientInfo();
+  DEV_BROADCAST_HDR *DeviceEvent = NULL;
+  ULONG NameOffset;
 
   /* Make sure we don't try to access mem beyond what we were given */
   if (ArgumentLength < sizeof(WINDOWPROC_CALLBACK_ARGUMENTS))
@@ -3333,6 +3420,15 @@ User32CallWindowProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
                         UMMsg.message == CB_GETEDITSEL))
       UMMsg.wParam = (WPARAM)&CallbackWParamData;
 
+  NameOffset = CallbackArgs->IsAnsiProc ? GetDeviceEventNameOffset(UMMsg.message, UMMsg.wParam, UMMsg.lParam) : 0;
+  if (NameOffset)
+  {
+      DeviceEvent = DeviceEventToAnsi((const DEV_BROADCAST_HDR *)UMMsg.lParam, NameOffset);
+      if (!DeviceEvent)
+          return STATUS_NO_MEMORY;
+      UMMsg.lParam = (LPARAM)DeviceEvent;
+  }
+
   if (pci->CallbackWnd.hWnd == UMMsg.hwnd)
      pWnd = pci->CallbackWnd.pWnd;
 
@@ -3369,6 +3465,12 @@ User32CallWindowProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
                                                 UMMsg.lParam);
   }
   GetWin32ClientInfo()->MsgSource = SavedSource;
+
+  if (DeviceEvent)
+  {
+      RtlFreeHeap(GetProcessHeap(), 0, DeviceEvent);
+      UMMsg.lParam = KMMsg.lParam;
+  }
 
   if (! MsgiKMToUMReply(&KMMsg, &UMMsg, &CallbackArgs->Result))
     {

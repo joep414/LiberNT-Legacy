@@ -252,6 +252,7 @@ list(APPEND SOURCE
     ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
+    SendMessageDeviceChange.c
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
     SendMessageInvalidNestedPointer.c
