@@ -286,8 +286,216 @@ Cleanup:
     winetest_pop_context();
 }
 
+typedef struct
+{
+    IDirect3DDevice9 *Device;
+    HWND Window;
+    IDirect3DSwapChain9 *Chain;
+} RESIZE_CREATOR;
+
+static DWORD WINAPI ResizeCreatorThread(PVOID Parameter)
+{
+    RESIZE_CREATOR *Creator = Parameter;
+
+    Creator->Chain = ResizeCreateChain(Creator->Device, Creator->Window, RESIZE_CX, RESIZE_CY);
+    if (Creator->Chain != NULL)
+        ResizeRenderPresent(Creator->Device, Creator->Chain, Creator->Window, NULL, D3DCOLOR_XRGB(0, 0, 255), FALSE);
+    return 0;
+}
+
+/* A swap chain works on after the thread that created it has ended. */
+static void TestSwapChainThread(IDirect3D9 *D3D)
+{
+    RESIZE_CREATOR Creator = {0};
+    COLORREF Pixel;
+    HANDLE Thread;
+
+    Creator.Window = ResizeCreateWindow(FALSE);
+    ResizeDrain();
+    Creator.Device = ResizeCreateDevice(D3D, GetDesktopWindow());
+    if (Creator.Device != NULL)
+    {
+        Thread = CreateThread(NULL, 0, ResizeCreatorThread, &Creator, 0, NULL);
+        ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+        while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+            ResizeDrain();
+        CloseHandle(Thread);
+        if (Creator.Chain != NULL)
+        {
+            Pixel = ResizeWaitPixel(440, 30, RGB(0, 0, 255));
+            ok(Pixel == RGB(0, 0, 255), "pixel is 0x%06lx while the thread runs\n", Pixel);
+            ResizeRenderPresent(Creator.Device, Creator.Chain, Creator.Window, NULL, D3DCOLOR_XRGB(255, 0, 0), FALSE);
+            Pixel = ResizeWaitPixel(440, 30, RGB(255, 0, 0));
+            ok(Pixel == RGB(255, 0, 0), "pixel is 0x%06lx after the thread has ended\n", Pixel);
+            IDirect3DSwapChain9_Release(Creator.Chain);
+        }
+        IDirect3DDevice9_Release(Creator.Device);
+    }
+    DestroyWindow(Creator.Window);
+}
+
+static void ResizeEraseWindow(HWND Window)
+{
+    HDC hdc = GetDC(Window);
+    RECT Rect;
+
+    GetClientRect(Window, &Rect);
+    FillRect(hdc, &Rect, GetStockObject(GRAY_BRUSH));
+    ReleaseDC(Window, hdc);
+}
+
+/* Presenting by copy leaves the back buffer as it is, so that the same picture can be presented again. */
+static void TestSwapChainPresentAgain(IDirect3D9 *D3D, UINT Cx, UINT Cy, const RECT *Rect)
+{
+    IDirect3DSwapChain9 *Chain;
+    IDirect3DSurface9 *Back;
+    IDirect3DDevice9 *Device;
+    COLORREF Pixel;
+    HWND Window;
+    HRESULT hr;
+    UINT i;
+
+    winetest_push_context("%ux%u to %s", Cx, Cy, wine_dbgstr_rect(Rect));
+    Window = ResizeCreateWindow(FALSE);
+    ResizeDrain();
+    Device = ResizeCreateDevice(D3D, GetDesktopWindow());
+    Chain = Device ? ResizeCreateChain(Device, Window, Cx, Cy) : NULL;
+    if (Chain != NULL)
+    {
+        hr = IDirect3DSwapChain9_GetBackBuffer(Chain, 0, D3DBACKBUFFER_TYPE_MONO, &Back);
+        ok(hr == D3D_OK, "GetBackBuffer returned 0x%08lx\n", hr);
+        hr = IDirect3DDevice9_ColorFill(Device, Back, NULL, D3DCOLOR_XRGB(255, 0, 0));
+        ok(hr == D3D_OK, "ColorFill returned 0x%08lx\n", hr);
+        IDirect3DSurface9_Release(Back);
+        for (i = 0; i < 3; i++)
+        {
+            ResizeEraseWindow(Window);
+            hr = IDirect3DSwapChain9_Present(Chain, NULL, Rect, NULL, NULL, 0);
+            ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+            Pixel = ResizeWaitPixel(300, 200, RGB(255, 0, 0));
+            ok(Pixel == RGB(255, 0, 0), "pixel is 0x%06lx after present %u\n", Pixel, i);
+        }
+        IDirect3DSwapChain9_Release(Chain);
+    }
+    if (Device != NULL)
+        IDirect3DDevice9_Release(Device);
+    DestroyWindow(Window);
+    winetest_pop_context();
+}
+
+/* A present to a part of the window leaves the rest of the window alone. */
+static void TestSwapChainPresentPart(IDirect3D9 *D3D)
+{
+    static const RECT Part = {20, 10, 200, 150};
+    IDirect3DSwapChain9 *Chain, *Next;
+    IDirect3DSurface9 *Back;
+    IDirect3DDevice9 *Device;
+    COLORREF Erased, Pixel;
+    HWND Window;
+    HRESULT hr;
+    UINT i;
+
+    Window = ResizeCreateWindow(FALSE);
+    ResizeDrain();
+    Device = ResizeCreateDevice(D3D, GetDesktopWindow());
+    Chain = Device ? ResizeCreateChain(Device, Window, RESIZE_CX, RESIZE_CY) : NULL;
+    if (Chain != NULL)
+    {
+        hr = IDirect3DSwapChain9_GetBackBuffer(Chain, 0, D3DBACKBUFFER_TYPE_MONO, &Back);
+        ok(hr == D3D_OK, "GetBackBuffer returned 0x%08lx\n", hr);
+        hr = IDirect3DDevice9_ColorFill(Device, Back, NULL, D3DCOLOR_XRGB(255, 0, 0));
+        ok(hr == D3D_OK, "ColorFill returned 0x%08lx\n", hr);
+        hr = IDirect3DSwapChain9_Present(Chain, NULL, NULL, NULL, NULL, 0);
+        ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+        Pixel = ResizeWaitPixel(300, 200, RGB(255, 0, 0));
+        ok(Pixel == RGB(255, 0, 0), "pixel is 0x%06lx\n", Pixel);
+
+        hr = IDirect3DDevice9_ColorFill(Device, Back, NULL, D3DCOLOR_XRGB(0, 0, 255));
+        ok(hr == D3D_OK, "ColorFill returned 0x%08lx\n", hr);
+        /* A compositor may treat the first presents after GDI output in another way, so do some more. */
+        for (i = 0; i < 24; i++)
+        {
+            if (i % 12 == 0)
+                ResizeEraseWindow(Window);
+            Erased = ResizeWaitPixel(300, 200, RGB(128, 128, 128));
+            ok(Erased == RGB(128, 128, 128), "pixel is 0x%06lx after erasing the window\n", Erased);
+            hr = IDirect3DSwapChain9_Present(Chain, NULL, &Part, NULL, NULL, 0);
+            ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+            Pixel = ResizeWaitPixel(100, 100, RGB(0, 0, 255));
+            ok(Pixel == RGB(0, 0, 255), "pixel is 0x%06lx after present %u\n", Pixel, i);
+            Sleep(30);
+            Pixel = ResizeWaitPixel(300, 200, Erased);
+            ok(Pixel == Erased, "pixel outside is 0x%06lx after present %u\n", Pixel, i);
+            Pixel = ResizeWaitPixel(10, 100, Erased);
+            ok(Pixel == Erased, "pixel on the left is 0x%06lx after present %u\n", Pixel, i);
+        }
+
+        /* Another swapchain takes over, as after a change of the size. */
+        ResizeEraseWindow(Window);
+        Erased = ResizeWaitPixel(300, 200, RGB(128, 128, 128));
+        Next = ResizeCreateChain(Device, Window, 180, 140);
+        Sleep(100);
+        Pixel = ResizeWaitPixel(300, 200, Erased);
+        ok(Pixel == Erased, "pixel outside is 0x%06lx after creating a swapchain\n", Pixel);
+        if (Next != NULL)
+        {
+            IDirect3DSurface9 *NextBack;
+
+            hr = IDirect3DSwapChain9_GetBackBuffer(Next, 0, D3DBACKBUFFER_TYPE_MONO, &NextBack);
+            ok(hr == D3D_OK, "GetBackBuffer returned 0x%08lx\n", hr);
+            hr = IDirect3DDevice9_ColorFill(Device, NextBack, NULL, D3DCOLOR_XRGB(0, 255, 0));
+            ok(hr == D3D_OK, "ColorFill returned 0x%08lx\n", hr);
+            IDirect3DSurface9_Release(NextBack);
+            hr = IDirect3DSwapChain9_Present(Next, NULL, &Part, NULL, NULL, 0);
+            ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+            Pixel = ResizeWaitPixel(100, 100, RGB(0, 255, 0));
+            ok(Pixel == RGB(0, 255, 0), "pixel is 0x%06lx after the present of another swapchain\n", Pixel);
+            Pixel = ResizeWaitPixel(300, 200, Erased);
+            ok(Pixel == Erased, "pixel outside is 0x%06lx after the present of another swapchain\n", Pixel);
+            ResizeEraseWindow(Window);
+            ResizeWaitPixel(300, 200, Erased);
+            IDirect3DSwapChain9_Release(Next);
+            Sleep(100);
+            Pixel = ResizeWaitPixel(300, 200, Erased);
+            ok(Pixel == Erased, "pixel outside is 0x%06lx after the release of a swapchain\n", Pixel);
+        }
+
+        /* And the next one can reach all of it again. */
+        hr = IDirect3DSwapChain9_Present(Chain, NULL, NULL, NULL, NULL, 0);
+        ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+        Pixel = ResizeWaitPixel(300, 200, RGB(0, 0, 255));
+        ok(Pixel == RGB(0, 0, 255), "pixel is 0x%06lx\n", Pixel);
+        IDirect3DSurface9_Release(Back);
+
+        /* The first one goes away before the other one presents. */
+        ResizeEraseWindow(Window);
+        ResizeWaitPixel(300, 200, Erased);
+        Next = ResizeCreateChain(Device, Window, 180, 140);
+        IDirect3DSwapChain9_Release(Chain);
+        Sleep(100);
+        Pixel = ResizeWaitPixel(300, 200, Erased);
+        ok(Pixel == Erased, "pixel outside is 0x%06lx after the release of the first swapchain\n", Pixel);
+        if (Next != NULL)
+        {
+            for (i = 0; i < 2; i++)
+            {
+                hr = IDirect3DSwapChain9_Present(Next, NULL, &Part, NULL, NULL, 0);
+                ok(hr == D3D_OK, "Present returned 0x%08lx\n", hr);
+                Sleep(100);
+                Pixel = ResizeWaitPixel(300, 200, Erased);
+                ok(Pixel == Erased, "pixel outside is 0x%06lx after present %u of the last swapchain\n", Pixel, i);
+            }
+            IDirect3DSwapChain9_Release(Next);
+        }
+    }
+    if (Device != NULL)
+        IDirect3DDevice9_Release(Device);
+    DestroyWindow(Window);
+}
+
 START_TEST(swapchain_resize)
 {
+    static const RECT Part = {0, 0, 350, 250};
     IDirect3D9 *D3D;
     IDirect3DDevice9 *Device;
     WNDCLASSW Class = {0};
@@ -324,6 +532,13 @@ START_TEST(swapchain_resize)
     TestSwapChainResize(D3D, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE);
     TestSwapChainResize(D3D, TRUE, FALSE, TRUE, FALSE, TRUE, TRUE);
     TestSwapChainResize(D3D, FALSE, FALSE, TRUE, FALSE, FALSE, TRUE);
+
+    TestSwapChainThread(D3D);
+    TestSwapChainPresentAgain(D3D, RESIZE_CX, RESIZE_CY, NULL);
+    TestSwapChainPresentAgain(D3D, 100, 80, NULL);
+    TestSwapChainPresentAgain(D3D, 100, 80, &Part);
+    TestSwapChainPresentAgain(D3D, 350, 250, &Part);
+    TestSwapChainPresentPart(D3D);
 
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
     IDirect3D9_Release(D3D);

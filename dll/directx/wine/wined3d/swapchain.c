@@ -78,6 +78,27 @@ static void swapchain_retire_composition_pixels(HWND window)
 }
 #endif
 
+#ifdef __LIBERNT__
+static void swapchain_acquire_dc_cs(void *object)
+{
+    struct wined3d_swapchain *swapchain = object;
+
+    swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE);
+}
+
+/* A window DC goes away with the thread that got it, and an application may end the thread it created the
+ * swapchain on. The command stream thread lives as long as the device. */
+static void swapchain_acquire_dc(struct wined3d_swapchain *swapchain)
+{
+    struct wined3d_cs *cs = swapchain->device->cs;
+
+    wined3d_cs_init_object(cs, swapchain_acquire_dc_cs, swapchain);
+    wined3d_cs_finish(cs, WINED3D_CS_QUEUE_DEFAULT);
+    if (!swapchain->dc)
+        WARN("Failed to retrieve device context, trying swapchain backup.\n");
+}
+#endif
+
 void wined3d_swapchain_cleanup(struct wined3d_swapchain *swapchain)
 {
     HRESULT hr;
@@ -284,8 +305,12 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
     if (swapchain->device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
+#ifdef __LIBERNT__
+    swapchain_acquire_dc(swapchain);
+#else
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -800,6 +825,11 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
             swapchain->dc, scroll_rect->left - scroll_offset->x, scroll_rect->top - scroll_offset->y, SRCCOPY))
         ERR("Failed to scroll.\n");
 
+#ifdef __LIBERNT__
+    /* The default mode combines the pixels that a smaller picture leaves out. */
+    SetStretchBltMode(swapchain->dc, COLORONCOLOR);
+#endif
+
     for (i = 0; i < rect_count; ++i)
     {
         RECT source_rect = src_rects[i];
@@ -1034,6 +1064,10 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain, const RECT
 #ifdef __LIBERNT__
             swapchain->composition ||
             (scroll_rect && pixel_format->swap_method != WGL_SWAP_COPY_ARB) ||
+            /* A swap shows the whole drawable, and what it holds outside of the destination is out of
+             * date once something else was drawn there. The CPU renders into system memory anyway. */
+            (swapchain->device->adapter->driver_info.device == CARD_MICROSOFT_BASIC_RENDER
+            && swapchain_present_is_partial_copy(swapchain, &dst_bounds)) ||
 #endif
             context_gl->dc == wined3d_device_gl(swapchain->device)->backup_dc
             || (pixel_format->swap_method != WGL_SWAP_COPY_ARB
@@ -2331,8 +2365,12 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
     if (device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
+#ifdef __LIBERNT__
+    swapchain_acquire_dc(swapchain);
+#else
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
+#endif
 
     if (!swapchain->state.desc.windowed)
     {
