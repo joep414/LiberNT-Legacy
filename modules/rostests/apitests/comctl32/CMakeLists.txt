@@ -54,6 +54,7 @@ list(APPEND SOURCE
     PropSheetWizardInit.c
     RebarColors.c
     RebarRowHeight.c
+    RebarHidden.c
     RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c

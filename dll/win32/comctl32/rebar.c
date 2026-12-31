@@ -3415,7 +3415,12 @@ REBAR_NCCreate (HWND hwnd, const CREATESTRUCTW *cs)
     /* Stow away the original style */
     infoPtr->orgStyle = cs->style;
     /* add necessary styles to the requested styles */
+#ifdef __LIBERNT__
+    /* A rebar that is created hidden stays hidden */
+    infoPtr->dwStyle = cs->style;
+#else
     infoPtr->dwStyle = cs->style | WS_VISIBLE;
+#endif
     if ((infoPtr->dwStyle & CCS_LAYOUT_MASK) == 0)
         infoPtr->dwStyle |= CCS_TOP;
     SetWindowLongW (hwnd, GWL_STYLE, infoPtr->dwStyle);

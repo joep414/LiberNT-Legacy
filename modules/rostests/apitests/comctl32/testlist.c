@@ -61,6 +61,7 @@ extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
 extern void func_RebarRowHeight(void);
+extern void func_RebarHidden(void);
 extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
@@ -147,6 +148,7 @@ const struct test winetest_testlist[] =
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
     { "RebarRowHeight", func_RebarRowHeight },
+    { "RebarHidden", func_RebarHidden },
     { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
