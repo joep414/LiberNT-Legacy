@@ -18,6 +18,7 @@ extern void func_PrimaryBltLatency(void);
 extern void func_QueryInterface(void);
 extern void func_ReleaseDisplayMode(void);
 extern void func_ReleaseWindows(void);
+extern void func_SetSurfaceDesc(void);
 extern void func_VerticalBlank(void);
 
 const struct test winetest_testlist[] =
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "QueryInterface", func_QueryInterface },
     { "ReleaseDisplayMode", func_ReleaseDisplayMode },
     { "ReleaseWindows", func_ReleaseWindows },
+    { "SetSurfaceDesc", func_SetSurfaceDesc },
     { "VerticalBlank", func_VerticalBlank },
 
     { 0, 0 }
