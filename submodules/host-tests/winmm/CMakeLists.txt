@@ -61,3 +61,4 @@ target_link_options(winmm_playsound_scheme PRIVATE -fsanitize=address,undefined)
 add_test(NAME winmm.playsound_scheme COMMAND winmm_playsound_scheme)
 set_tests_properties(winmm.playsound_scheme PROPERTIES TIMEOUT 20)
 
+host_c_test(NAME winmm.device_arrival SOURCE t_device_arrival.c COMPONENT winmm TIMEOUT 20)
