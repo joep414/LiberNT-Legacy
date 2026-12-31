@@ -328,6 +328,8 @@ ACPI_STATUS acpi_bus_get_status_handle(ACPI_HANDLE handle,
 int acpi_bus_get_status(struct acpi_device *device);
 int acpi_bus_get_power(ACPI_HANDLE handle, int *state);
 int acpi_bus_set_power(ACPI_HANDLE handle, int state);
+BOOLEAN acpi_bus_is_debugger_port(ACPI_HANDLE handle);
+void acpi_bus_correct_debugger_port(ACPI_RESOURCE *resource);
 BOOLEAN acpi_bus_power_manageable(ACPI_HANDLE handle);
 BOOLEAN acpi_bus_can_wakeup(ACPI_HANDLE handle);
 int acpi_bus_generate_proc_event(struct acpi_device *device, UINT8 type, int data);

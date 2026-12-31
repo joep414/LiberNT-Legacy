@@ -28,6 +28,7 @@
   */
 
 #include <precomp.h>
+#include <ndk/haltypes.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -278,6 +279,115 @@ acpi_bus_get_power(
 }
 
 
+/*
+ * The kernel debugger's port. The kernel waits for it with interrupts off, so
+ * the whole system can stop when the port loses its power or its address.
+ */
+struct acpi_debugger_port {
+	BOOLEAN			memory;
+	BOOLEAN			found;
+	BOOLEAN			truncated;
+	ULONGLONG		address;
+};
+
+/* Some firmware loses the high byte of an I/O address that it reads from the chip */
+static BOOLEAN
+acpi_bus_is_truncated_port(
+	ULONGLONG		start,
+	ULONGLONG		length,
+	ULONGLONG		address)
+{
+	return address > 0xFF && address <= 0xFFFF && start <= 0xFF &&
+	       (address & 0xFF) >= start && (address & 0xFF) - start < length;
+}
+
+static ACPI_STATUS
+acpi_bus_match_debugger_port(
+	ACPI_RESOURCE		*resource,
+	void			*context)
+{
+	struct acpi_debugger_port *port = context;
+	ACPI_RESOURCE_ADDRESS64	range;
+	ULONGLONG		start, length;
+	BOOLEAN			memory = TRUE;
+
+	switch (resource->Type) {
+	case ACPI_RESOURCE_TYPE_IO:
+		memory = FALSE;
+		start = resource->Data.Io.Minimum;
+		length = resource->Data.Io.AddressLength;
+		break;
+	case ACPI_RESOURCE_TYPE_FIXED_IO:
+		memory = FALSE;
+		start = resource->Data.FixedIo.Address;
+		length = resource->Data.FixedIo.AddressLength;
+		break;
+	case ACPI_RESOURCE_TYPE_MEMORY32:
+		start = resource->Data.Memory32.Minimum;
+		length = resource->Data.Memory32.AddressLength;
+		break;
+	case ACPI_RESOURCE_TYPE_FIXED_MEMORY32:
+		start = resource->Data.FixedMemory32.Address;
+		length = resource->Data.FixedMemory32.AddressLength;
+		break;
+	default:
+		if (ACPI_FAILURE(AcpiResourceToAddress64(resource, &range)) ||
+		    (range.ResourceType != ACPI_MEMORY_RANGE && range.ResourceType != ACPI_IO_RANGE))
+			return AE_OK;
+		memory = range.ResourceType == ACPI_MEMORY_RANGE;
+		start = range.Address.Minimum;
+		length = range.Address.AddressLength;
+		break;
+	}
+
+	if (memory != port->memory)
+		return AE_OK;
+	if (port->address < start || port->address - start >= length) {
+		if (!memory && acpi_bus_is_truncated_port(start, length, port->address))
+			port->truncated = TRUE;
+		return AE_OK;
+	}
+	port->found = TRUE;
+	return AE_CTRL_TERMINATE;
+}
+
+BOOLEAN
+acpi_bus_is_debugger_port(
+	ACPI_HANDLE		handle)
+{
+	struct acpi_debugger_port port = {0};
+
+	if (!KdComPortInUse)
+		return FALSE;
+	port.memory = (ULONG_PTR)KdComPortInUse >= (ULONG_PTR)MmSystemRangeStart;
+	port.address = port.memory ? (ULONGLONG)MmGetPhysicalAddress(KdComPortInUse).QuadPart :
+				     (ULONG_PTR)KdComPortInUse;
+	BuspWalkResources(handle, METHOD_NAME__CRS, acpi_bus_match_debugger_port, &port);
+
+	/*
+	 * Two ports can have the same low byte. A device that can be at the
+	 * debugger's address counts as its port: to lose another port is better
+	 * than to stop the system.
+	 */
+	if (!port.found && port.truncated)
+		BuspWalkResources(handle, METHOD_NAME__PRS, acpi_bus_match_debugger_port, &port);
+	return port.found;
+}
+
+void
+acpi_bus_correct_debugger_port(
+	ACPI_RESOURCE		*resource)
+{
+	ULONG_PTR		address = (ULONG_PTR)KdComPortInUse;
+	ACPI_RESOURCE_IO	*io = &resource->Data.Io;
+
+	if (resource->Type != ACPI_RESOURCE_TYPE_IO ||
+	    !acpi_bus_is_truncated_port(io->Minimum, io->AddressLength, address))
+		return;
+	io->Minimum |= (UINT16)(address & 0xFF00);
+	io->Maximum = io->Minimum;
+}
+
 int
 acpi_bus_set_power (
 	ACPI_HANDLE		handle,
@@ -296,6 +406,10 @@ acpi_bus_set_power (
 
 	if ((state < ACPI_STATE_D0) || (state > ACPI_STATE_D3_COLD))
 		return_VALUE(AE_BAD_PARAMETER);
+	if (state > ACPI_STATE_D0 && acpi_bus_is_debugger_port(handle)) {
+		DPRINT("Device [%s] is the debugger port, it stays on\n", device->pnp.bus_id);
+		return_VALUE(0);
+	}
 	if (device->parent && device->parent->power.state == ACPI_STATE_UNKNOWN)
 		acpi_bus_get_power(device->parent->handle, &parent_state);
 	KeWaitForSingleObject(&device->power_lock, Executive, KernelMode, FALSE, NULL);

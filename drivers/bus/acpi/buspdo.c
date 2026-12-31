@@ -3247,6 +3247,10 @@ BuspProgramAssignedResources(
         return STATUS_SUCCESS;
     }
 
+    /* The kernel debugger would wait forever for a port that is no longer there */
+    if (acpi_bus_is_debugger_port(DeviceData->AcpiHandle))
+        return STATUS_SUCCESS;
+
     Buffer.Length = 0;
     Buffer.Pointer = NULL;
     AcpiStatus = BuspGetCurrentResources(DeviceData->AcpiHandle, &Buffer);
@@ -4348,6 +4352,8 @@ Bus_PDO_QueryResourceRequirements(
 {
     ACPI_STATUS AcpiStatus;
     ACPI_BUFFER Buffer;
+    ACPI_RESOURCE *Resource;
+    BOOLEAN DebuggerPort = FALSE;
     BOOLEAN CurrentRes = FALSE;
     BOOLEAN IsPciRoot;
     ULONG RootBusNumber = 0;
@@ -4379,6 +4385,10 @@ Bus_PDO_QueryResourceRequirements(
     }
     else
     {
+        /* The kernel debugger holds its port at the current address. With other settings to choose from, PnP would move it */
+        DebuggerPort = acpi_bus_is_debugger_port(DeviceData->AcpiHandle);
+        CurrentRes = DebuggerPort;
+
         while (TRUE)
         {
             Buffer.Length = 0;
@@ -4419,6 +4429,16 @@ Bus_PDO_QueryResourceRequirements(
         DPRINT1("AcpiGetResources failed (0x%x)\n", AcpiStatus);
         ExFreePoolWithTag(Buffer.Pointer, 'BpcA');
         return STATUS_UNSUCCESSFUL;
+    }
+
+    if (DebuggerPort)
+    {
+        for (Resource = Buffer.Pointer;
+             Resource->Type != ACPI_RESOURCE_TYPE_END_TAG;
+             Resource = ACPI_NEXT_RESOURCE(Resource))
+        {
+            acpi_bus_correct_debugger_port(Resource);
+        }
     }
 
     Status = STATUS_NOT_SUPPORTED;

@@ -14,6 +14,9 @@
    PRS1/PRMU power resources reads the pin in _STA once the GPIO handler is registered (_REG) and writes it in _ON. */
 enum { PinUnused, PinInput, PinOutput };
 
+/* No kernel debugger uses a port here */
+PUCHAR KdComPortInUse;
+
 static struct acpi_device Resource, Device, Other;
 static BOOLEAN GpioAvailable;
 static int PinDirection, PinValue, PinWrites, OnCalls, OffCalls;

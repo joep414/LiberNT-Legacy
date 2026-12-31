@@ -186,6 +186,8 @@ HalpSetAcpiInterruptShape(
 #define END_TAG_LENGTH ((12 + sizeof(ACPI_SIZE) - 1) & ~(sizeof(ACPI_SIZE) - 1))
 #define BuspGetCurrentResources AcpiGetCurrentResources
 #define BuspGetPossibleResources AcpiGetPossibleResources
+#define acpi_bus_is_debugger_port(Handle) FALSE
+#define acpi_bus_correct_debugger_port(Resource) ((void)(Resource))
 #define BuspGpioInterruptCount(DeviceData, Resource) 0
 #define BuspGpioInterruptVector(DeviceData, Resource, ResourceIndex, PinIndex, Gsiv) FALSE
 
