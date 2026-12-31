@@ -83,6 +83,11 @@ typedef HRESULT (*wg_parser_read_callback)(void *context, uint64_t offset, uint3
 void wg_parser_set_read_callback(wg_parser_t parser, wg_parser_read_callback callback, void *context);
 
 uint32_t wg_parser_get_stream_count(wg_parser_t parser);
+uint32_t wg_parser_get_bitrate(wg_parser_t parser);
+bool wg_parser_is_mp3(wg_parser_t parser);
+/* The attributes that are stored in the file, or NULL after the last one */
+struct asf_attribute;
+const struct asf_attribute *wg_parser_get_attribute(wg_parser_t parser, uint32_t index);
 wg_parser_stream_t wg_parser_get_stream(wg_parser_t parser, uint32_t index);
 
 void wg_parser_stream_get_current_format(wg_parser_stream_t stream, struct wg_format *format);

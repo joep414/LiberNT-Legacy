@@ -1,0 +1,8 @@
+#include <windef.h>
+#include <winuser.h>
+
+/* 53 frames of MPEG 2 layer 3 audio, 22050 Hz, joint stereo, 56 kbit/s, with an ID3v1 tag */
+1 RCDATA "../../../../media/sounds/notice.mp3"
+
+/* Any small ASF file, whose header the test changes */
+2 RCDATA "../../winetests/wmvcore/test.wmv"

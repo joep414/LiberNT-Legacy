@@ -57,6 +57,33 @@ struct asf_codec_entry
     WORD info_size;
 };
 
+/* In the order in which they are listed */
+enum asf_attribute_source
+{
+    ASF_SOURCE_DESCRIPTION,
+    ASF_SOURCE_EXTENDED,
+    ASF_SOURCE_LIBRARY,
+};
+
+enum asf_attribute_layout
+{
+    ASF_LAYOUT_PLAIN,
+    ASF_LAYOUT_STRING_PAIR,
+    ASF_LAYOUT_PICTURE,
+};
+
+struct asf_attribute
+{
+    WCHAR *name;
+    WORD type; /* WMT_ATTR_DATATYPE */
+    enum asf_attribute_source source;
+    enum asf_attribute_layout layout;
+    BYTE *data;
+    DWORD size;
+    /* Only the methods that were added with IWMHeaderInfo3 list it */
+    BOOL hidden;
+};
+
 struct asf_file
 {
     UINT64 file_size;
@@ -81,6 +108,10 @@ struct asf_file
 
     struct asf_codec_entry *codecs;
     DWORD codec_count;
+
+    struct asf_attribute *attributes;
+    unsigned int attribute_count;
+    unsigned int attribute_capacity;
 };
 
 #define ASF_FILE_FLAG_BROADCAST 0x1
@@ -114,3 +145,21 @@ HRESULT asf_parse_packet(const struct asf_file *file, const BYTE *packet, DWORD 
 
 BOOL asf_get_sample_duration(const struct asf_stream_props *stream, const BYTE *replicated,
         DWORD replicated_size, DWORD *duration_ms);
+
+HRESULT asf_add_attribute(struct asf_file *file, enum asf_attribute_source source, const WCHAR *name,
+        WORD type, enum asf_attribute_layout layout, const void *data, DWORD size);
+HRESULT asf_add_string(struct asf_file *file, enum asf_attribute_source source,
+        const WCHAR *name, const WCHAR *value);
+HRESULT asf_add_string_pair(struct asf_file *file, enum asf_attribute_source source,
+        const WCHAR *name, const WCHAR *first, const WCHAR *second);
+HRESULT asf_add_picture(struct asf_file *file, enum asf_attribute_source source, BYTE picture_type,
+        const WCHAR *mime_type, const WCHAR *description, const void *picture, DWORD picture_size);
+const struct asf_attribute *asf_find_attribute(const struct asf_file *file, const WCHAR *name);
+/* To be called once all attributes were added */
+void asf_finish_attributes(struct asf_file *file);
+void asf_free_attributes(struct asf_file *file);
+/* The buffer has to hold the size of the attribute, and the pointers in the copy point into it */
+void asf_copy_attribute(const struct asf_attribute *attribute, BYTE *buffer);
+
+/* Adds what the ID3 tags of an MPEG audio file say */
+HRESULT id3_read_tags(struct asf_file *file, asf_read_callback read, void *context, UINT64 file_size);

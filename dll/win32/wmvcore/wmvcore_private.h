@@ -23,10 +23,12 @@
 #include "windef.h"
 #include "winbase.h"
 #include "objidl.h"
+#include "wmsdk.h"
 
 #include "wine/debug.h"
 
 HRESULT WINAPI winegstreamer_create_wm_sync_reader(IUnknown *outer, void **out);
+HRESULT WINAPI winegstreamer_try_output_props(IWMSyncReader2 *reader, DWORD output, IWMOutputMediaProps *props);
 
 static inline const char *debugstr_time(LONGLONG time)
 {

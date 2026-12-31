@@ -11,6 +11,8 @@
 
 #include "asf.h"
 #include "winerror.h"
+#include "nserror.h"
+#include "wmsdkidl.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wmvcore);
@@ -23,6 +25,9 @@ static const GUID ASF_Header_Extension_Object = {0x5fbf03b5, 0xa92e, 0x11cf, {0x
 static const GUID ASF_Codec_List_Object = {0x86d15240, 0x311d, 0x11d0, {0xa3, 0xa4, 0x00, 0xa0, 0xc9, 0x03, 0x48, 0xf6}};
 static const GUID ASF_Extended_Stream_Properties_Object = {0x14e6a5cb, 0xc672, 0x4332, {0x83, 0x99, 0xa9, 0x69, 0x52, 0x06, 0x5b, 0x5a}};
 static const GUID ASF_Language_List_Object = {0x7c4346a9, 0xefe0, 0x4bfc, {0xb2, 0x29, 0x39, 0x3e, 0xde, 0x41, 0x5c, 0x85}};
+static const GUID ASF_Content_Description_Object = {0x75b22633, 0x668e, 0x11cf, {0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c}};
+static const GUID ASF_Extended_Content_Description_Object = {0xd2d0a440, 0xe307, 0x11d2, {0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50}};
+static const GUID ASF_Metadata_Library_Object = {0x44231c94, 0x9498, 0x49d1, {0xa1, 0x41, 0x1d, 0x13, 0x4e, 0x45, 0x70, 0x54}};
 static const GUID ASF_Audio_Media = {0xf8699e40, 0x5b4d, 0x11cf, {0xa8, 0xfd, 0x00, 0x80, 0x5f, 0x5c, 0x44, 0x2b}};
 static const GUID ASF_Video_Media = {0xbc19efc0, 0x5b4d, 0x11cf, {0xa8, 0xfd, 0x00, 0x80, 0x5f, 0x5c, 0x44, 0x2b}};
 static const GUID ASF_Audio_Spread = {0xbfc3cd50, 0x618f, 0x11cf, {0x8b, 0xb2, 0x00, 0xaa, 0x00, 0xb4, 0xe2, 0x20}};
@@ -434,6 +439,185 @@ static HRESULT parse_codec_list(struct asf_file *file, struct asf_cursor *cursor
     return S_OK;
 }
 
+static HRESULT parse_content_description(struct asf_file *file, struct asf_cursor *cursor)
+{
+    static const WCHAR *const names[] = {L"Title", L"Author", L"Copyright", L"Description", L"Rating"};
+    WORD sizes[ARRAY_SIZE(names)];
+    HRESULT hr = S_OK;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(names); ++i)
+        sizes[i] = cursor_word(cursor);
+
+    for (i = 0; i < ARRAY_SIZE(names) && SUCCEEDED(hr); ++i)
+    {
+        const BYTE *data = cursor_take(cursor, sizes[i]);
+        WCHAR *value;
+
+        if (cursor->error)
+        {
+            WARN("Truncated content description.\n");
+            return S_OK;
+        }
+        if (!sizes[i])
+            continue;
+        if (!(value = dup_string(data, sizes[i] / sizeof(WCHAR))))
+            return E_OUTOFMEMORY;
+        hr = asf_add_string(file, ASF_SOURCE_DESCRIPTION, names[i], value);
+        free(value);
+    }
+    return hr;
+}
+
+/* A string that ends inside of a value, or NULL */
+static const WCHAR *cursor_string(struct asf_cursor *cursor)
+{
+    const WCHAR *string = (const WCHAR *)(cursor->data + cursor->pos);
+    SIZE_T count = cursor_left(cursor) / sizeof(WCHAR), length = wcsnlen(string, count);
+
+    if (length == count)
+        return NULL;
+    cursor_take(cursor, (length + 1) * sizeof(WCHAR));
+    return string;
+}
+
+static HRESULT add_binary_attribute(struct asf_file *file, enum asf_attribute_source source,
+        const WCHAR *name, const BYTE *data, DWORD size)
+{
+    const WCHAR *first, *second;
+    struct asf_cursor cursor;
+
+    cursor_init(&cursor, data, size);
+
+    if (!wcscmp(name, L"WM/Picture"))
+    {
+        BYTE picture_type = cursor_byte(&cursor);
+        DWORD picture_size = cursor_dword(&cursor);
+
+        if (cursor.error || !(first = cursor_string(&cursor)) || !(second = cursor_string(&cursor))
+                || picture_size > cursor_left(&cursor))
+        {
+            WARN("Invalid picture.\n");
+            return S_OK;
+        }
+        return asf_add_picture(file, source, picture_type, first, second,
+                cursor_take(&cursor, picture_size), picture_size);
+    }
+
+    if (!wcscmp(name, L"WM/Text") || !wcscmp(name, L"WM/UserWebURL"))
+    {
+        if (!(first = cursor_string(&cursor)) || !(second = cursor_string(&cursor)))
+        {
+            WARN("Invalid value of %s.\n", debugstr_w(name));
+            return S_OK;
+        }
+        return asf_add_string_pair(file, source, name, first, second);
+    }
+
+    if (!wcscmp(name, L"WM/Lyrics_Synchronised"))
+    {
+        /* TODO: this is a structure with pointers as well */
+        FIXME("Ignoring synchronised lyrics.\n");
+        return S_OK;
+    }
+
+    return asf_add_attribute(file, source, name, WMT_TYPE_BINARY, ASF_LAYOUT_PLAIN, data, size);
+}
+
+static HRESULT add_attribute(struct asf_file *file, enum asf_attribute_source source,
+        const WCHAR *name, WORD type, const BYTE *data, DWORD size)
+{
+    /* How the types are numbered in the file */
+    static const struct
+    {
+        WMT_ATTR_DATATYPE type;
+        DWORD size;
+    }
+    types[] =
+    {
+        {WMT_TYPE_STRING, 0},
+        {WMT_TYPE_BINARY, 0},
+        {WMT_TYPE_BOOL, sizeof(DWORD)},
+        {WMT_TYPE_DWORD, sizeof(DWORD)},
+        {WMT_TYPE_QWORD, sizeof(QWORD)},
+        {WMT_TYPE_WORD, sizeof(WORD)},
+        {WMT_TYPE_GUID, sizeof(GUID)},
+    };
+    BYTE number[sizeof(GUID)] = {0};
+    WCHAR *string;
+    HRESULT hr;
+
+    if (type >= ARRAY_SIZE(types))
+    {
+        WARN("Unknown type %u of %s.\n", type, debugstr_w(name));
+        return S_OK;
+    }
+
+    if (types[type].type == WMT_TYPE_BINARY)
+        return add_binary_attribute(file, source, name, data, size);
+
+    if (types[type].type == WMT_TYPE_STRING)
+    {
+        if (!(string = dup_string(data, size / sizeof(WCHAR))))
+            return E_OUTOFMEMORY;
+        hr = asf_add_string(file, source, name, string);
+        free(string);
+        return hr;
+    }
+
+    /* A flag takes two bytes in the metadata library */
+    memcpy(number, data, min(size, types[type].size));
+    return asf_add_attribute(file, source, name, types[type].type, ASF_LAYOUT_PLAIN, number, types[type].size);
+}
+
+/* Entries of the library name a language and a stream, and have larger values */
+static HRESULT parse_attribute_list(struct asf_file *file, struct asf_cursor *cursor,
+        enum asf_attribute_source source)
+{
+    WORD count = cursor_word(cursor), i;
+    HRESULT hr = S_OK;
+
+    for (i = 0; i < count && SUCCEEDED(hr); ++i)
+    {
+        WORD name_size, type, stream_number = 0;
+        const BYTE *name_data, *data;
+        WCHAR *name;
+        DWORD size;
+
+        if (source == ASF_SOURCE_LIBRARY)
+        {
+            cursor_word(cursor);
+            stream_number = cursor_word(cursor);
+            name_size = cursor_word(cursor);
+            type = cursor_word(cursor);
+            size = cursor_dword(cursor);
+            name_data = cursor_take(cursor, name_size);
+        }
+        else
+        {
+            name_size = cursor_word(cursor);
+            name_data = cursor_take(cursor, name_size);
+            type = cursor_word(cursor);
+            size = cursor_word(cursor);
+        }
+        data = cursor_take(cursor, size);
+        if (cursor->error)
+        {
+            WARN("Truncated attribute list.\n");
+            return S_OK;
+        }
+
+        /* TODO: attributes of streams */
+        if (stream_number)
+            continue;
+        if (!(name = dup_string(name_data, name_size / sizeof(WCHAR))))
+            return E_OUTOFMEMORY;
+        hr = add_attribute(file, source, name, type, data, size);
+        free(name);
+    }
+    return hr;
+}
+
 static HRESULT parse_objects(struct asf_file *file, struct asf_cursor *cursor, BOOL extension);
 
 static HRESULT parse_header_extension(struct asf_file *file, struct asf_cursor *cursor)
@@ -480,6 +664,12 @@ static HRESULT parse_objects(struct asf_file *file, struct asf_cursor *cursor, B
             hr = parse_header_extension(file, &child);
         else if (!extension && IsEqualGUID(&id, &ASF_Codec_List_Object))
             hr = parse_codec_list(file, &child);
+        else if (!extension && IsEqualGUID(&id, &ASF_Content_Description_Object))
+            hr = parse_content_description(file, &child);
+        else if (!extension && IsEqualGUID(&id, &ASF_Extended_Content_Description_Object))
+            hr = parse_attribute_list(file, &child, ASF_SOURCE_EXTENDED);
+        else if (extension && IsEqualGUID(&id, &ASF_Metadata_Library_Object))
+            hr = parse_attribute_list(file, &child, ASF_SOURCE_LIBRARY);
         else if (extension && IsEqualGUID(&id, &ASF_Extended_Stream_Properties_Object))
             hr = parse_extended_stream_properties(file, &child);
         else if (extension && IsEqualGUID(&id, &ASF_Language_List_Object))
@@ -512,7 +702,7 @@ HRESULT asf_parse_header(struct asf_file *file, asf_read_callback read, void *co
     memset(file, 0, sizeof(*file));
 
     if (file_size < ASF_HEADER_OBJECT_SIZE + ASF_DATA_OBJECT_SIZE)
-        return E_FAIL;
+        return NS_E_UNRECOGNIZED_STREAM_TYPE;
     if (FAILED(hr = read(context, 0, header, sizeof(header))))
         return hr;
 
@@ -521,8 +711,8 @@ HRESULT asf_parse_header(struct asf_file *file, asf_read_callback read, void *co
     header_size = cursor_qword(&cursor);
     if (!IsEqualGUID(&id, &ASF_Header_Object))
     {
-        WARN("Not an ASF file.\n");
-        return E_FAIL;
+        TRACE("Not an ASF file.\n");
+        return NS_E_UNRECOGNIZED_STREAM_TYPE;
     }
     if (header_size < ASF_HEADER_OBJECT_SIZE || header_size > ASF_MAX_HEADER_SIZE
             || header_size + ASF_DATA_OBJECT_SIZE > file_size)
@@ -588,6 +778,7 @@ HRESULT asf_parse_header(struct asf_file *file, asf_read_callback read, void *co
         return E_FAIL;
     }
 
+    asf_finish_attributes(file);
     file->header_size = header_size;
     file->data_offset = header_size + ASF_DATA_OBJECT_SIZE;
     if (!file->data_packets || (file->flags & ASF_FILE_FLAG_BROADCAST))
@@ -616,6 +807,7 @@ void asf_free_file(struct asf_file *file)
         free(file->codecs[i].info);
     }
     free(file->codecs);
+    asf_free_attributes(file);
     memset(file, 0, sizeof(*file));
 }
 

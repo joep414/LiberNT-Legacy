@@ -3,6 +3,7 @@ spec2def(wmvcore.dll wmvcore.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     async_reader.c
+    editor.c
     wmvcore_main.c
     writer.c
     ${CMAKE_CURRENT_BINARY_DIR}/wmvcore_stubs.c

@@ -25,6 +25,7 @@
 
 #include "wmvcore_private.h"
 #include "wmsdk.h"
+#include "nserror.h"
 
 #include "wine/debug.h"
 
@@ -85,15 +86,6 @@ HRESULT WINAPI WMCheckURLScheme(const WCHAR *scheme)
     return NS_E_INVALID_NAME;
 }
 
-HRESULT WINAPI WMCreateEditor(IWMMetadataEditor **editor)
-{
-    FIXME("(%p): stub\n", editor);
-
-    *editor = NULL;
-
-    return E_NOTIMPL;
-}
-
 HRESULT WINAPI WMCreateBackupRestorer(IUnknown *callback, IWMLicenseBackup **licBackup)
 {
     FIXME("(%p %p): stub\n", callback, licBackup);
@@ -106,16 +98,106 @@ HRESULT WINAPI WMCreateBackupRestorer(IUnknown *callback, IWMLicenseBackup **lic
     return E_NOTIMPL;
 }
 
+static const GUID asf_header_guid =
+    {0x75b22630, 0x668e, 0x11cf, {0xa6,0xd9,0x00,0xaa,0x00,0x62,0xce,0x6c}};
+static const GUID asf_header_extension_guid =
+    {0x5fbf03b5, 0xa92e, 0x11cf, {0x8e,0xe3,0x00,0xc0,0x0c,0x20,0x53,0x65}};
+static const GUID asf_content_encryption_guid =
+    {0x2211b3fb, 0xbd23, 0x11d2, {0xb4,0xb7,0x00,0xa0,0xc9,0x55,0xfc,0x6e}};
+static const GUID asf_extended_content_encryption_guid =
+    {0x298ae614, 0x2622, 0x4c17, {0xb9,0x35,0xda,0xe0,0x7e,0xe9,0x28,0x9c}};
+static const GUID asf_advanced_content_encryption_guid =
+    {0x43058533, 0x6981, 0x49e6, {0x9b,0x74,0xad,0x12,0xcb,0x86,0xd5,0x8c}};
+
+struct asf_object
+{
+    GUID guid;
+    ULONGLONG size;
+};
+
+/* Header object: object count and reserved bytes. Header extension object: reserved fields and data size */
+#define ASF_HEADER_FIELDS_SIZE 6
+#define ASF_HEADER_EXTENSION_FIELDS_SIZE 22
+
+static HRESULT read_file_at(HANDLE file, ULONGLONG offset, void *data, DWORD size)
+{
+    LARGE_INTEGER position;
+    DWORD read;
+
+    position.QuadPart = offset;
+    if (!SetFilePointerEx(file, position, NULL, FILE_BEGIN) || !ReadFile(file, data, size, &read, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return read == size ? S_OK : S_FALSE;
+}
+
+/* Only the object headers are read, so this is quick on slow media as well */
+static HRESULT find_asf_protection(HANDLE file, ULONGLONG offset, ULONGLONG end,
+        BOOL extension, BOOL *protected)
+{
+    struct asf_object object;
+    HRESULT hr;
+
+    while (!*protected && offset < end && end - offset >= sizeof(object))
+    {
+        if ((hr = read_file_at(file, offset, &object, sizeof(object))) != S_OK)
+            return hr;
+        if (object.size < sizeof(object) || object.size > end - offset)
+            return S_OK;
+
+        if (IsEqualGUID(&object.guid, &asf_content_encryption_guid)
+                || IsEqualGUID(&object.guid, &asf_extended_content_encryption_guid)
+                || IsEqualGUID(&object.guid, &asf_advanced_content_encryption_guid))
+        {
+            *protected = TRUE;
+        }
+        else if (!extension && IsEqualGUID(&object.guid, &asf_header_extension_guid)
+                && object.size > sizeof(object) + ASF_HEADER_EXTENSION_FIELDS_SIZE)
+        {
+            hr = find_asf_protection(file, offset + sizeof(object) + ASF_HEADER_EXTENSION_FIELDS_SIZE,
+                    offset + object.size, TRUE, protected);
+            if (hr != S_OK)
+                return hr;
+        }
+        offset += object.size;
+    }
+    return S_OK;
+}
+
 HRESULT WINAPI WMIsContentProtected(const WCHAR *filename, BOOL *protected)
 {
-    FIXME("(%s %p): semi-stub\n", wine_dbgstr_w(filename), protected);
+    struct asf_object header;
+    BOOL found = FALSE;
+    HANDLE file;
+    HRESULT hr;
+
+    TRACE("(%s %p)\n", wine_dbgstr_w(filename), protected);
 
     if (!filename || !protected)
         return E_INVALIDARG;
 
-    *protected = FALSE;
+    *protected = TRUE;
 
-    return S_FALSE;
+    file = CreateFileW(filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    /* Only Windows Media files can be protected. Windows knows MP3 files by their name and fails for all
+     * other kinds of files, but its players can still play those with their protected reader. */
+    hr = read_file_at(file, 0, &header, sizeof(header));
+    if (hr == S_OK && IsEqualGUID(&header.guid, &asf_header_guid))
+    {
+        hr = find_asf_protection(file, sizeof(header) + ASF_HEADER_FIELDS_SIZE, header.size, FALSE, &found);
+        if (hr == S_FALSE)
+            hr = NS_E_INVALID_DATA;
+    }
+    CloseHandle(file);
+
+    if (FAILED(hr))
+        return hr;
+
+    *protected = found;
+    return found ? S_OK : S_FALSE;
 }
 
 typedef struct {

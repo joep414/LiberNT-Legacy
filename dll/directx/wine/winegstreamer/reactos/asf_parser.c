@@ -1,13 +1,15 @@
 /*
  * PROJECT:     LiberNT Windows Media reader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     In-process parser backend for the Windows Media reader over ASF files
+ * PURPOSE:     In-process parser backend for the Windows Media reader over ASF and MP3 files
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "gst_private.h"
 #include "asf.h"
 #include "asf_decoder.h"
+#include "mp3.h"
+#include "nserror.h"
 #include "ks.h"
 #include "ksmedia.h"
 #include "wine/list.h"
@@ -78,6 +80,10 @@ struct asf_parser
     struct asf_file file;
     struct asf_parser_stream *streams;
     unsigned int stream_count;
+
+    struct mp3_file *mp3;
+    BOOL mp3_output_changed;
+    BOOL mp3_seek_pending;
 
     BYTE *packet;
     UINT64 next_packet;
@@ -392,7 +398,7 @@ static BOOL stream_produces_buffers(const struct asf_parser_stream *stream)
 
     if (!stream->enabled || codec->major_type == WG_MAJOR_TYPE_UNKNOWN)
         return FALSE;
-    if (stream->parser->output_compressed)
+    if (stream->parser->output_compressed || stream->parser->mp3)
         return TRUE;
 
     if (codec->major_type == WG_MAJOR_TYPE_VIDEO && format->major_type == WG_MAJOR_TYPE_VIDEO)
@@ -641,10 +647,64 @@ static void on_payload(void *context, const struct asf_payload *payload)
     }
 }
 
+static BOOL read_mp3_sample(struct asf_parser *parser)
+{
+    struct asf_parser_stream *stream = &parser->streams[0];
+    struct asf_buffer *buffer;
+    UINT64 pts, duration;
+    const BYTE *data;
+    DWORD size;
+    HRESULT hr;
+
+    if (parser->data_eos)
+        return FALSE;
+
+    if (parser->mp3_output_changed)
+    {
+        if (FAILED(hr = mp3_set_output(parser->mp3, parser->output_compressed ? NULL : &stream->enabled_format)))
+        {
+            WARN("Cannot decode the file, hr %#lx.\n", hr);
+            return FALSE;
+        }
+        parser->mp3_output_changed = FALSE;
+        parser->mp3_seek_pending = TRUE;
+    }
+    if (parser->mp3_seek_pending)
+    {
+        if (FAILED(mp3_seek(parser->mp3, parser->start_time)))
+            return FALSE;
+        parser->mp3_seek_pending = FALSE;
+    }
+
+    if ((hr = mp3_read(parser->mp3, &data, &size, &pts, &duration)) != S_OK)
+        return FALSE;
+    if (parser->has_stop_time && pts >= parser->stop_time)
+        return FALSE;
+
+    if (!(buffer = malloc(offsetof(struct asf_buffer, data[size]))))
+    {
+        ERR("Failed to allocate %lu bytes.\n", size);
+        return FALSE;
+    }
+    buffer->pts = pts;
+    buffer->duration = duration;
+    buffer->has_duration = TRUE;
+    buffer->delta = FALSE;
+    buffer->discontinuity = stream->discontinuity;
+    stream->discontinuity = FALSE;
+    buffer->size = size;
+    memcpy(buffer->data, data, size);
+    list_add_tail(&stream->queue, &buffer->entry);
+    return TRUE;
+}
+
 static BOOL demux_next_packet(struct asf_parser *parser)
 {
     UINT64 offset;
     HRESULT hr;
+
+    if (parser->mp3)
+        return read_mp3_sample(parser);
 
     if (parser->data_eos || parser->next_packet >= parser->file.data_packets)
         return FALSE;
@@ -726,18 +786,23 @@ HRESULT wg_parser_connect(wg_parser_t handle, uint64_t file_size, const WCHAR *u
     EnterCriticalSection(&parser->cs);
     assert(!parser->connected);
 
-    if (FAILED(hr = asf_parse_header(&parser->file, request_read, parser, file_size)))
+    hr = asf_parse_header(&parser->file, request_read, parser, file_size);
+    if (hr == NS_E_UNRECOGNIZED_STREAM_TYPE)
+        hr = mp3_open(&parser->mp3, &parser->file, request_read, parser, file_size);
+    if (FAILED(hr))
     {
         LeaveCriticalSection(&parser->cs);
         shutdown_reads(parser);
         return hr;
     }
 
-    if (!(parser->packet = malloc(parser->file.packet_size))
+    if ((!parser->mp3 && !(parser->packet = malloc(parser->file.packet_size)))
             || !(parser->streams = calloc(parser->file.stream_count, sizeof(*parser->streams))))
     {
         free(parser->packet);
         parser->packet = NULL;
+        mp3_close(parser->mp3);
+        parser->mp3 = NULL;
         asf_free_file(&parser->file);
         LeaveCriticalSection(&parser->cs);
         shutdown_reads(parser);
@@ -793,6 +858,8 @@ void wg_parser_disconnect(wg_parser_t handle)
     parser->stream_count = 0;
     free(parser->packet);
     parser->packet = NULL;
+    mp3_close(parser->mp3);
+    parser->mp3 = NULL;
     asf_free_file(&parser->file);
     parser->connected = FALSE;
     LeaveCriticalSection(&parser->cs);
@@ -801,6 +868,23 @@ void wg_parser_disconnect(wg_parser_t handle)
 uint32_t wg_parser_get_stream_count(wg_parser_t handle)
 {
     return get_parser(handle)->stream_count;
+}
+
+uint32_t wg_parser_get_bitrate(wg_parser_t handle)
+{
+    return get_parser(handle)->file.max_bitrate;
+}
+
+bool wg_parser_is_mp3(wg_parser_t handle)
+{
+    return !!get_parser(handle)->mp3;
+}
+
+const struct asf_attribute *wg_parser_get_attribute(wg_parser_t handle, uint32_t index)
+{
+    const struct asf_file *file = &get_parser(handle)->file;
+
+    return index < file->attribute_count ? &file->attributes[index] : NULL;
 }
 
 wg_parser_stream_t wg_parser_get_stream(wg_parser_t handle, uint32_t index)
@@ -838,6 +922,7 @@ void wg_parser_stream_enable(wg_parser_stream_t handle, const struct wg_format *
             flush_stream(stream);
         stream->enabled = TRUE;
         stream->enabled_format = *format;
+        parser->mp3_output_changed = TRUE;
         update_decoder(stream);
     }
     LeaveCriticalSection(&parser->cs);
@@ -1021,6 +1106,7 @@ void wg_parser_stream_seek(wg_parser_stream_t handle, double rate,
         if ((stop_flags & AM_SEEKING_PositioningBitsMask) == AM_SEEKING_NoPositioning)
             parser->has_stop_time = FALSE;
         parser->next_packet = 0;
+        parser->mp3_seek_pending = TRUE;
         parser->data_eos = FALSE;
         for (i = 0; i < parser->stream_count; ++i)
         {

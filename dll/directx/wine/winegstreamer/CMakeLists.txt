@@ -8,6 +8,9 @@ list(APPEND SOURCE
     wm_reader.c
     reactos/asf.c
     reactos/asf_parser.c
+    reactos/attributes.c
+    reactos/id3.c
+    reactos/mp3.c
     reactos/main.c)
 
 if(FFMPEG_ROOT)
@@ -24,8 +27,11 @@ add_library(winegstreamer MODULE
 
 set_source_files_properties(reactos/rsrc.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/winegstreamer.rgs")
 set_module_type(winegstreamer win32dll)
-target_link_libraries(winegstreamer strmbase strmiids dxguid uuid wine wine_dll_register ${PSEH_LIB})
-add_importlibs(winegstreamer advapi32 msvfw32 ole32 oleaut32 user32 winmm msvcrt kernel32 ntdll)
+set_source_files_properties(reactos/mp3.c PROPERTIES
+    COMPILE_DEFINITIONS MPG123_NO_LARGENAME
+    INCLUDE_DIRECTORIES ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libmpg123)
+target_link_libraries(winegstreamer libmpg123 oldnames strmbase strmiids dxguid uuid wine wine_dll_register ${PSEH_LIB})
+add_importlibs(winegstreamer advapi32 msvfw32 ole32 oleaut32 user32 winmm kernelbase msvcrt kernel32 ntdll)
 add_dependencies(winegstreamer dxsdk wineheaders)
 if(FFMPEG_ROOT)
     target_include_directories(winegstreamer PRIVATE "${FFMPEG_ROOT}/include")
