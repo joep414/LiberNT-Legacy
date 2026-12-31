@@ -4203,9 +4203,17 @@ DxgkpCommitHotPlugCandidate(
         (VOID)DxgkpUnpinHotPlugCandidateModes(VidPn);
         Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);
     }
-    if (Status == STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY &&
+    if ((Status == STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY || Status == STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED) &&
         DxgkpUnpinHotPlugCandidateModes(VidPn))
     {
+        SIZE_T Index;
+
+        /* With its transformations pinned, the commit would pin the size of the monitor again */
+        for (Index = 0; Index < VidPn->NumPaths; Index++)
+        {
+            VidPn->Paths[Index].ContentTransformation.Scaling = D3DKMDT_VPPS_UNPINNED;
+            VidPn->Paths[Index].ContentTransformation.Rotation = D3DKMDT_VPPR_UNPINNED;
+        }
         DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: the adapter refused the pinned modes; "
                      "committing a mode the adapter offers\n");
         Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);

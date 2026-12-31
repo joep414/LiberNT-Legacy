@@ -29,7 +29,8 @@ typedef enum _DRIVER_KIND
     PinnedOnly,            /* with several outputs, times pinned sources only */
     AnySource,             /* times every output at once */
     OneOutput,             /* the same, but accepts one output only */
-    FailsForSeveral        /* fails for several outputs */
+    FailsForSeveral,       /* fails for several outputs */
+    FirmwareSizes          /* sets the sizes of the firmware only, whatever the monitor prefers */
 } DRIVER_KIND;
 
 /* Which of two rasters of the same size and rate the driver lists first, or that it lists the blanked one alone */
@@ -306,6 +307,48 @@ ListTimings(PDXGKP_VIDPN_TARGET_MODESET Set, D3DKMDT_2DREGION Native)
     Set->NumModes = Set->NextModeId = 6;
 }
 
+static const D3DKMDT_2DREGION FirmwareSize[] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
+
+/* A pinned mode leaves the modes of its own size on the other side */
+static VOID
+ListFirmwareSizes(PDXGKP_VIDPN v, const D3DKMDT_VIDPN_PRESENT_PATH *Path)
+{
+    PDXGKP_VIDPN_SOURCE_MODESET Sources = v->SourceModeSets[Path->VidPnSourceId];
+    PDXGKP_VIDPN_TARGET_MODESET Targets = v->TargetModeSets[Path->VidPnTargetId - TARGET_BASE];
+    const D3DKMDT_VIDPN_SOURCE_MODE *Source = PinnedSource(v, Path->VidPnSourceId);
+    const D3DKMDT_VIDPN_TARGET_MODE *Target = PinnedTarget(v, Path->VidPnTargetId - TARGET_BASE);
+    BOOLEAN ListsSources = Source == NULL, ListsTargets = Target == NULL;
+    D3DKMDT_2DREGION SourceSize = { 0 }, TargetSize = { 0 };
+    UINT i;
+
+    if (Source != NULL)
+        SourceSize = Source->Format.Graphics.PrimSurfSize;
+    if (Target != NULL)
+        TargetSize = Target->VideoSignalInfo.ActiveSize;
+    if (ListsSources)
+        Sources->NumModes = 0;
+    if (ListsTargets)
+        Targets->NumModes = 0;
+    for (i = 0; i < RTL_NUMBER_OF(FirmwareSize); i++)
+    {
+        if (ListsSources && (Target == NULL || (TargetSize.cx == FirmwareSize[i].cx && TargetSize.cy == FirmwareSize[i].cy)))
+            SetSourceMode(&Sources->Modes[Sources->NumModes++], i, FirmwareSize[i], D3DDDIFMT_A8R8G8B8);
+        if (ListsTargets && (Source == NULL || (SourceSize.cx == FirmwareSize[i].cx && SourceSize.cy == FirmwareSize[i].cy)))
+        {
+            D3DKMDT_VIDPN_TARGET_MODE *Mode = &Targets->Modes[Targets->NumModes++];
+
+            RtlZeroMemory(Mode, sizeof(*Mode));
+            Mode->Id = i;
+            Mode->Preference = i == RTL_NUMBER_OF(FirmwareSize) - 1 ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+            SetTiming(&Mode->VideoSignalInfo, FirmwareSize[i], 60);
+        }
+    }
+    if (ListsSources)
+        Sources->NextModeId = RTL_NUMBER_OF(FirmwareSize);
+    if (ListsTargets)
+        Targets->NextModeId = RTL_NUMBER_OF(FirmwareSize);
+}
+
 static NTSTATUS APIENTRY
 DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALITY_CONST Args)
 {
@@ -351,6 +394,11 @@ DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALI
         Path->ContentTransformation.RotationSupport.Rotate90 = Portrait || TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate270 = TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate180 = TurnsOver;
+        if (Kind == FirmwareSizes)
+        {
+            ListFirmwareSizes(v, Path);
+            continue;
+        }
         if (PinnedTarget(v, t) == NULL)
         {
             v->TargetModeSets[t]->NumModes = v->TargetModeSets[t]->NextModeId = 0;
@@ -541,6 +589,41 @@ Run(PCSTR Case, DRIVER_KIND Driver, ULONG First, ULONG Paths, BOOLEAN Pinned, BO
         HOST_CHECK(Result.CommittedWidth == MonitorSize[First].cx && Result.CommittedHeight == MonitorSize[First].cy);
     DxgkVidPnDestroy((D3DKMDT_HVIDPN)v);
     CheckNothingOpen(Case);
+}
+
+/* A monitor that prefers a size the driver cannot set still gets one the driver offers */
+static VOID
+UnlistedMonitorSize(VOID)
+{
+    const D3DKMDT_2DREGION Firmware = FirmwareSize[RTL_NUMBER_OF(FirmwareSize) - 1];
+    DXGKP_DISPLAY_COMMIT_RESULT Result;
+    PDXGKP_VIDPN v;
+    ULONG Output;
+    NTSTATUS Status;
+
+    Kind = FirmwareSizes;
+    for (Output = 0; Output < OUTPUTS; Output++)
+    {
+        PCSTR Case = Output ? "the monitor is larger than any mode" : "the monitor is smaller than the firmware mode";
+
+        FirstTarget = Output;
+        StartAdapter(TRUE);
+        Miniport.IsBasicDisplayFallback = Miniport.BasicDisplayNegotiatesModes = TRUE;
+        Adapter.PostDisplayWidth = Firmware.cx;
+        Adapter.PostDisplayHeight = Firmware.cy;
+        v = NewVidPn(1, &Output, TRUE, TRUE);
+        v->SourceModeSets[0]->PinnedModeId = 5;
+        Status = DxgkpCommitHotPlugCandidate(&Adapter, v, &Result);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: status 0x%08X", Case, Status);
+        HOST_CHECK_MSG(Timed == 1, "%s: %u outputs are driven", Case, Timed);
+        if (Timed == 1)
+        {
+            CheckOutput(Case, &TimedOutput[0], Firmware, 60);
+            HOST_CHECK(Result.CommittedWidth == Firmware.cx && Result.CommittedHeight == Firmware.cy);
+        }
+        DxgkVidPnDestroy((D3DKMDT_HVIDPN)v);
+        CheckNothingOpen(Case);
+    }
 }
 
 /* What happened to the monitors between two rebuilds */
@@ -2369,6 +2452,7 @@ main(void)
     ListModesOffDesktop();
     ForgetStaleModes();
     QueryOffDesktopParts();
+    UnlistedMonitorSize();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)
