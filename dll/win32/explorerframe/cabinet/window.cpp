@@ -5943,6 +5943,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             EnumChildWindows(m_hwnd, ForwardToChild, (LPARAM)&message);
             if (msg == WM_SYSCOLORCHANGE || (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet")))
                 RefreshGlyphs();
+            /* The view put icons for the new color depth in the image list that all parts of the window share */
+            if (msg == WM_SYSCOLORCHANGE)
+                RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             if (msg == WM_SETTINGCHANGE && (wParam == SPI_SETNONCLIENTMETRICS || wParam == SPI_SETICONTITLELOGFONT))
             {
                 UpdateFonts();

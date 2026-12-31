@@ -69,6 +69,7 @@ static int HostCompare(const WCHAR *First, const WCHAR *Second)
 
 static LONG Locked, Reads, ReadsLocked, Icons, Images[4], Entries;
 static PVOID Pointers[16];
+static struct { INT_PTR Count; PVOID *Pointers; } Array = { 0, Pointers };
 static INT RacingIndex = -2;
 static BOOL Race, Missing;
 
@@ -76,6 +77,8 @@ static const WCHAR Location[] = L"file:///C:/test.ico";
 static DWORD Stamp;
 static INT Replacements;
 static BOOL Update;
+static DWORD Depth = 32;
+static BOOL OverlayRead, OverlayLate;
 
 extern "C"
 {
@@ -141,6 +144,14 @@ LPVOID WINAPI SHAlloc(SIZE_T Size) { return calloc(1, Size); }
 void WINAPI SHFree(LPVOID Memory) { free(Memory); }
 BOOL WINAPI PathIsNetworkPathW(LPCWSTR Path) { return Path[0] == L'\\' && Path[1] == L'\\'; }
 BOOL SHELL32_UsesClassicIcons(void) { return FALSE; }
+INT SHELL32_ClassicIconIndex(LPCWSTR File, INT Index) { return 0; }
+DWORD WINAPI SHGetCurColorRes(void) { return Depth; }
+DWORD WINAPI SHGetValueW(HKEY Key, LPCWSTR SubKey, LPCWSTR Value, DWORD *Type, void *Data, DWORD *Size) { return ERROR_FILE_NOT_FOUND; }
+WINUSERAPI BOOL WINAPI GetIconInfo(HICON Icon, PICONINFO Info)
+{
+    OverlayLate |= !OverlayRead;
+    return FALSE;
+}
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function,
                 const int Line, const char *Format, ...) { return 0; }
 const char *wine_dbgstr_wn(const WCHAR *String, int Count) { return ""; }
@@ -158,6 +169,7 @@ WINUSERAPI UINT WINAPI PrivateExtractIconsW(LPCWSTR File, int Index, int Width, 
 {
     Reads++;
     ReadsLocked += Locked != 0;
+    OverlayRead |= !wcscmp(File, L"C:\\z.exe");
     if (Race && !Locked)
     {
         Race = FALSE;
@@ -204,13 +216,14 @@ INT WINAPI DPA_Search(HDPA Array, PVOID Find, INT Start, PFNDPACOMPARE Compare, 
     }
     return (Options & DPAS_INSERTAFTER) ? Entries : -1;
 }
-INT WINAPI DPA_InsertPtr(HDPA Array, INT Index, PVOID Pointer)
+INT WINAPI DPA_InsertPtr(HDPA List, INT Index, PVOID Pointer)
 {
     HOST_CHECK(Index == Entries && Locked);
     Pointers[Entries++] = Pointer;
+    Array.Count = Entries;
     return Index;
 }
-PVOID WINAPI DPA_DeletePtr(HDPA Array, INT Index) { Entries--; return Pointers[Index]; }
+PVOID WINAPI DPA_DeletePtr(HDPA List, INT Index) { Array.Count = --Entries; return Pointers[Index]; }
 }
 
 static void CheckLists(LONG Count)
@@ -229,6 +242,7 @@ int main(void)
     ShellBigIconList = BIG_LIST;
     ShellJumboIconList = JUMBO_LIST;
     Pointers[0] = NULL;
+    sic_hdpa = (HDPA)&Array;
 
     First = SIC_GetIconIndex(L"C:\\one.exe", 0, 0);
     HOST_CHECK(First == 0 && Reads == 3);
@@ -279,5 +293,37 @@ int main(void)
     HOST_CHECK(SIC_GetHandlerIconIndex(&Handler, Location, 0, GIL_NOTFILENAME, 0) == Third);
     HOST_CHECK(Reads == 3 && Replacements == 3 && !Icons && !Locked);
     CheckLists(3);
+
+    /* The lists hold every icon in full, whatever the screen shows when they are made */
+    Depth = 8;
+    HOST_CHECK_MSG(SIC_GetIconBPP() == 32, "the lists have %d bits per pixel", SIC_GetIconBPP());
+
+    /* A full-screen game may have set this depth, so a lookup changes nothing */
+    Reads = Replacements = 0;
+    HOST_CHECK(SIC_GetIconIndex(L"C:\\one.exe", 0, 0) == First && !Reads && !Replacements);
+
+    /* A file has other pictures for other depths: the known icons are read again, in their places */
+    SIC_ThemeChanged();
+    HOST_CHECK_MSG(Reads == 9 && Replacements == 9, "%d reads, %d icons replaced", Reads, Replacements);
+    HOST_CHECK(!Icons && !Locked);
+    CheckLists(3);
+    Reads = Replacements = 0;
+    HOST_CHECK(SIC_GetIconIndex(L"C:\\two.exe", 3, 0) == Second);
+    SIC_ThemeChanged();
+    HOST_CHECK(!Reads && !Replacements);
+
+    Depth = 32;
+    SIC_ThemeChanged();
+    HOST_CHECK_MSG(Replacements == 9, "%d icons replaced", Replacements);
+    HOST_CHECK(!Icons && !Locked);
+
+    /* A shortcut is drawn with the new arrow, so the arrow comes first wherever it is sorted */
+    ((SIC_ENTRY *)Pointers[0])->dwFlags = GIL_FORSHORTCUT;
+    HOST_CHECK(SIC_GetIconIndex(L"C:\\z.exe", 0, 0) == 3);
+    OverlayRead = OverlayLate = FALSE;
+    Depth = 16;
+    SIC_ThemeChanged();
+    HOST_CHECK(OverlayRead && !OverlayLate);
+    HOST_CHECK(!Icons && !Locked);
     return HOST_CHECK_DONE();
 }

@@ -113,6 +113,7 @@ private:
     DESKTOP_ICON_LAYOUT *m_pUnmoved;
     HDEVNOTIFY m_hPortableDeviceNotify;
     int m_Monitors[5];
+    int m_ColorDepth;
     PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
     CComPtr<IShellWindows> m_pShellWindows;
@@ -415,6 +416,7 @@ CDesktopBrowser::CDesktopBrowser():
     m_pUnmoved(NULL),
     m_hPortableDeviceNotify(NULL),
     m_Monitors(),
+    m_ColorDepth(0),
     m_Volumes(NULL),
     m_lShellWindowsCookie(0),
     m_pAutomation(NULL)
@@ -2005,6 +2007,16 @@ BOOL CDesktopBrowser::_NoteMonitors()
 {
     static const int Metrics[] = { SM_CMONITORS, SM_CXSCREEN, SM_CYSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN };
     BOOL bChanged = FALSE;
+    HDC hdcScreen = ::GetDC(NULL);
+
+    if (hdcScreen)
+    {
+        int ColorDepth = GetDeviceCaps(hdcScreen, BITSPIXEL) * GetDeviceCaps(hdcScreen, PLANES);
+
+        ::ReleaseDC(NULL, hdcScreen);
+        bChanged = m_ColorDepth != ColorDepth;
+        m_ColorDepth = ColorDepth;
+    }
 
     C_ASSERT(_countof(Metrics) == _countof(m_Monitors));
     for (UINT i = 0; i < _countof(Metrics); i++)

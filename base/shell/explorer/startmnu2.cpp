@@ -1409,6 +1409,8 @@ public:
     CComPtr<IContextMenu3> m_ContextMenu3;
     HBITMAP m_hbmStatic, m_hbmFrame;
     SIZE m_BufferSize;
+    INT m_BufferDepth;
+    INT m_IconDepth;
     BOOL m_bStaticValid;
     int m_nPass;
     BOOL m_bClassic;
@@ -1433,7 +1435,7 @@ public:
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
         m_hwndFlyout(NULL), m_LastDismiss(0), m_WarmNext(0), m_bWarmTree(FALSE), m_uPosition(ABE_BOTTOM),
         m_bTracking(FALSE), m_bInContextMenu(FALSE),
-        m_hbmStatic(NULL), m_hbmFrame(NULL), m_bStaticValid(FALSE), m_nPass(SM2P_ALL), m_bClassic(FALSE),
+        m_hbmStatic(NULL), m_hbmFrame(NULL), m_BufferDepth(0), m_IconDepth(0), m_bStaticValid(FALSE), m_nPass(SM2P_ALL), m_bClassic(FALSE),
         m_bEarzu(FALSE), m_bEzGlass(FALSE), m_bFrameStarted(FALSE), m_hFontBody(NULL), m_hFontStrong(NULL),
         m_hbrEzInput(NULL)
     {
@@ -3332,10 +3334,16 @@ public:
 
     VOID EnsureBuffers(HDC hdc)
     {
-        if (m_hbmFrame && m_hbmStatic && m_BufferSize.cx == m_size.cx && m_BufferSize.cy == m_size.cy)
+        INT Depth = GetDeviceCaps(hdc, BITSPIXEL);
+
+        if (m_hbmFrame && m_hbmStatic && m_BufferSize.cx == m_size.cx && m_BufferSize.cy == m_size.cy &&
+            m_BufferDepth == Depth)
+        {
             return;
+        }
         FreeBuffers();
         m_BufferSize = m_size;
+        m_BufferDepth = Depth;
         m_hbmStatic = CreateCompatibleBitmap(hdc, m_size.cx, m_size.cy);
         m_hbmFrame = CreateCompatibleBitmap(hdc, m_size.cx, m_size.cy);
     }
@@ -4325,8 +4333,8 @@ public:
         lf.lfWeight = FW_NORMAL;
         m_bFrameStarted = ShellFrame::Startup();
 
-        m_hSearchIcon = (HICON)LoadImageW(hExplorerInstance, MAKEINTRESOURCEW(IDI_FLU_SEARCHREG),
-                                          IMAGE_ICON, Sc(16), Sc(16), LR_DEFAULTCOLOR);
+        m_IconDepth = ShellScreenDepth();
+        LoadSearchIcon();
 
         if (!GetCurrentLoggedOnUserName(m_szUser, _countof(m_szUser)))
             StringCchCopyW(m_szUser, _countof(m_szUser), L"User");
@@ -4394,6 +4402,44 @@ public:
             ShellFrame::Shutdown();
             m_bFrameStarted = FALSE;
         }
+        return 0;
+    }
+
+    VOID LoadSearchIcon()
+    {
+        if (m_hSearchIcon)
+            DestroyIcon(m_hSearchIcon);
+        m_hSearchIcon = (HICON)LoadImageW(hExplorerInstance, MAKEINTRESOURCEW(IDI_FLU_SEARCHREG),
+                                          IMAGE_ICON, Sc(16), Sc(16), LR_DEFAULTCOLOR);
+    }
+
+    /* A lasting change of the color depth sends this, a full-screen game does not */
+    LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        INT Depth = ShellScreenDepth();
+
+        bHandled = FALSE;
+        if (Depth == m_IconDepth)
+            return 0;
+        m_IconDepth = Depth;
+        /* The desktop may get the message later, and the icons come from the same image lists */
+        FileIconInit(TRUE);
+        m_Root.DropIcons();
+        for (SIZE_T i = 0; i < m_RecentExecutables.GetCount(); i++)
+            m_RecentExecutables[i]->DropIcons();
+        for (SIZE_T i = 0; i < m_PinItems.GetCount(); i++)
+            m_PinItems[i]->DropIcons();
+        for (SIZE_T i = 0; i < m_RecentFiles.GetCount(); i++)
+            m_RecentFiles[i]->DropIcons();
+        if (m_pCommand)
+            m_pCommand->DropIcons();
+        if (m_pEzSettings)
+            m_pEzSettings->DropIcons();
+        LoadSearchIcon();
+        /* The other lists load their icons when they are drawn */
+        LoadRecentIcons();
+        m_bStaticValid = FALSE;
+        InvalidateRect(NULL, TRUE);
         return 0;
     }
 
@@ -4701,6 +4747,7 @@ public:
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
+        MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnSysColorChange)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
         MESSAGE_HANDLER(WM_TIMER, OnTimer)

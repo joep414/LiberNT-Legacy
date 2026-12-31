@@ -1955,6 +1955,7 @@ public:
         MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
         MESSAGE_HANDLER(WM_TIMECHANGE, OnForwardToChildren)
+        MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnForwardToChildren)
         MESSAGE_HANDLER(TWM_SETTINGSCHANGED, OnForwardToChildren)
         MESSAGE_HANDLER(TWM_SETZORDER, OnSetZOrder)
         MESSAGE_HANDLER(TWM_OPENSTARTMENU, OnOpenStartMenu)
@@ -5702,6 +5703,8 @@ ChangePos:
 
     LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
+        if (m_TaskSwitch)
+            ::SendMessageW(m_TaskSwitch, uMsg, wParam, lParam);
         return SendMessageW(m_Rebar, uMsg, wParam, lParam);
     }
 

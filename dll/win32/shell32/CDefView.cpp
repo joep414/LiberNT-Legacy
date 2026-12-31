@@ -3533,11 +3533,16 @@ LRESULT CDefView::OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
 
 LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    /* A change of the color depth sends this as well */
+    SIC_ThemeChanged();
+
     /* Update desktop labels color */
     RefreshExplorerContentAppearance();
 
     if (!m_ListView)
         return 0;
+
+    m_ListView.InvalidateRect(NULL, TRUE);
 
     /* Forward WM_SYSCOLORCHANGE to common controls */
     return m_ListView.SendMessageW(uMsg, 0, 0);
@@ -3589,6 +3594,9 @@ LRESULT CDefView::OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
     {
         ppf2->GetCurFolder(&m_pidlParent);
     }
+
+    /* No view was there to see a change of the color depth since the last one closed */
+    SIC_ThemeChanged();
 
     if (CreateList())
     {

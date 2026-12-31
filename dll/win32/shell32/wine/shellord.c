@@ -4077,7 +4077,11 @@ BOOL WINAPI WriteCabinetState(CABINETSTATE *cs)
  */
 BOOL WINAPI FileIconInit(BOOL bFullInit)
 {
-    return SIC_Initialize();
+    if (!SIC_Initialize())
+        return FALSE;
+    if (bFullInit)
+        SIC_ThemeChanged();
+    return TRUE;
 }
 
 /*************************************************************************

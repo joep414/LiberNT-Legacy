@@ -46,13 +46,20 @@ struct SM2ITEM
         for (SIZE_T i = 0; i < Children.GetCount(); i++)
             delete Children[i];
         Children.SetCount(0);
+        DropIcons();
+        bTargetTried = FALSE;
+        szTargetPath.Empty();
+        bExpanded = FALSE;
+    }
+
+    VOID DropIcons()
+    {
+        for (SIZE_T i = 0; i < Children.GetCount(); i++)
+            Children[i]->DropIcons();
         if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
         if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
         if (hTileIcon) { DestroyIcon(hTileIcon); hTileIcon = NULL; }
         bSmallTried = FALSE;
-        bTargetTried = FALSE;
-        szTargetPath.Empty();
-        bExpanded = FALSE;
     }
 };
 

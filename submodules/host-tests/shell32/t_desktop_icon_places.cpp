@@ -39,7 +39,7 @@ static std::vector<BYTE> Stored;
 static BOOL HaveStored, OtherType, NoMonitor, AutoArrange;
 static SIZE View;
 static std::vector<RECT> ListAreas;
-static int ViewSaves;
+static int ViewSaves, WallpaperReloads;
 static ULONG Operations, FailFirst, FailLast;
 static ULONG Moves[MAX_ICONS];
 
@@ -187,6 +187,8 @@ WINUSERAPI int WINAPI GetSystemMetrics(int Index)
     switch (Index)
     {
         case SM_CMONITORS: return (int)Monitors.size();
+        case SM_CXSCREEN: return Monitors[0].Area.right - Monitors[0].Area.left;
+        case SM_CYSCREEN: return Monitors[0].Area.bottom - Monitors[0].Area.top;
         case SM_XVIRTUALSCREEN: return Whole.left;
         case SM_YVIRTUALSCREEN: return Whole.top;
         case SM_CXVIRTUALSCREEN: return Whole.right - Whole.left;
@@ -197,10 +199,21 @@ WINUSERAPI int WINAPI GetSystemMetrics(int Index)
 }
 WINUSERAPI BOOL WINAPI SystemParametersInfoW(UINT Action, UINT, PVOID Data, UINT)
 {
+    if (Action == SPI_GETDESKWALLPAPER)
+        return FALSE;
     HOST_CHECK(Action == SPI_GETWORKAREA);
     *(RECT *)Data = Monitors[0].Area;
     return TRUE;
 }
+/* The desktop asks for the screen only to see whether the wallpaper has to be loaded again */
+WINUSERAPI HDC WINAPI GetDC(HWND Window)
+{
+    HOST_CHECK(Window == NULL);
+    WallpaperReloads++;
+    return (HDC)1;
+}
+WINUSERAPI int WINAPI ReleaseDC(HWND, HDC) { return 1; }
+WINGDIAPI int WINAPI GetDeviceCaps(HDC, int Index) { return Index == BITSPIXEL ? 32 : 1; }
 /* The main monitor is the first of the list, and it is reported last */
 WINUSERAPI BOOL WINAPI EnumDisplayMonitors(HDC, LPCRECT, MONITORENUMPROC Proc, LPARAM Parameter)
 {
@@ -358,8 +371,10 @@ static BOOL GaveUp(void)
 static void ReportChange(void)
 {
     BOOL Handled = TRUE;
+    int Reloads = WallpaperReloads;
 
     Browser->OnDisplayChange(WM_DISPLAYCHANGE, 0, 0, Handled);
+    HOST_CHECK(WallpaperReloads == Reloads + 1);
 }
 
 static void Displays(std::vector<MONITOR> New)

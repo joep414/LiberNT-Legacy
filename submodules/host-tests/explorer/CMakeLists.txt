@@ -55,3 +55,16 @@ host_c_test(NAME explorer.pinned_program SOURCE t_pinned_program.cpp COMPONENT e
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS _WINSOCKAPI_ _WINSOCK2API_
             OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+
+set(shell_dir "${LIBERNT_HOST_SOURCE_ROOT}/base/shell/explorer")
+set(icon_item "${CMAKE_CURRENT_BINARY_DIR}/icon_depth_item.h")
+set(icon_menu "${CMAKE_CURRENT_BINARY_DIR}/icon_depth_menu.h")
+set(icon_tasks "${CMAKE_CURRENT_BINARY_DIR}/icon_depth_tasks.h")
+host_extract("${icon_item}" SOURCE "${shell_dir}/startmnu2.h" BLOCKS "struct SM2ITEM" "}")
+host_extract("${icon_menu}" SOURCE "${shell_dir}/startmnu2.cpp"
+    BLOCKS "    VOID LoadRecentIcons()" "    }" "    VOID EnsureBuffers(" "    }" "    VOID LoadSearchIcon()" "    }"
+           "    LRESULT OnSysColorChange(" "    }")
+host_extract("${icon_tasks}" SOURCE "${shell_dir}/taskswnd.cpp" BLOCKS "    LRESULT OnSysColorChange(" "    }")
+add_executable(explorer_icon_depth t_icon_depth.cpp "${icon_item}" "${icon_menu}" "${icon_tasks}")
+target_include_directories(explorer_icon_depth PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME explorer.icon_depth COMMAND explorer_icon_depth)

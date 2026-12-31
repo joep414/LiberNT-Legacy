@@ -236,6 +236,20 @@ ShellScaleForDpi(INT Value)
     return MulDiv(Value, dpi, 96);
 }
 
+static inline INT
+ShellScreenDepth()
+{
+    HDC hdc = GetDC(NULL);
+    INT Depth = 0;
+
+    if (hdc)
+    {
+        Depth = GetDeviceCaps(hdc, BITSPIXEL);
+        ReleaseDC(NULL, hdc);
+    }
+    return Depth;
+}
+
 static inline BOOL
 ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
 {

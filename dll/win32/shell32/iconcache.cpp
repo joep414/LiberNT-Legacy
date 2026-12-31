@@ -119,7 +119,8 @@ SIC_GetSmallIconSize(VOID)
 static INT
 SIC_GetIconBPP(VOID) // Bits Per Pixel
 {
-    INT nDefaultBPP = SHGetCurColorRes();
+    /* The lists outlive the color depth of the screen and have to hold the icons of every depth */
+    const INT nDefaultBPP = 32;
     INT nIconBPP = SIC_GetMetricsValue(L"Shell Icon BPP", nDefaultBPP);
     return (nIconBPP > 0) ? nIconBPP : nDefaultBPP;
 }
@@ -385,12 +386,13 @@ fail:
 #define SIC_SOURCE_SIZE 256
 
 static BOOL s_ClassicIcons;
+static DWORD s_IconDepth; /* color depth of the screen that the icons were chosen for */
 
 /* The sizes of an icon that a new entry needs, read from its file while nobody waits for SHELL32_SicCS */
 class CIconSizes
 {
 public:
-    CIconSizes(LPCWSTR file, INT index) : m_File(file), m_Index(index), m_Classic(FALSE), m_Failed(FALSE) {}
+    CIconSizes(LPCWSTR file, INT index) : m_File(file), m_Index(index), m_Classic(FALSE), m_Depth(0), m_Failed(FALSE) {}
     ~CIconSizes() { Clear(); }
     BOOL Need();
     void Load();
@@ -410,6 +412,7 @@ private:
     LPCWSTR m_File;
     INT m_Index;
     BOOL m_Classic;
+    DWORD m_Depth;
     BOOL m_Failed;
     CSimpleArray<SIZED> m_Sizes;
 };
@@ -456,9 +459,10 @@ BOOL CIconSizes::Need()
     BOOL missing = FALSE;
     INT cx, cy;
 
-    if (m_Classic != s_ClassicIcons)
+    if (m_Classic != s_ClassicIcons || m_Depth != s_IconDepth)
         Clear();
     m_Classic = s_ClassicIcons;
+    m_Depth = s_IconDepth;
     missing |= Add(ShellSmallIconSize);
     missing |= Add(ShellLargeIconSize);
     for (HIMAGELIST list : lists)
@@ -658,15 +662,17 @@ SIC_ReplaceEntryIcons(const SIC_ENTRY *entry)
     }
 }
 
+/* Derived icons are made from the image of another one, which has to be replaced before them */
 static VOID
-SIC_ReplaceIcons(BOOL derived)
+SIC_ReplaceIcons(BOOL derived, BOOL all)
 {
     for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
     {
         const SIC_ENTRY *entry = (const SIC_ENTRY *)DPA_FastGetPtr(sic_hdpa, i);
+        BOOL copy = !wcscmp(entry->sSourceFile, L"*");
 
-        if (derived != !wcscmp(entry->sSourceFile, L"*") ||
-            (!derived && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex)))
+        if (derived != (copy || (entry->dwFlags & GIL_FORSHORTCUT)) ||
+            (!all && !copy && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex)))
         {
             continue;
         }
@@ -675,15 +681,24 @@ SIC_ReplaceIcons(BOOL derived)
 }
 
 static VOID
-SIC_SyncTheme(VOID)
+SIC_SyncIcons(DWORD depth)
 {
     BOOL classic = SHELL32_UsesClassicIcons();
+    BOOL recolor = depth != s_IconDepth;
 
-    if (classic == s_ClassicIcons || !sic_hdpa)
+    if ((classic == s_ClassicIcons && !recolor) || !sic_hdpa)
         return;
     s_ClassicIcons = classic;
-    SIC_ReplaceIcons(FALSE);
-    SIC_ReplaceIcons(TRUE);
+    s_IconDepth = depth;
+    SIC_ReplaceIcons(FALSE, recolor);
+    SIC_ReplaceIcons(TRUE, recolor);
+}
+
+/* Every lookup comes here. The depth is left alone, or one made during a full-screen game would reread all icons */
+static VOID
+SIC_SyncTheme(VOID)
+{
+    SIC_SyncIcons(s_IconDepth);
 }
 
 static BOOL
@@ -948,6 +963,7 @@ BOOL SIC_Initialize(void)
     ShellSmallIconSize = SIC_GetSmallIconSize();
     ShellLargeIconSize = SIC_GetLargeIconSize();
 
+    s_IconDepth = SHGetCurColorRes();
     bpp = ShellIconBPP = SIC_GetIconBPP(); // Bits Per Pixel
     if (bpp <= 4)
         ilMask = ILC_COLOR4;
@@ -1038,8 +1054,9 @@ VOID SIC_ThemeChanged(VOID)
 {
     if (ReadAcquire(&s_IconCacheState) != SicReady)
         return;
+    DWORD depth = SHGetCurColorRes();
     EnterCriticalSection(&SHELL32_SicCS);
-    SIC_SyncTheme();
+    SIC_SyncIcons(depth);
     LeaveCriticalSection(&SHELL32_SicCS);
 }
 

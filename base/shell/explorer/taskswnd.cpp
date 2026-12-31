@@ -693,6 +693,7 @@ class CTaskSwitchWnd :
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
     UINT m_IconWaits;
+    INT m_IconDepth;
     DWORD m_TaskPlaces;
 
     INT m_nRudeAppValidationCounter;
@@ -739,6 +740,7 @@ public:
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
         m_IconWaits(0),
+        m_IconDepth(0),
         m_TaskPlaces(TASK_PLACES_ALL),
         m_nRudeAppValidationCounter(0),
         m_bTrayLoweredForRude(FALSE),
@@ -3407,8 +3409,33 @@ public:
         return TRUE;
     }
 
+    /* A lasting change of the color depth sends this, a full-screen game does not */
+    LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        INT Depth = ShellScreenDepth();
+
+        bHandled = FALSE;
+        if (Depth == m_IconDepth || DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            return 0;
+        m_IconDepth = Depth;
+        /* The desktop may get the message later, and the icons come from the same image lists */
+        FileIconInit(TRUE);
+        for (PTASK_GROUP Group = m_TaskGroups; Group; Group = Group->Next)
+        {
+            if (Group->IsPinned && Group->hPinnedIcon)
+            {
+                DestroyIcon(Group->hPinnedIcon);
+                Group->hPinnedIcon = NULL;
+            }
+        }
+        RefreshTaskButtons();
+        InvalidateRect(NULL, TRUE);
+        return 0;
+    }
+
     LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
+        m_IconDepth = ShellScreenDepth();
         if (!m_TaskBar.Initialize(m_hWnd))
             return FALSE;
 
@@ -5428,6 +5455,7 @@ public:
 
     BEGIN_MSG_MAP(CTaskSwitchWnd)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
+        MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnSysColorChange)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBackground)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)

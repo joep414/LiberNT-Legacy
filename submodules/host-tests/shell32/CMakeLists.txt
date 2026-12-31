@@ -49,3 +49,12 @@ host_c_test(NAME shell32.class_creation SOURCE t_class_creation.c SOURCES ../she
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32 ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/wine
              ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
     DEFINES _WINSOCKAPI_ _WINSOCK2API_ UNICODE _UNICODE)
+
+set(DesktopBrowser ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/wallpaper_state.h SOURCE ${DesktopBrowser}
+    BLOCKS "    int m_Monitors" "    PDESKTOP_VOLUMES m_Volumes;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h SOURCE ${DesktopBrowser}
+    FUNCTIONS CDesktopBrowser::_NoteMonitors CDesktopBrowser::_ReloadWallpaper)
+host_c_test(NAME shell32.wallpaper_depth SOURCE t_wallpaper_depth.cpp
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_state.h ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
