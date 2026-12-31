@@ -88,6 +88,16 @@ static BOOL SdbpMatchQword(_In_ TAG Tag, _In_ QWORD Value, _In_ QWORD FileValue)
     }
 }
 
+/* A '*' at the end of the text from the database stands for anything */
+static BOOL SdbpMatchText(_In_ PCWSTR Pattern, _In_ PCWSTR FileText)
+{
+    SIZE_T Length = wcslen(Pattern);
+
+    if (Length && Pattern[Length - 1] == L'*')
+        return !_wcsnicmp(FileText, Pattern, Length - 1);
+    return !_wcsicmp(FileText, Pattern);
+}
+
 static BOOL SdbpMatchAttribute(_In_ PDB Database, _In_ TAGID Entry, _In_ const ATTRINFO *Attribute)
 {
     PCWSTR Text;
@@ -101,9 +111,9 @@ static BOOL SdbpMatchAttribute(_In_ PDB Database, _In_ TAGID Entry, _In_ const A
             return SdbpMatchQword(Attribute->type, SdbReadQWORDTag(Database, Entry, 0), Attribute->qwattr);
 
         case TAG_TYPE_STRINGREF:
-            /* TODO: patterns, and the limits of the versions that are text */
+            /* TODO: a '*' before the end, and the limits of the versions that are text */
             Text = SdbGetStringTagPtr(Database, Entry);
-            return Text && !_wcsicmp(Attribute->lpattr, Text);
+            return Text && SdbpMatchText(Text, Attribute->lpattr);
 
         default:
             SHIM_WARN("Unhandled type 0x%x MATCHING_FILE\n", Attribute->type & TAG_TYPE_MASK);

@@ -49,7 +49,7 @@ static const PCWSTR ModulePaths[MODULES] =
     SYSTEM L"included.dll", SYSTEM L"system.dll", L"C:\\Windows\\AppPatch\\AcTest.dll", L"C:\\app\\latest.dll"
 };
 
-static NODE Nodes[56];
+static NODE Nodes[96];
 static TAGID NodeCount;
 static TAGID ShimNode;
 static TAGID FlagNode;
@@ -351,6 +351,7 @@ static VOID AddShimRef(TAGID Parent, PCWSTR Name, PCWSTR CommandLine)
     Add(Entry, TAG_SHIM_TAGID, NULL, ShimNode);
     if (CommandLine)
         Add(Entry, TAG_COMMAND_LINE, CommandLine, 0);
+    AddInExclude(Entry, L"other.dll", FALSE);
 }
 
 static TAGID AddLayer(PCWSTR Name, PCWSTR ShimName, PCWSTR CommandLine)
@@ -377,6 +378,7 @@ static VOID BuildDatabase(VOID)
     Add(ShimNode, TAG_DLLFILE, L"AcTest.dll", 0);
     AddInExclude(ShimNode, L"included.dll", TRUE);
     AddInExclude(ShimNode, L"unused.dll", TRUE);
+    AddInExclude(ShimNode, L"other.dll", TRUE);
     FlagNode = Add(Library, TAG_FLAG, NULL, 0);
     Add(FlagNode, TAG_FLAG_MASK_KERNEL, NULL, 0x40);
     Exe = Add(Root, TAG_EXE, NULL, 0);

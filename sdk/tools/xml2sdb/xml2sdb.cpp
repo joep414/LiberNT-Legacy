@@ -367,6 +367,8 @@ bool ShimRef::toSdb(Database& db)
     if (!ShimTagid)
         ShimTagid = db.FindShimTagid(Name);
     db.WriteDWord(TAG_SHIM_TAGID, ShimTagid);
+    if (!WriteGeneric(InExcludes, db))
+        return false;
     return !!db.EndWriteListTag(tagid);
 }
 

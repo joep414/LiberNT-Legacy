@@ -987,7 +987,8 @@ static VOID SeiFreeShim(_In_ PSHIMINFO Shim)
     SeiFree(Shim);
 }
 
-static BOOL SeiFillInExclude(_Inout_ PSHIMINFO Shim, _In_ PDB Database, _In_ TAGID ShimTag)
+/* The list of the shim overrides the common one, and the entry that uses the shim has the last word */
+static BOOL SeiFillInExclude(_Inout_ PSHIMINFO Shim, _In_ PDB Database, _In_ TAGID ShimTag, _In_ TAGID Reference)
 {
     DWORD Index;
 
@@ -998,10 +999,15 @@ static BOOL SeiFillInExclude(_Inout_ PSHIMINFO Shim, _In_ PDB Database, _In_ TAG
         if (!SeiAppendInExclude(&Shim->InExclude, Entry->Module.Buffer, Entry->Include))
             return FALSE;
     }
-    return SeiReadInExclude(Database, ShimTag, &Shim->InExclude);
+    return SeiReadInExclude(Database, ShimTag, &Shim->InExclude) &&
+           SeiReadInExclude(Database, Reference, &Shim->InExclude);
 }
 
-static PSHIMINFO SeiCreateShim(_In_ PSHIMMODULE Module, _In_ PCWSTR Name, _In_ PDB Database, _In_ TAGID ShimTag)
+static PSHIMINFO SeiCreateShim(_In_ PSHIMMODULE Module,
+                               _In_ PCWSTR Name,
+                               _In_ PDB Database,
+                               _In_ TAGID ShimTag,
+                               _In_ TAGID Reference)
 {
     PSHIMINFO Shim = SeiAlloc(sizeof(*Shim));
 
@@ -1011,7 +1017,7 @@ static PSHIMINFO SeiCreateShim(_In_ PSHIMMODULE Module, _In_ PCWSTR Name, _In_ P
     SeiArrayInit(&Shim->InExclude, sizeof(INEXCLUDE));
     Shim->pShimModule = Module;
     Shim->ShimName = SdbpStrDup(Name);
-    if (!Shim->ShimName || !SeiFillInExclude(Shim, Database, ShimTag))
+    if (!Shim->ShimName || !SeiFillInExclude(Shim, Database, ShimTag, Reference))
     {
         SeiFreeShim(Shim);
         return NULL;
@@ -1035,12 +1041,13 @@ static BOOL SeiEnableShim(_In_ PSHIMMODULE Module,
                           _In_ PCWSTR Name,
                           _In_ PCSTR CommandLine,
                           _In_ PDB Database,
-                          _In_ TAGID ShimTag)
+                          _In_ TAGID ShimTag,
+                          _In_ TAGID Reference)
 {
     PSHIMINFO Shim = NULL;
 
     if (SeiArrayReserve(&Module->EnabledShims, 1))
-        Shim = SeiCreateShim(Module, Name, Database, ShimTag);
+        Shim = SeiCreateShim(Module, Name, Database, ShimTag, Reference);
     if (!Shim)
         return FALSE;
 
@@ -1083,12 +1090,12 @@ static BOOL SeiLoadShim(_In_ PDB Database, _In_ TAGID Reference)
 
     SHIMENG_INFO("Using SHIM \"%S!%S\"\n", DllName, Name);
     if (!CommandLine || !*CommandLine)
-        return SeiEnableShim(Module, Name, "", Database, ShimTag);
+        return SeiEnableShim(Module, Name, "", Database, ShimTag, Reference);
 
     RtlInitUnicodeString(&Text, CommandLine);
     if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiText, &Text, TRUE)))
         return FALSE;
-    Enabled = SeiEnableShim(Module, Name, AnsiText.Buffer, Database, ShimTag);
+    Enabled = SeiEnableShim(Module, Name, AnsiText.Buffer, Database, ShimTag, Reference);
     RtlFreeAnsiString(&AnsiText);
     return Enabled;
 }
