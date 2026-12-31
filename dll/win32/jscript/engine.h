@@ -319,6 +319,9 @@ typedef struct _call_frame_t {
 HRESULT exec_source(script_ctx_t*,DWORD,bytecode_t*,function_code_t*,scope_chain_t*,IDispatch*,
         jsdisp_t*,unsigned,jsval_t*,jsval_t*);
 
+HRESULT disp_get_id(script_ctx_t*,IDispatch*,const WCHAR*,BSTR,DWORD,DISPID*);
+HRESULT scope_push(script_ctx_t*,scope_chain_t*,IDispatch*,scope_chain_t**);
+HRESULT bind_script_event(script_ctx_t*,IDispatch*,const WCHAR*,jsdisp_t*);
 HRESULT create_source_function(script_ctx_t*,bytecode_t*,function_code_t*,scope_chain_t*,jsdisp_t**);
 HRESULT setup_arguments_object(script_ctx_t*,call_frame_t*);
 void detach_arguments_object(call_frame_t*);

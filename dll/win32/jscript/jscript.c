@@ -64,7 +64,38 @@ typedef struct {
 
     struct list persistent_code;
     struct list queued_code;
+    struct list event_sources;
 } JScript;
+
+/* An object whose events have script handlers. */
+struct event_source {
+    struct list entry;
+    IDispatch *disp;
+    BOOL connected;
+    struct list handlers;
+    struct list sinks;
+};
+
+struct event_sink {
+    IDispatch IDispatch_iface;
+    LONG ref;
+
+    struct list entry;
+    JScript *script;
+    struct event_source *source;
+    ITypeInfo *typeinfo;
+    IID iid;
+    IConnectionPoint *cp;
+    DWORD cookie;
+};
+
+struct event_handler {
+    struct list entry;
+    WCHAR *name;
+    jsdisp_t *func;
+    struct event_sink *sink;
+    DISPID id;
+};
 
 typedef struct {
     IActiveScriptError IActiveScriptError_iface;
@@ -189,6 +220,408 @@ void release_named_item(named_item_t *item)
 
     free(item->name);
     free(item);
+}
+
+static inline struct event_sink *event_sink_from_IDispatch(IDispatch *iface)
+{
+    return CONTAINING_RECORD(iface, struct event_sink, IDispatch_iface);
+}
+
+static HRESULT WINAPI event_sink_QueryInterface(IDispatch *iface, REFIID riid, void **ppv)
+{
+    struct event_sink *sink = event_sink_from_IDispatch(iface);
+
+    if(!IsEqualGUID(riid, &IID_IUnknown) && !IsEqualGUID(riid, &IID_IDispatch) && !IsEqualGUID(riid, &sink->iid)) {
+        TRACE("(%p)->(%s %p)\n", sink, debugstr_guid(riid), ppv);
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    *ppv = iface;
+    IDispatch_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI event_sink_AddRef(IDispatch *iface)
+{
+    struct event_sink *sink = event_sink_from_IDispatch(iface);
+    return InterlockedIncrement(&sink->ref);
+}
+
+static ULONG WINAPI event_sink_Release(IDispatch *iface)
+{
+    struct event_sink *sink = event_sink_from_IDispatch(iface);
+    LONG ref = InterlockedDecrement(&sink->ref);
+
+    if(!ref) {
+        ITypeInfo_Release(sink->typeinfo);
+        free(sink);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI event_sink_GetTypeInfoCount(IDispatch *iface, UINT *count)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI event_sink_GetTypeInfo(IDispatch *iface, UINT index, LCID lcid, ITypeInfo **typeinfo)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI event_sink_GetIDsOfNames(IDispatch *iface, REFIID riid, LPOLESTR *names, UINT count,
+                                               LCID lcid, DISPID *ids)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI event_sink_Invoke(IDispatch *iface, DISPID id, REFIID riid, LCID lcid, WORD flags,
+                                        DISPPARAMS *params, VARIANT *result, EXCEPINFO *ei, UINT *arg_err)
+{
+    struct event_sink *sink = event_sink_from_IDispatch(iface);
+    DISPID named_buf[4], *named = named_buf;
+    VARIANT args_buf[8], *args = args_buf;
+    struct event_handler *handler;
+    DISPPARAMS call_params;
+    IDispatch *this_obj;
+    jsdisp_t *func = NULL;
+    HRESULT hres;
+
+    TRACE("(%p)->(%ld %x %p %p)\n", sink, id, flags, params, result);
+
+    if(!params)
+        return E_INVALIDARG;
+    /* Native drops what the handler returns. */
+    if(result)
+        V_VT(result) = VT_EMPTY;
+    if(!sink->script || !sink->script->ctx || sink->script->ctx->state != SCRIPTSTATE_CONNECTED)
+        return S_OK;
+    if(!sink->script->thread_data || sink->script->thread_data->thread_id != GetCurrentThreadId())
+        return E_UNEXPECTED;
+
+    LIST_FOR_EACH_ENTRY(handler, &sink->source->handlers, struct event_handler, entry) {
+        if(handler->sink == sink && handler->id == id) {
+            func = handler->func;
+            break;
+        }
+    }
+    if(!func)
+        return DISP_E_MEMBERNOTFOUND;
+
+    if(params->cArgs >= ARRAY_SIZE(args_buf) && !(args = malloc((params->cArgs + 1) * sizeof(*args))))
+        return E_OUTOFMEMORY;
+    if(params->cNamedArgs >= ARRAY_SIZE(named_buf) && !(named = malloc((params->cNamedArgs + 1) * sizeof(*named)))) {
+        if(args != args_buf)
+            free(args);
+        return E_OUTOFMEMORY;
+    }
+
+    /* The handler may replace itself or close the script. */
+    jsdisp_addref(func);
+    this_obj = sink->source->disp;
+    IDispatch_AddRef(this_obj);
+    IDispatch_AddRef(&sink->IDispatch_iface);
+
+    named[0] = DISPID_THIS;
+    if(params->cNamedArgs)
+        memcpy(named + 1, params->rgdispidNamedArgs, params->cNamedArgs * sizeof(*named));
+    V_VT(args) = VT_DISPATCH;
+    V_DISPATCH(args) = this_obj;
+    if(params->cArgs)
+        memcpy(args + 1, params->rgvarg, params->cArgs * sizeof(*args));
+
+    call_params.rgvarg = args;
+    call_params.rgdispidNamedArgs = named;
+    call_params.cArgs = params->cArgs + 1;
+    call_params.cNamedArgs = params->cNamedArgs + 1;
+    hres = IWineJSDispatch_InvokeEx(&func->IWineJSDispatch_iface, DISPID_VALUE, lcid, DISPATCH_METHOD,
+                                    &call_params, NULL, ei, NULL);
+
+    IDispatch_Release(&sink->IDispatch_iface);
+    IDispatch_Release(this_obj);
+    jsdisp_release(func);
+    if(named != named_buf)
+        free(named);
+    if(args != args_buf)
+        free(args);
+    return hres;
+}
+
+static const IDispatchVtbl event_sink_vtbl = {
+    event_sink_QueryInterface,
+    event_sink_AddRef,
+    event_sink_Release,
+    event_sink_GetTypeInfoCount,
+    event_sink_GetTypeInfo,
+    event_sink_GetIDsOfNames,
+    event_sink_Invoke
+};
+
+static void resolve_event_handler(struct event_source *source, struct event_handler *handler)
+{
+    struct event_sink *sink;
+
+    LIST_FOR_EACH_ENTRY(sink, &source->sinks, struct event_sink, entry) {
+        if(SUCCEEDED(ITypeInfo_GetIDsOfNames(sink->typeinfo, &handler->name, 1, &handler->id))) {
+            handler->sink = sink;
+            return;
+        }
+    }
+    if(source->connected)
+        WARN("%p has no event %s\n", source->disp, debugstr_w(handler->name));
+}
+
+/* Finds the interface through which objects of a class send their events by default. */
+static HRESULT get_default_source(ITypeInfo *classinfo, ITypeInfo **ret, IID *iid)
+{
+    ITypeInfo *typeinfo;
+    TYPEATTR *attr;
+    HREFTYPE ref;
+    BOOL usable;
+    HRESULT hres;
+    UINT i, count;
+    int flags;
+
+    hres = ITypeInfo_GetTypeAttr(classinfo, &attr);
+    if(FAILED(hres))
+        return hres;
+    count = attr->typekind == TKIND_COCLASS ? attr->cImplTypes : 0;
+    ITypeInfo_ReleaseTypeAttr(classinfo, attr);
+
+    for(i = 0; i < count; i++) {
+        hres = ITypeInfo_GetImplTypeFlags(classinfo, i, &flags);
+        if(FAILED(hres))
+            return hres;
+        if((flags & (IMPLTYPEFLAG_FDEFAULT | IMPLTYPEFLAG_FSOURCE | IMPLTYPEFLAG_FRESTRICTED))
+                != (IMPLTYPEFLAG_FDEFAULT | IMPLTYPEFLAG_FSOURCE))
+            continue;
+
+        hres = ITypeInfo_GetRefTypeOfImplType(classinfo, i, &ref);
+        if(SUCCEEDED(hres))
+            hres = ITypeInfo_GetRefTypeInfo(classinfo, ref, &typeinfo);
+        if(FAILED(hres))
+            return hres;
+
+        hres = ITypeInfo_GetTypeAttr(typeinfo, &attr);
+        if(FAILED(hres)) {
+            ITypeInfo_Release(typeinfo);
+            return hres;
+        }
+        *iid = attr->guid;
+        /* The sink has no methods beyond the ones of IDispatch. */
+        usable = attr->typekind == TKIND_DISPATCH && !(attr->wTypeFlags & TYPEFLAG_FDUAL);
+        ITypeInfo_ReleaseTypeAttr(typeinfo, attr);
+        if(!usable) {
+            FIXME("%s is not a pure dispatch interface\n", debugstr_guid(iid));
+            ITypeInfo_Release(typeinfo);
+            return E_NOTIMPL;
+        }
+
+        *ret = typeinfo;
+        return S_OK;
+    }
+
+    return TYPE_E_ELEMENTNOTFOUND;
+}
+
+static HRESULT add_event_sink(JScript *This, struct event_source *source, IConnectionPointContainer *container,
+                              ITypeInfo *classinfo)
+{
+    struct event_sink *sink, *iter;
+    HRESULT hres;
+
+    sink = calloc(1, sizeof(*sink));
+    if(!sink)
+        return E_OUTOFMEMORY;
+
+    hres = get_default_source(classinfo, &sink->typeinfo, &sink->iid);
+    if(FAILED(hres)) {
+        free(sink);
+        return hres;
+    }
+    sink->IDispatch_iface.lpVtbl = &event_sink_vtbl;
+    sink->ref = 1;
+
+    LIST_FOR_EACH_ENTRY(iter, &source->sinks, struct event_sink, entry) {
+        if(IsEqualGUID(&iter->iid, &sink->iid)) {
+            IDispatch_Release(&sink->IDispatch_iface);
+            return S_OK;
+        }
+    }
+
+    sink->script = This;
+    sink->source = source;
+    list_add_tail(&source->sinks, &sink->entry);
+
+    hres = IConnectionPointContainer_FindConnectionPoint(container, &sink->iid, &sink->cp);
+    if(SUCCEEDED(hres)) {
+        hres = IConnectionPoint_Advise(sink->cp, (IUnknown*)&sink->IDispatch_iface, &sink->cookie);
+        if(FAILED(hres)) {
+            IConnectionPoint_Release(sink->cp);
+            sink->cp = NULL;
+        }
+    }
+    if(FAILED(hres)) {
+        list_remove(&sink->entry);
+        sink->script = NULL;
+        sink->source = NULL;
+        IDispatch_Release(&sink->IDispatch_iface);
+    }
+    return hres;
+}
+
+static void connect_event_source(JScript *This, struct event_source *source)
+{
+    IProvideMultipleClassInfo *multiple_info;
+    IConnectionPointContainer *container;
+    struct event_handler *handler;
+    IProvideClassInfo *info;
+    ITypeInfo *classinfo;
+    ULONG i, count = 0;
+    HRESULT hres;
+
+    if(source->connected)
+        return;
+    source->connected = TRUE;
+
+    hres = IDispatch_QueryInterface(source->disp, &IID_IConnectionPointContainer, (void**)&container);
+    if(FAILED(hres)) {
+        WARN("%p has no events: %08lx\n", source->disp, hres);
+        return;
+    }
+
+    if(SUCCEEDED(IDispatch_QueryInterface(source->disp, &IID_IProvideMultipleClassInfo, (void**)&multiple_info))) {
+        hres = IProvideMultipleClassInfo_GetMultiTypeInfoCount(multiple_info, &count);
+        if(FAILED(hres))
+            count = 0;
+        for(i = 0; i < count; i++) {
+            classinfo = NULL;
+            hres = IProvideMultipleClassInfo_GetInfoOfIndex(multiple_info, i, MULTICLASSINFO_GETTYPEINFO,
+                                                            &classinfo, NULL, NULL, NULL, NULL);
+            if(FAILED(hres) || !classinfo)
+                continue;
+            hres = add_event_sink(This, source, container, classinfo);
+            if(FAILED(hres))
+                WARN("Could not connect to class %lu of %p: %08lx\n", i, source->disp, hres);
+            ITypeInfo_Release(classinfo);
+        }
+        IProvideMultipleClassInfo_Release(multiple_info);
+    }
+
+    if(!count) {
+        hres = IDispatch_QueryInterface(source->disp, &IID_IProvideClassInfo, (void**)&info);
+        if(SUCCEEDED(hres)) {
+            hres = IProvideClassInfo_GetClassInfo(info, &classinfo);
+            IProvideClassInfo_Release(info);
+        }
+        if(SUCCEEDED(hres)) {
+            hres = add_event_sink(This, source, container, classinfo);
+            ITypeInfo_Release(classinfo);
+        }
+        if(FAILED(hres))
+            WARN("Could not connect to %p: %08lx\n", source->disp, hres);
+    }
+    IConnectionPointContainer_Release(container);
+
+    LIST_FOR_EACH_ENTRY(handler, &source->handlers, struct event_handler, entry)
+        resolve_event_handler(source, handler);
+}
+
+static void connect_event_sources(JScript *This)
+{
+    struct event_source *source;
+
+    LIST_FOR_EACH_ENTRY(source, &This->event_sources, struct event_source, entry)
+        connect_event_source(This, source);
+}
+
+static void release_event_sources(JScript *This)
+{
+    struct event_handler *handler;
+    struct event_source *source;
+    struct event_sink *sink;
+
+    while(!list_empty(&This->event_sources)) {
+        source = LIST_ENTRY(list_head(&This->event_sources), struct event_source, entry);
+        list_remove(&source->entry);
+
+        while(!list_empty(&source->sinks)) {
+            sink = LIST_ENTRY(list_head(&source->sinks), struct event_sink, entry);
+            list_remove(&sink->entry);
+            sink->script = NULL;
+            sink->source = NULL;
+            IConnectionPoint_Unadvise(sink->cp, sink->cookie);
+            IConnectionPoint_Release(sink->cp);
+            IDispatch_Release(&sink->IDispatch_iface);
+        }
+        while(!list_empty(&source->handlers)) {
+            handler = LIST_ENTRY(list_head(&source->handlers), struct event_handler, entry);
+            list_remove(&handler->entry);
+            jsdisp_release(handler->func);
+            free(handler->name);
+            free(handler);
+        }
+        IDispatch_Release(source->disp);
+        free(source);
+    }
+}
+
+static HRESULT set_event_handler(JScript *This, IDispatch *disp, const WCHAR *name, jsdisp_t *func)
+{
+    struct event_source *source = NULL, *iter;
+    struct event_handler *handler;
+    jsdisp_t *prev;
+
+    LIST_FOR_EACH_ENTRY(iter, &This->event_sources, struct event_source, entry) {
+        if(iter->disp == disp) {
+            source = iter;
+            break;
+        }
+    }
+
+    if(source) {
+        LIST_FOR_EACH_ENTRY(handler, &source->handlers, struct event_handler, entry) {
+            if(!wcsicmp(handler->name, name)) {
+                prev = handler->func;
+                handler->func = jsdisp_addref(func);
+                jsdisp_release(prev);
+                return S_OK;
+            }
+        }
+    }
+
+    handler = calloc(1, sizeof(*handler));
+    if(!handler)
+        return E_OUTOFMEMORY;
+    handler->name = wcsdup(name);
+    if(!handler->name) {
+        free(handler);
+        return E_OUTOFMEMORY;
+    }
+
+    if(!source) {
+        source = calloc(1, sizeof(*source));
+        if(!source) {
+            free(handler->name);
+            free(handler);
+            return E_OUTOFMEMORY;
+        }
+        source->disp = disp;
+        IDispatch_AddRef(disp);
+        list_init(&source->handlers);
+        list_init(&source->sinks);
+        list_add_tail(&This->event_sources, &source->entry);
+    }
+
+    handler->func = jsdisp_addref(func);
+    list_add_tail(&source->handlers, &handler->entry);
+
+    if(source->connected)
+        resolve_event_handler(source, handler);
+    else if(This->ctx->state == SCRIPTSTATE_CONNECTED)
+        connect_event_source(This, source);
+    return S_OK;
 }
 
 static inline JScriptError *impl_from_IActiveScriptError(IActiveScriptError *iface)
@@ -473,6 +906,8 @@ static void decrease_state(JScript *This, SCRIPTSTATE state)
     named_item_t *item, *item_next;
 
     if(This->ctx) {
+        release_event_sources(This);
+
         switch(This->ctx->state) {
         case SCRIPTSTATE_CONNECTED:
             change_state(This, SCRIPTSTATE_DISCONNECTED);
@@ -852,13 +1287,23 @@ static HRESULT WINAPI JScript_SetScriptState(IActiveScript *iface, SCRIPTSTATE s
 
     switch(ss) {
     case SCRIPTSTATE_STARTED:
-    case SCRIPTSTATE_CONNECTED: /* FIXME */
+    case SCRIPTSTATE_CONNECTED:
         if(This->ctx->state == SCRIPTSTATE_UNINITIALIZED || This->ctx->state == SCRIPTSTATE_CLOSED)
             return E_UNEXPECTED;
 
         exec_queued_code(This);
+        if(ss == SCRIPTSTATE_CONNECTED)
+            connect_event_sources(This);
+        break;
+    case SCRIPTSTATE_DISCONNECTED:
+        if(This->ctx->state != SCRIPTSTATE_CONNECTED) {
+            FIXME("disconnecting in state %d\n", This->ctx->state);
+            return E_NOTIMPL;
+        }
+        /* The objects stay connected, but their events are ignored. */
         break;
     case SCRIPTSTATE_INITIALIZED:
+        release_event_sources(This);
         FIXME("unimplemented SCRIPTSTATE_INITIALIZED\n");
         return S_OK;
     default:
@@ -1093,11 +1538,94 @@ static HRESULT WINAPI JScriptParse_AddScriptlet(IActiveScriptParse *iface,
         BSTR *pbstrName, EXCEPINFO *pexcepinfo)
 {
     JScript *This = impl_from_IActiveScriptParse(iface);
-    FIXME("(%p)->(%s %s %s %s %s %s %s %lu %lx %p %p)\n", This, debugstr_w(pstrDefaultName),
+    WCHAR *event_name, *params = NULL, *end;
+    IDispatch *disp = NULL;
+    jsdisp_t *func = NULL;
+    scope_chain_t *scope;
+    named_item_t *item;
+    bytecode_t *code;
+    jsexcept_t ei;
+    HRESULT hres;
+
+    TRACE("(%p)->(%s %s %s %s %s %s %s %lu %lx %p %p)\n", This, debugstr_w(pstrDefaultName),
           debugstr_w(pstrCode), debugstr_w(pstrItemName), debugstr_w(pstrSubItemName),
           debugstr_w(pstrEventName), debugstr_w(pstrDelimiter), wine_dbgstr_longlong(dwSourceContextCookie),
           ulStartingLineNumber, dwFlags, pbstrName, pexcepinfo);
-    return E_NOTIMPL;
+
+    if(pbstrName)
+        *pbstrName = NULL;
+    if(!pstrCode || !pstrItemName || !pstrEventName)
+        return E_POINTER;
+
+    if(!This->thread_data || This->thread_data->thread_id != GetCurrentThreadId() || This->ctx->state == SCRIPTSTATE_CLOSED)
+        return E_UNEXPECTED;
+
+    item = lookup_named_item(This->ctx, pstrItemName, 0);
+    if(!item || !item->disp) {
+        WARN("Unknown item %s\n", debugstr_w(pstrItemName));
+        return E_INVALIDARG;
+    }
+
+    /* The name may come with parameters, as in "change(value)". */
+    event_name = wcsdup(pstrEventName);
+    if(!event_name)
+        return E_OUTOFMEMORY;
+    if((params = wcschr(event_name, '('))) {
+        *params++ = 0;
+        if((end = wcsrchr(params, ')')))
+            *end = 0;
+    }
+    for(end = event_name + wcslen(event_name); end > event_name && iswspace(end[-1]); end--)
+        end[-1] = 0;
+
+    enter_script(This->ctx, &ei);
+
+    if(pstrSubItemName && *pstrSubItemName) {
+        DISPID id;
+        jsval_t v;
+
+        hres = disp_get_id(This->ctx, item->disp, pstrSubItemName, NULL, 0, &id);
+        if(SUCCEEDED(hres))
+            hres = disp_propget(This->ctx, item->disp, id, &v);
+        if(SUCCEEDED(hres)) {
+            if(is_object_instance(v)) {
+                disp = get_object(v);
+                IDispatch_AddRef(disp);
+            }else {
+                hres = E_INVALIDARG;
+            }
+            jsval_release(v);
+        }
+    }else {
+        disp = item->disp;
+        IDispatch_AddRef(disp);
+        hres = S_OK;
+    }
+
+    if(SUCCEEDED(hres)) {
+        hres = compile_script(This->ctx, pstrCode, dwSourceContextCookie, ulStartingLineNumber, params,
+                              pstrDelimiter, FALSE, This->is_encode, NULL, &code);
+        if(SUCCEEDED(hres)) {
+            /* The code can use the members of the object by their names alone. */
+            hres = scope_push(This->ctx, NULL, disp, &scope);
+            if(SUCCEEDED(hres)) {
+                hres = create_source_function(This->ctx, code, &code->global_code, scope, &func);
+                scope_release(scope);
+            }
+            release_bytecode(code);
+        }
+    }
+
+    hres = leave_script(This->ctx, hres);
+    if(SUCCEEDED(hres))
+        hres = set_event_handler(This, disp, event_name, func);
+
+    if(func)
+        jsdisp_release(func);
+    if(disp)
+        IDispatch_Release(disp);
+    free(event_name);
+    return hres;
 }
 
 static HRESULT WINAPI JScriptParse_ParseScriptText(IActiveScriptParse *iface,
@@ -1168,6 +1696,13 @@ static HRESULT WINAPI JScriptParse_ParseScriptText(IActiveScriptParse *iface,
     if(pvarResult)
         V_VT(pvarResult) = VT_EMPTY;
     return S_OK;
+}
+
+HRESULT bind_script_event(script_ctx_t *ctx, IDispatch *disp, const WCHAR *name, jsdisp_t *func)
+{
+    if(!ctx->active_script)
+        return E_UNEXPECTED;
+    return set_event_handler(impl_from_IActiveScript(ctx->active_script), disp, name, func);
 }
 
 static const IActiveScriptParseVtbl JScriptParseVtbl = {
@@ -1540,6 +2075,7 @@ HRESULT create_jscript_object(BOOL is_encode, REFIID riid, void **ppv)
     ret->is_encode = is_encode;
     list_init(&ret->persistent_code);
     list_init(&ret->queued_code);
+    list_init(&ret->event_sources);
 
     hres = IActiveScript_QueryInterface(&ret->IActiveScript_iface, riid, ppv);
     IActiveScript_Release(&ret->IActiveScript_iface);

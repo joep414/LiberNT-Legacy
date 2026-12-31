@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    EventScriptlet.c
     NumberConversion.c
     ScriptLimits.c
     testlist.c)

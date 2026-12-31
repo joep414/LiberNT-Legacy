@@ -569,7 +569,7 @@ static const builtin_info_t scope_info = {
     .gc_traverse = scope_gc_traverse
 };
 
-static HRESULT scope_push(script_ctx_t *ctx, scope_chain_t *scope, IDispatch *obj, scope_chain_t **ret)
+HRESULT scope_push(script_ctx_t *ctx, scope_chain_t *scope, IDispatch *obj, scope_chain_t **ret)
 {
     scope_chain_t *new_scope;
     HRESULT hres;
@@ -604,7 +604,7 @@ static void scope_pop(scope_chain_t **scope)
     scope_release(tmp);
 }
 
-static HRESULT disp_get_id(script_ctx_t *ctx, IDispatch *disp, const WCHAR *name, BSTR name_bstr, DWORD flags, DISPID *id)
+HRESULT disp_get_id(script_ctx_t *ctx, IDispatch *disp, const WCHAR *name, BSTR name_bstr, DWORD flags, DISPID *id)
 {
     IDispatchEx *dispex;
     jsdisp_t *jsdisp;
@@ -3352,7 +3352,7 @@ static HRESULT bind_event_target(script_ctx_t *ctx, function_code_t *func, jsdis
         if(FAILED(hres))
             WARN("BindEvent failed: %08lx\n", hres);
     }else {
-        FIXME("No IBindEventHandler, not yet supported binding\n");
+        hres = bind_script_event(ctx, disp, func->name, func_obj);
     }
 
     IDispatch_Release(disp);
