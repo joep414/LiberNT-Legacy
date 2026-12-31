@@ -306,7 +306,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
     BOOLEAN ExceptionCompletedIrp = FALSE;
@@ -576,7 +576,7 @@ Return Value:
 
 {
     NTSTATUS Status;
-    IO_STATUS_BLOCK Iosb = {0};
+    IO_STATUS_BLOCK _SEH2_VOLATILE Iosb = {0};
     PIO_STACK_LOCATION IrpSp;
 
     PFILE_OBJECT FileObject;
@@ -605,11 +605,11 @@ Return Value:
 
     ULONG CreateDisposition;
 
-    PVCB Vcb;
-    PFCB Fcb = NULL;
+    PVCB _SEH2_VOLATILE Vcb;
+    PFCB _SEH2_VOLATILE Fcb = NULL;
     PCCB Ccb;
     PDCB ParentDcb;
-    PDCB FinalDcb = NULL;
+    PDCB _SEH2_VOLATILE FinalDcb = NULL;
 
     UNICODE_STRING FinalName = {0};
     UNICODE_STRING RemainingPart;
@@ -910,7 +910,7 @@ Return Value:
             if (RelatedFileObject == NULL ||
                 FatDecodeFileObject( RelatedFileObject,
                                      &DecodeVcb,
-                                     &Fcb,
+                                     (PFCB *)&Fcb,
                                      &Ccb ) == UserVolumeOpen) {
 
                 NT_ASSERT( RelatedFileObject == NULL || Vcb == DecodeVcb );
@@ -1426,7 +1426,7 @@ Return Value:
                                            IrpSp,
                                            FileObject,
                                            Vcb,
-                                           &Fcb,
+                                           (PFCB *)&Fcb,
                                            DesiredAccess,
                                            ShareAccess,
                                            AllocationSize,
@@ -1753,7 +1753,7 @@ Return Value:
                                                  IrpSp,
                                                  FileObject,
                                                  Vcb,
-                                                 &Fcb,
+                                                 (PDCB *)&Fcb,
                                                  ParentDcb,
                                                  Dirent,
                                                  LfnByteOffset,
@@ -1793,7 +1793,7 @@ Return Value:
             Iosb = FatOpenExistingFile( IrpContext,
                                         FileObject,
                                         Vcb,
-                                        &Fcb,
+                                        (PFCB *)&Fcb,
                                         ParentDcb,
                                         Dirent,
                                         LfnByteOffset,
@@ -2294,8 +2294,8 @@ _Requires_lock_held_(_Global_critical_region_)
 IO_STATUS_BLOCK
 FatOpenVolume (
     _In_ PIRP_CONTEXT IrpContext,
-    _Inout_ PFILE_OBJECT FileObject,
-    _Inout_ PVCB Vcb,
+    _Inout_ PFILE_OBJECT _SEH2_VOLATILE FileObject,
+    _Inout_ PVCB _SEH2_VOLATILE Vcb,
     _In_ PACCESS_MASK DesiredAccess,
     _In_ USHORT ShareAccess,
     _In_ ULONG CreateDisposition
@@ -2326,7 +2326,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_UNSUCCESSFUL;
     PIO_STACK_LOCATION IrpSp;
 
 #ifndef __LIBERNT__
@@ -2341,10 +2341,10 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    BOOLEAN UnwindShareAccess = FALSE;
-    PCCB UnwindCcb = NULL;
-    BOOLEAN UnwindCounts = FALSE;
-    BOOLEAN UnwindVolumeLock = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnwindShareAccess = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindCounts = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnwindVolumeLock = FALSE;
 
     PAGED_CODE();
 
@@ -2570,7 +2570,7 @@ Return Value:
                 Vcb->OpenFileCount -= 1;
                 if (IsFileObjectReadOnly(FileObject)) { Vcb->ReadOnlyCount -= 1; }
             }
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Vcb->ShareAccess ); }
             if (UnwindVolumeLock) { FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED ); }
         }
@@ -2632,9 +2632,9 @@ Arguments:
     //  The following variables are for abnormal termination
     //
 
-    BOOLEAN UnwindShareAccess = FALSE;
-    PCCB UnwindCcb = NULL;
-    BOOLEAN UnwindCounts = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnwindShareAccess = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindCounts = FALSE;
     BOOLEAN RootDcbAcquired = FALSE;
 
     PAGED_CODE();
@@ -2742,7 +2742,7 @@ Arguments:
                 Vcb->OpenFileCount -= 1;
                 if (IsFileObjectReadOnly(FileObject)) { Vcb->ReadOnlyCount -= 1; }
             }
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &RootDcb->ShareAccess ); }
         }
 
@@ -2769,7 +2769,7 @@ FatOpenExistingDcb (
     _In_ PIO_STACK_LOCATION IrpSp,
     _Inout_ PFILE_OBJECT FileObject,
     _Inout_ PVCB Vcb,
-    _Inout_ PDCB Dcb,
+    _Inout_ PDCB _SEH2_VOLATILE Dcb,
     _In_ PACCESS_MASK DesiredAccess,
     _In_ USHORT ShareAccess,
     _In_ ULONG CreateDisposition,
@@ -2820,8 +2820,8 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    BOOLEAN UnwindShareAccess = FALSE;
-    PCCB UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindShareAccess = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
     BOOLEAN DcbAcquired = FALSE;
 
 #if (NTDDI_VERSION <= NTDDI_WIN7)
@@ -3162,7 +3162,7 @@ Return Value:
 
         if (_SEH2_AbnormalTermination()) {
 
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Dcb->ShareAccess ); }
         }
 
@@ -3255,7 +3255,7 @@ Return Value:
 --*/
 
 {
-    PFCB Fcb = *FcbPtr;
+    PFCB _SEH2_VOLATILE Fcb = *FcbPtr;
     IO_STATUS_BLOCK Iosb = {0};
 
     PBCB DirentBcb = NULL;
@@ -3267,8 +3267,8 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    BOOLEAN UnwindShareAccess = FALSE;
-    PCCB UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindShareAccess = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
     BOOLEAN DecrementFcbOpenInProgressCount = FALSE;
     BOOLEAN FcbAcquired = FALSE;
 
@@ -3898,7 +3898,7 @@ Return Value:
 
         if (_SEH2_AbnormalTermination()) {
 
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Fcb->ShareAccess ); }
         }
 
@@ -3977,8 +3977,8 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    BOOLEAN UnwindShareAccess = FALSE;
-    PCCB UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindShareAccess = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
     BOOLEAN DcbAcquired = FALSE;
 
     PAGED_CODE();
@@ -4119,7 +4119,7 @@ Return Value:
 
         if (_SEH2_AbnormalTermination()) {
 
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Dcb->ShareAccess ); }
         }
 
@@ -4221,10 +4221,10 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    PDCB UnwindDcb = NULL;
-    PCCB UnwindCcb = NULL;
+    PDCB _SEH2_VOLATILE UnwindDcb = NULL;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
 
-    BOOLEAN CountsIncremented = FALSE;
+    BOOLEAN _SEH2_VOLATILE CountsIncremented = FALSE;
 
     UNREFERENCED_PARAMETER( DeleteOnClose );
 #if (NTDDI_VERSION <= NTDDI_WIN7)
@@ -4403,10 +4403,10 @@ Return Value:
                 if (ARGUMENT_PRESENT( FileObject )) {
                     FileObject->SectionObjectPointer = NULL;
                 }
-                FatDeleteFcb( IrpContext, &UnwindDcb );
+                FatDeleteFcb( IrpContext, (PFCB *)&UnwindDcb );
                 *Dcb = NULL;
             }
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
         }
 
         DebugTrace(-1, Dbg, "FatOpenExistingDirectory -> Iosb.Status = %08lx\n", Iosb.Status);
@@ -4425,7 +4425,7 @@ IO_STATUS_BLOCK
 FatOpenExistingFile (
     _In_ PIRP_CONTEXT IrpContext,
     _Inout_ PFILE_OBJECT FileObject,
-    _Inout_ PVCB Vcb,
+    _Inout_ PVCB _SEH2_VOLATILE Vcb,
     _Outptr_result_maybenull_ PFCB *Fcb,
     _In_ PDCB ParentDcb,
     _In_ PDIRENT Dirent,
@@ -4521,9 +4521,9 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    PFCB UnwindFcb = NULL;
-    PCCB UnwindCcb = NULL;
-    BOOLEAN CountsIncremented = FALSE;
+    PFCB _SEH2_VOLATILE UnwindFcb = NULL;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
+    BOOLEAN _SEH2_VOLATILE CountsIncremented = FALSE;
 
 
 #if (NTDDI_VERSION < NTDDI_WIN7)
@@ -4882,11 +4882,11 @@ Return Value:
                 if (ARGUMENT_PRESENT( FileObject )) {
                     FileObject->SectionObjectPointer = NULL;
                 }
-                FatDeleteFcb( IrpContext, &UnwindFcb );
+                FatDeleteFcb( IrpContext, (PFCB *)&UnwindFcb );
                 *Fcb = NULL;
             }
 
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
         }
 
         DebugTrace(-1, Dbg, "FatOpenExistingFile -> Iosb.Status = %08lx\n", Iosb.Status);
@@ -4970,10 +4970,10 @@ Return Value:
 {
     IO_STATUS_BLOCK Iosb;
 
-    PDCB Dcb = NULL;
-    PCCB Ccb = NULL;
+    PDCB _SEH2_VOLATILE Dcb = NULL;
+    PCCB _SEH2_VOLATILE Ccb = NULL;
 
-    PDIRENT Dirent = NULL;
+    PDIRENT _SEH2_VOLATILE Dirent = NULL;
     PBCB DirentBcb = NULL;
     ULONG DirentsNeeded;
     ULONG DirentByteOffset;
@@ -4988,14 +4988,14 @@ Return Value:
     BOOLEAN CreateLfn;
 
     ULONG BytesInFirstPage = 0;
-    ULONG DirentsInFirstPage = 0;
-    PDIRENT FirstPageDirent = 0;
+    ULONG _SEH2_VOLATILE DirentsInFirstPage = 0;
+    PDIRENT _SEH2_VOLATILE FirstPageDirent = 0;
 
     PBCB SecondPageBcb = NULL;
     ULONG SecondPageOffset = 0;
     PDIRENT SecondPageDirent = NULL;
 
-    BOOLEAN DirentFromPool = FALSE;
+    BOOLEAN _SEH2_VOLATILE DirentFromPool = FALSE;
 
 
     OEM_STRING ShortName;
@@ -5379,7 +5379,7 @@ Return Value:
 
         if ( Ccb != NULL ) {
 
-            FatDeleteCcb( IrpContext, &Ccb );
+            FatDeleteCcb( IrpContext, (PCCB *)&Ccb );
         }
 
 #ifdef _MSC_VER
@@ -5602,7 +5602,7 @@ Return Value:
                 if (ARGUMENT_PRESENT( FileObject )) {
                     FileObject->SectionObjectPointer = NULL;
                 }
-                FatDeleteFcb( IrpContext, &Dcb );
+                FatDeleteFcb( IrpContext, (PFCB *)&Dcb );
             }
         }
 
@@ -5706,9 +5706,9 @@ Return Value:
 {
     IO_STATUS_BLOCK Iosb = {0};
 
-    PFCB Fcb = NULL;
+    PFCB _SEH2_VOLATILE Fcb = NULL;
 
-    PDIRENT Dirent = NULL;
+    PDIRENT _SEH2_VOLATILE Dirent = NULL;
     PBCB DirentBcb = NULL;
     ULONG DirentsNeeded;
     ULONG DirentByteOffset;
@@ -5723,14 +5723,14 @@ Return Value:
     BOOLEAN CreateLfn;
 
     ULONG BytesInFirstPage = 0;
-    ULONG DirentsInFirstPage = 0;
-    PDIRENT FirstPageDirent = NULL;
+    ULONG _SEH2_VOLATILE DirentsInFirstPage = 0;
+    PDIRENT _SEH2_VOLATILE FirstPageDirent = NULL;
 
     PBCB SecondPageBcb = NULL;
     ULONG SecondPageOffset;
     PDIRENT SecondPageDirent = NULL;
 
-    BOOLEAN DirentFromPool = FALSE;
+    BOOLEAN _SEH2_VOLATILE DirentFromPool = FALSE;
 
     OEM_STRING ShortName;
     UCHAR ShortNameBuffer[12];
@@ -5751,11 +5751,11 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    PDIRENT UnwindDirent = NULL;
-    PFCB UnwindFcb = NULL;
-    BOOLEAN UnwindAllocation = FALSE;
-    BOOLEAN CountsIncremented = FALSE;
-    PCCB UnwindCcb = NULL;
+    PDIRENT _SEH2_VOLATILE UnwindDirent = NULL;
+    PFCB _SEH2_VOLATILE UnwindFcb = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindAllocation = FALSE;
+    BOOLEAN _SEH2_VOLATILE CountsIncremented = FALSE;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
 
     ULONG LocalAbnormalTermination = FALSE;
 
@@ -6339,9 +6339,9 @@ Return Value:
                         if (ARGUMENT_PRESENT( FileObject )) {
                             FileObject->SectionObjectPointer = NULL;
                         }
-                        FatDeleteFcb( IrpContext, &UnwindFcb );
+                        FatDeleteFcb( IrpContext, (PFCB *)&UnwindFcb );
                     }
-                    if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+                    if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
                 }
 
                 //
@@ -6375,7 +6375,7 @@ IO_STATUS_BLOCK
 FatSupersedeOrOverwriteFile (
     _In_ PIRP_CONTEXT IrpContext,
     _Inout_ PFILE_OBJECT FileObject,
-    _Inout_ PFCB Fcb,
+    _Inout_ PFCB _SEH2_VOLATILE Fcb,
     _In_ ULONG AllocationSize,
     _In_ PFILE_FULL_EA_INFORMATION EaBuffer,
     _In_ ULONG EaLength,
@@ -6424,7 +6424,7 @@ Return Value:
 
     USHORT EaHandle = 0;
     BOOLEAN EaChange = FALSE;
-    BOOLEAN ReleasePaging = FALSE;
+    BOOLEAN _SEH2_VOLATILE ReleasePaging = FALSE;
 
     PCCB Ccb;
 
@@ -6436,8 +6436,8 @@ Return Value:
     //  The following variables are for abnormal termination
     //
 
-    PCCB UnwindCcb = NULL;
-    USHORT UnwindEa = 0;
+    PCCB _SEH2_VOLATILE UnwindCcb = NULL;
+    USHORT _SEH2_VOLATILE UnwindEa = 0;
 
     PAGED_CODE();
 
@@ -6721,7 +6721,7 @@ Return Value:
         if (_SEH2_AbnormalTermination()) {
 
             if (UnwindEa != 0) { FatDeleteEa( IrpContext, Fcb->Vcb, UnwindEa, &Fcb->ShortName.Name.Oem ); }
-            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
+            if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, (PCCB *)&UnwindCcb ); }
         }
 
         FatUnpinBcb( IrpContext, DirentBcb );

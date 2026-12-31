@@ -224,7 +224,7 @@ _Requires_lock_held_(_Global_critical_region_)
 VOID
 FatInitializeVcb (
     IN PIRP_CONTEXT IrpContext,
-    IN OUT PVCB Vcb,
+    IN OUT PVCB _SEH2_VOLATILE Vcb,
     IN PDEVICE_OBJECT TargetDeviceObject,
     IN PVPB Vpb,
     IN PDEVICE_OBJECT FsDeviceObject
@@ -269,15 +269,15 @@ Return Value:
     //  The following variables are used for abnormal unwind
     //
 
-    PLIST_ENTRY UnwindEntryList = NULL;
-    PERESOURCE UnwindResource = NULL;
-    PERESOURCE UnwindResource2 = NULL;
-    PFILE_OBJECT UnwindFileObject = NULL;
-    PFILE_OBJECT UnwindCacheMap = NULL;
-    BOOLEAN UnwindWeAllocatedMcb = FALSE;
-    PFILE_SYSTEM_STATISTICS UnwindStatistics = NULL;
-    BOOLEAN UnwindWeAllocatedBadBlockMap = FALSE;
-    BOOLEAN CloseContextAllocated = FALSE;
+    PLIST_ENTRY _SEH2_VOLATILE UnwindEntryList = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource2 = NULL;
+    PFILE_OBJECT _SEH2_VOLATILE UnwindFileObject = NULL;
+    PFILE_OBJECT _SEH2_VOLATILE UnwindCacheMap = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindWeAllocatedMcb = FALSE;
+    PFILE_SYSTEM_STATISTICS _SEH2_VOLATILE UnwindStatistics = NULL;
+    BOOLEAN _SEH2_VOLATILE UnwindWeAllocatedBadBlockMap = FALSE;
+    BOOLEAN _SEH2_VOLATILE CloseContextAllocated = FALSE;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER( FsDeviceObject );
@@ -1031,9 +1031,9 @@ Return Value:
     //
 
     PVOID UnwindStorage[2] = { NULL, NULL };
-    PERESOURCE UnwindResource = NULL;
-    PERESOURCE UnwindResource2 = NULL;
-    PLARGE_MCB UnwindMcb = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource2 = NULL;
+    PLARGE_MCB _SEH2_VOLATILE UnwindMcb = NULL;
     PFILE_OBJECT UnwindFileObject = NULL;
 
     PAGED_CODE();
@@ -1316,12 +1316,12 @@ Return Value:
     //
 
     PVOID UnwindStorage[2] = { NULL, NULL };
-    PERESOURCE UnwindResource = NULL;
-    PERESOURCE UnwindResource2 = NULL;
-    PLIST_ENTRY UnwindEntryList = NULL;
-    PLARGE_MCB UnwindMcb = NULL;
-    PFILE_LOCK UnwindFileLock = NULL;
-    POPLOCK UnwindOplock = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource2 = NULL;
+    PLIST_ENTRY _SEH2_VOLATILE UnwindEntryList = NULL;
+    PLARGE_MCB _SEH2_VOLATILE UnwindMcb = NULL;
+    PFILE_LOCK _SEH2_VOLATILE UnwindFileLock = NULL;
+    POPLOCK _SEH2_VOLATILE UnwindOplock = NULL;
 
     PAGED_CODE();
 
@@ -1686,11 +1686,11 @@ Return Value:
     //
 
     PVOID UnwindStorage[2] = { NULL, NULL  };
-    PERESOURCE UnwindResource = NULL;
-    PERESOURCE UnwindResource2 = NULL;
-    PLIST_ENTRY UnwindEntryList = NULL;
-    PLARGE_MCB UnwindMcb = NULL;
-    POPLOCK UnwindOplock = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource = NULL;
+    PERESOURCE _SEH2_VOLATILE UnwindResource2 = NULL;
+    PLIST_ENTRY _SEH2_VOLATILE UnwindEntryList = NULL;
+    PLARGE_MCB _SEH2_VOLATILE UnwindMcb = NULL;
+    POPLOCK _SEH2_VOLATILE UnwindOplock = NULL;
 
     PAGED_CODE();
 
@@ -3042,7 +3042,7 @@ Return Value:
 VOID
 FatConstructNamesInFcb (
     IN PIRP_CONTEXT IrpContext,
-    PFCB Fcb,
+    PFCB _SEH2_VOLATILE Fcb,
     PDIRENT Dirent,
     PUNICODE_STRING Lfn OPTIONAL
     )

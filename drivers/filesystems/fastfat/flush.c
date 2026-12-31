@@ -95,7 +95,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -148,7 +148,7 @@ Return Value:
 _Requires_lock_held_(_Global_critical_region_)
 NTSTATUS
 FatCommonFlushBuffers (
-    IN PIRP_CONTEXT IrpContext,
+    IN PIRP_CONTEXT _SEH2_VOLATILE IrpContext,
     IN PIRP Irp
     )
 
@@ -176,8 +176,8 @@ Return Value:
     PFILE_OBJECT FileObject;
 
     TYPE_OF_OPEN TypeOfOpen;
-    PVCB Vcb;
-    PFCB Fcb;
+    PVCB _SEH2_VOLATILE Vcb;
+    PFCB _SEH2_VOLATILE Fcb;
     PFCB NextFcb;
     PCCB Ccb;
 
@@ -200,7 +200,7 @@ Return Value:
     //
 
     FileObject = IrpSp->FileObject;
-    TypeOfOpen = FatDecodeFileObject( FileObject, &Vcb, &Fcb, &Ccb );
+    TypeOfOpen = FatDecodeFileObject( FileObject, (PVCB *)&Vcb, (PFCB *)&Fcb, &Ccb );
 
     //
     //  CcFlushCache is always synchronous, so if we can't wait enqueue
@@ -572,7 +572,7 @@ Return Value:
     PDIRENT Dirent;
     PBCB DirentBcb = NULL;
 
-    NTSTATUS Status;
+    NTSTATUS _SEH2_VOLATILE Status;
     NTSTATUS ReturnStatus = STATUS_SUCCESS;
 
     BOOLEAN ClearWriteThroughOnExit = FALSE;

@@ -8,3 +8,15 @@ host_c_test(NAME fastfat.flush SOURCE t_flush.c COMPONENT fastfat)
 host_c_test(NAME fastfat.removal SOURCE t_removal.c COMPONENT fastfat)
 host_c_test(NAME fastfat.deferred SOURCE t_deferred.c COMPONENT fastfat)
 host_c_test(NAME fastfat.cache SOURCE t_cache.c COMPONENT ntoskrnl)
+
+# As in ../cdfs: only clang at -O2 loses what a guarded block stored, like the i386 driver
+find_program(HOST_TEST_CLANG NAMES clang)
+if(HOST_TEST_CLANG)
+    host_c_test(NAME fastfat.create_raise SOURCE t_create_raise.c COMPONENT fastfat OPTIONS -O2 -w DEFINES __IA32INTRIN_H)
+    if(TARGET fastfat_create_raise)
+        set_target_properties(fastfat_create_raise PROPERTIES
+            C_COMPILER_LAUNCHER "sh;${CMAKE_CURRENT_SOURCE_DIR}/../cdfs/clang.sh;${HOST_TEST_CLANG}")
+    endif()
+else()
+    message(STATUS "fastfat: fastfat.create_raise: no clang, not built")
+endif()

@@ -75,7 +75,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -143,7 +143,7 @@ Return Value:
 _Requires_lock_held_(_Global_critical_region_)
 NTSTATUS
 FatCommonCleanup (
-    IN PIRP_CONTEXT IrpContext,
+    IN PIRP_CONTEXT _SEH2_VOLATILE IrpContext,
     IN PIRP Irp
     )
 
@@ -176,22 +176,22 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
 
     PIO_STACK_LOCATION IrpSp;
 
-    PFILE_OBJECT FileObject;
+    PFILE_OBJECT _SEH2_VOLATILE FileObject;
 
     TYPE_OF_OPEN TypeOfOpen;
-    PVCB Vcb;
-    PFCB Fcb;
+    PVCB _SEH2_VOLATILE Vcb;
+    PFCB _SEH2_VOLATILE Fcb;
     PCCB Ccb;
 
-    BOOLEAN SendUnlockNotification = FALSE;
+    BOOLEAN _SEH2_VOLATILE SendUnlockNotification = FALSE;
 
     PSHARE_ACCESS ShareAccess;
 
-    PLARGE_INTEGER TruncateSize = NULL;
+    PLARGE_INTEGER _SEH2_VOLATILE TruncateSize = NULL;
     LARGE_INTEGER LocalTruncateSize;
 
     BOOLEAN AcquiredVcb = FALSE;
@@ -214,7 +214,7 @@ Return Value:
     //
 
     FileObject = IrpSp->FileObject;
-    TypeOfOpen = FatDecodeFileObject( FileObject, &Vcb, &Fcb, &Ccb );
+    TypeOfOpen = FatDecodeFileObject( FileObject, (PVCB *)&Vcb, (PFCB *)&Fcb, &Ccb );
 
     //
     //  Special case the unopened file object.  This will occur only when

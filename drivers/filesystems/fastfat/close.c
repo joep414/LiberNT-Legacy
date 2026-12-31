@@ -382,7 +382,7 @@ Return Value:
     PCLOSE_CONTEXT CloseContext;
     PVCB CurrentVcb = NULL;
     PVCB LastVcb = NULL;
-    BOOLEAN FreeContext = FALSE;
+    BOOLEAN _SEH2_VOLATILE FreeContext = FALSE;
     BOOLEAN TopLevel = FALSE;
 
     ULONG LoopsWithVcbHeld = 0;
@@ -832,7 +832,7 @@ Return Value:
 _Requires_lock_held_(_Global_critical_region_)
 NTSTATUS
 FatCommonClose (
-    IN PVCB Vcb,
+    IN PVCB _SEH2_VOLATILE Vcb,
     IN PFCB Fcb,
     IN PCCB Ccb,
     IN TYPE_OF_OPEN TypeOfOpen,

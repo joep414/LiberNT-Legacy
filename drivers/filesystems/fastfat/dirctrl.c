@@ -96,7 +96,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -254,7 +254,7 @@ Return Value:
 
     PVCB Vcb;
     PDCB Dcb;
-    PCCB Ccb;
+    PCCB _SEH2_VOLATILE Ccb;
     PBCB Bcb;
 
     ULONG i;
@@ -340,7 +340,7 @@ Return Value:
     if (FatDecodeFileObject( IrpSp->FileObject,
                              &Vcb,
                              &Dcb,
-                             &Ccb) != UserDirectoryOpen ||
+                             (PCCB *)&Ccb) != UserDirectoryOpen ||
         (UniArgFileName &&
          UniArgFileName->Length % sizeof(WCHAR))) {
 
@@ -417,7 +417,7 @@ Return Value:
     _SEH2_TRY {
 
         ULONG BaseLength;
-        ULONG BytesConverted;
+        ULONG _SEH2_VOLATILE BytesConverted;
 
         //
         // If we are in the Fsp now because we had to wait earlier,
@@ -975,7 +975,7 @@ Return Value:
 
                     Status = RtlOemToUnicodeN( (PWCH)&Buffer[NextEntry + BaseLength],
                                                BytesRemainingInBuffer - BaseLength,
-                                               &BytesConverted,
+                                               (PULONG)&BytesConverted,
                                                Fat8Dot3String.Buffer,
                                                Fat8Dot3String.Length );
 

@@ -663,7 +663,7 @@ Return Value:
 {
     BOOLEAN Wait;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -1894,22 +1894,22 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
 
     PIO_STACK_LOCATION IrpSp;
 
-    PDIRENT RootDirectory = NULL;
-    PPACKED_BOOT_SECTOR BootSector = NULL;
+    PDIRENT _SEH2_VOLATILE RootDirectory = NULL;
+    PPACKED_BOOT_SECTOR _SEH2_VOLATILE BootSector = NULL;
 
     BIOS_PARAMETER_BLOCK Bpb;
 
     PVOLUME_DEVICE_OBJECT VolDo;
-    PVCB Vcb;
+    PVCB _SEH2_VOLATILE Vcb;
     PVPB Vpb;
 
     ULONG SectorSize;
     BOOLEAN ClearVerify = FALSE;
-    BOOLEAN ReleaseEntireVolume = FALSE;
+    BOOLEAN _SEH2_VOLATILE ReleaseEntireVolume = FALSE;
     BOOLEAN VerifyAlreadyDone = FALSE;
 
     DISK_GEOMETRY DiskGeometry;
@@ -2971,10 +2971,10 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     ULONG FsControlCode;
     PFCB Fcb;
-    PVCB Vcb;
+    PVCB _SEH2_VOLATILE Vcb;
     PCCB Ccb;
 
     ULONG OplockCount = 0;
@@ -3000,7 +3000,7 @@ Return Value:
 
     FsControlCode = IrpSp->Parameters.FileSystemControl.FsControlCode;
 
-    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, &Vcb, &Fcb, &Ccb );
+    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, (PVCB *)&Vcb, &Fcb, &Ccb );
 
     DebugTrace(+1, Dbg, "FatOplockRequest...\n", 0);
     DebugTrace( 0, Dbg, "FsControlCode = %08lx\n", FsControlCode);
@@ -3254,7 +3254,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
 
     PIO_STACK_LOCATION IrpSp;
 
@@ -3436,7 +3436,7 @@ _Requires_lock_held_(_Global_critical_region_)
 NTSTATUS
 FatLockVolumeInternal (
     IN PIRP_CONTEXT IrpContext,
-    IN PVCB Vcb,
+    IN PVCB _SEH2_VOLATILE Vcb,
     IN PFILE_OBJECT FileObject OPTIONAL
     )
 
@@ -3464,7 +3464,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     KIRQL SavedIrql;
     ULONG RemainingUserReferences = (FileObject? 1: 0);
 
@@ -3700,11 +3700,11 @@ Return Value:
 
 {
     PIO_STACK_LOCATION IrpSp;
-    NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN VcbHeld = FALSE;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
+    BOOLEAN _SEH2_VOLATILE VcbHeld = FALSE;
     KIRQL SavedIrql;
 
-    PVCB Vcb;
+    PVCB _SEH2_VOLATILE Vcb;
     PFCB Fcb;
     PCCB Ccb;
 
@@ -3719,7 +3719,7 @@ Return Value:
     //  synchronized)
     //
 
-    if (FatDecodeFileObject( IrpSp->FileObject, &Vcb, &Fcb, &Ccb ) != UserVolumeOpen) {
+    if (FatDecodeFileObject( IrpSp->FileObject, (PVCB *)&Vcb, &Fcb, &Ccb ) != UserVolumeOpen) {
 
         Status = STATUS_INVALID_PARAMETER;
         goto fn_return;
@@ -4738,7 +4738,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
 
     PIO_STACK_LOCATION IrpSp;
 
@@ -4932,7 +4932,7 @@ Return Value:
     NTSTATUS Status;
     PVCB Vcb;
 
-    PFILE_SYSTEM_STATISTICS Buffer;
+    PFILE_SYSTEM_STATISTICS _SEH2_VOLATILE Buffer;
     ULONG BufferLength;
     ULONG StatsSize;
     ULONG BytesToCopy;
@@ -5055,7 +5055,7 @@ Return Value:
     ULONG EndingCluster;
     ULONG InputBufferLength;
     ULONG OutputBufferLength;
-    LARGE_INTEGER StartingLcn = {0};
+    LARGE_INTEGER _SEH2_VOLATILE StartingLcn = {0};
     PVOLUME_BITMAP_BUFFER OutputBuffer;
 
     PAGED_CODE();
@@ -5295,11 +5295,11 @@ Return Value:
 
 --*/
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     PIO_STACK_LOCATION IrpSp;
 
     PVCB Vcb;
-    PFCB FcbOrDcb;
+    PFCB _SEH2_VOLATILE FcbOrDcb;
     PCCB Ccb;
     PLARGE_MCB McbToUse = NULL;
     TYPE_OF_OPEN TypeOfOpen;
@@ -5312,7 +5312,7 @@ Return Value:
     ULONG Run;
     ULONG RunCount;
     ULONG StartingRun;
-    LARGE_INTEGER StartingVcn = {0};
+    LARGE_INTEGER _SEH2_VOLATILE StartingVcn = {0};
 
     ULONG InputBufferLength;
     ULONG OutputBufferLength;
@@ -5345,7 +5345,7 @@ Return Value:
     //  Extract and decode the file object and check for type of open.
     //
 
-    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, &Vcb, &FcbOrDcb, &Ccb );
+    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, &Vcb, (PFCB *)&FcbOrDcb, &Ccb );
 
     if ((TypeOfOpen != UserFileOpen) && (TypeOfOpen != UserDirectoryOpen) && (TypeOfOpen != UserVolumeOpen) ) {
 
@@ -5715,7 +5715,7 @@ Return Value:
     NTSTATUS Status;
     PIO_STACK_LOCATION IrpSp;
 
-    PFILE_OBJECT FileObject;
+    PFILE_OBJECT _SEH2_VOLATILE FileObject;
     TYPE_OF_OPEN TypeOfOpen;
     PVCB Vcb;
     PFCB FcbOrDcb;
@@ -5748,18 +5748,18 @@ Return Value:
 
     KEVENT StackEvent;
 
-    PVOID Buffer = NULL;
+    PVOID _SEH2_VOLATILE Buffer = NULL;
     ULONG BufferSize;
 
-    BOOLEAN SourceMcbInitialized = FALSE;
-    BOOLEAN TargetMcbInitialized = FALSE;
+    BOOLEAN _SEH2_VOLATILE SourceMcbInitialized = FALSE;
+    BOOLEAN _SEH2_VOLATILE TargetMcbInitialized = FALSE;
 
-    BOOLEAN FcbAcquired = FALSE;
-    BOOLEAN EventArmed = FALSE;
-    BOOLEAN DiskSpaceAllocated = FALSE;
+    BOOLEAN _SEH2_VOLATILE FcbAcquired = FALSE;
+    BOOLEAN _SEH2_VOLATILE EventArmed = FALSE;
+    BOOLEAN _SEH2_VOLATILE DiskSpaceAllocated = FALSE;
 
     PDIRENT Dirent;
-    PBCB DirentBcb = NULL;
+    PBCB _SEH2_VOLATILE DirentBcb = NULL;
 
     ULONG OldWriteThroughFlags = (IrpContext->Flags & (IRP_CONTEXT_FLAG_WRITE_THROUGH|IRP_CONTEXT_FLAG_DISABLE_WRITE_THROUGH));
 
@@ -6375,7 +6375,7 @@ Return Value:
                                           FcbOrDcb,
                                           FALSE,
                                           &Dirent,
-                                          &DirentBcb );
+                                          (PBCB *)&DirentBcb );
 
                 Dirent->FirstClusterOfFile = (USHORT)FirstSpliceTargetCluster;
 
@@ -7348,7 +7348,7 @@ Return Value:
     TYPE_OF_OPEN                    TypeOfOpen;
     PMARK_HANDLE_INFO               HandleInfo = NULL;
     PFILE_OBJECT                    DasdFileObject = NULL;
-    BOOLEAN                         ReleaseFcb = FALSE;
+    BOOLEAN                         _SEH2_VOLATILE ReleaseFcb = FALSE;
 
 #if defined(_WIN64) && defined(BUILD_WOW64_ENABLED)
     MARK_HANDLE_INFO                LocalMarkHandleInfo = {0};
@@ -7728,7 +7728,7 @@ Return Value:
     PFCB Fcb;
     PCCB Ccb;
     PSET_PURGE_FAILURE_MODE_INPUT SetPurgeInput;
-    BOOLEAN FcbAcquired = FALSE;
+    BOOLEAN _SEH2_VOLATILE FcbAcquired = FALSE;
 
     PAGED_CODE();
 
@@ -8154,7 +8154,7 @@ FatSetZeroOnDeallocate (
     NTSTATUS Status = STATUS_SUCCESS;
 
     PVCB Vcb;
-    PFCB FcbOrDcb;
+    PFCB _SEH2_VOLATILE FcbOrDcb;
     PCCB Ccb;
 
     TYPE_OF_OPEN TypeOfOpen;
@@ -8171,7 +8171,7 @@ FatSetZeroOnDeallocate (
 
     SetFlag( IrpContext->Flags, IRP_CONTEXT_FLAG_WAIT );
 
-    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, &Vcb, &FcbOrDcb, &Ccb );
+    TypeOfOpen = FatDecodeFileObject( IrpSp->FileObject, &Vcb, (PFCB *)&FcbOrDcb, &Ccb );
 
     if ((TypeOfOpen != UserFileOpen) ||
         (!IrpSp->FileObject->WriteAccess) ) {

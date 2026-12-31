@@ -105,10 +105,10 @@ Return Value:
 {
     PFCB Fcb;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
-    BOOLEAN ModWriter = FALSE;
-    BOOLEAN TopLevel = FALSE;
+    BOOLEAN _SEH2_VOLATILE ModWriter = FALSE;
+    BOOLEAN _SEH2_VOLATILE TopLevel = FALSE;
 
     DebugTrace(+1, Dbg, "FatFsdWrite\n", 0);
 
@@ -248,7 +248,7 @@ Return Value:
 
 {
     PVCB Vcb;
-    PFCB FcbOrDcb;
+    PFCB _SEH2_VOLATILE FcbOrDcb;
     PCCB Ccb;
 
     VBO StartingVbo;
@@ -384,7 +384,7 @@ Return Value:
     //  Extract the nature of the write from the file object, and case on it
     //
 
-    TypeOfOpen = FatDecodeFileObject(FileObject, &Vcb, &FcbOrDcb, &Ccb);
+    TypeOfOpen = FatDecodeFileObject(FileObject, &Vcb, (PFCB *)&FcbOrDcb, &Ccb);
 
     NT_ASSERT( Vcb != NULL );
 
@@ -1861,7 +1861,7 @@ Return Value:
                 if ( (FileSize) > FcbOrDcb->Header.AllocationSize.LowPart ) {
 
 
-                    BOOLEAN AllocateMinimumSize = TRUE;
+                    BOOLEAN _SEH2_VOLATILE AllocateMinimumSize = TRUE;
 
                     //
                     //  Only do allocation chuncking on writes if this is

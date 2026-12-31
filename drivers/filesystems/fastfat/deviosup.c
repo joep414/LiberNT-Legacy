@@ -1688,7 +1688,7 @@ Return Value:
 --*/
 
 {
-    PIRP Irp;
+    PIRP _SEH2_VOLATILE Irp;
     PIO_STACK_LOCATION IrpSp;
     PMDL Mdl;
     BOOLEAN Wait;
@@ -1698,9 +1698,9 @@ Return Value:
     ULONG Length = 0;
 #endif
 
-    ULONG UnwindRunCount = 0;
+    ULONG _SEH2_VOLATILE UnwindRunCount = 0;
 
-    BOOLEAN ExceptionExpected = TRUE;
+    BOOLEAN _SEH2_VOLATILE ExceptionExpected = TRUE;
 
     PAGED_CODE();
 
@@ -2570,7 +2570,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
     PFAT_IO_CONTEXT Context = Contxt;
     PIRP MasterIrp = Context->MasterIrp;
     BOOLEAN PostRequest = FALSE;
@@ -3161,7 +3161,7 @@ Return Value:
 --*/
 
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS _SEH2_VOLATILE Status = STATUS_SUCCESS;
 
     PFAT_IO_CONTEXT Context = Contxt;
     BOOLEAN PostRequest = FALSE;

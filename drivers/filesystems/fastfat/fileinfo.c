@@ -227,7 +227,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -308,7 +308,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
 
@@ -2782,7 +2782,7 @@ Return Value:
 
     PDIRENT DotDotDirent = NULL;
     PDIRENT FirstPageDirent = NULL;
-    PDIRENT NewDirent = NULL;
+    PDIRENT _SEH2_VOLATILE NewDirent = NULL;
     PDIRENT OldDirent = NULL;
     PDIRENT SecondPageDirent = NULL;
     PDIRENT ShortDirent = NULL;
@@ -4146,12 +4146,12 @@ Return Value:
     ULONG NewAllocationSize = 0;
     ULONG HeaderSize = 0;
 
-    BOOLEAN FileSizeTruncated = FALSE;
+    BOOLEAN _SEH2_VOLATILE FileSizeTruncated = FALSE;
     BOOLEAN CacheMapInitialized = FALSE;
-    BOOLEAN ResourceAcquired = FALSE;
-    ULONG OriginalFileSize = 0;
-    ULONG OriginalValidDataLength = 0;
-    ULONG OriginalValidDataToDisk = 0;
+    BOOLEAN _SEH2_VOLATILE ResourceAcquired = FALSE;
+    ULONG _SEH2_VOLATILE OriginalFileSize = 0;
+    ULONG _SEH2_VOLATILE OriginalValidDataLength = 0;
+    ULONG _SEH2_VOLATILE OriginalValidDataToDisk = 0;
 
     PAGED_CODE();
 
@@ -4410,9 +4410,9 @@ NTSTATUS
 FatSetEndOfFileInfo (
     IN PIRP_CONTEXT IrpContext,
     IN PIRP Irp,
-    IN PFILE_OBJECT FileObject,
+    IN PFILE_OBJECT _SEH2_VOLATILE FileObject,
     IN PVCB Vcb,
-    IN PFCB Fcb
+    IN PFCB _SEH2_VOLATILE Fcb
     )
 
 /*++
@@ -4446,13 +4446,13 @@ Return Value:
     PFILE_END_OF_FILE_INFORMATION Buffer;
 
     ULONG NewFileSize = 0;
-    ULONG InitialFileSize = 0;
-    ULONG InitialValidDataLength = 0;
-    ULONG InitialValidDataToDisk = 0;
+    ULONG _SEH2_VOLATILE InitialFileSize = 0;
+    ULONG _SEH2_VOLATILE InitialValidDataLength = 0;
+    ULONG _SEH2_VOLATILE InitialValidDataToDisk = 0;
 
-    BOOLEAN CacheMapInitialized = FALSE;
-    BOOLEAN UnwindFileSizes = FALSE;
-    BOOLEAN ResourceAcquired = FALSE;
+    BOOLEAN _SEH2_VOLATILE CacheMapInitialized = FALSE;
+    BOOLEAN _SEH2_VOLATILE UnwindFileSizes = FALSE;
+    BOOLEAN _SEH2_VOLATILE ResourceAcquired = FALSE;
 
 
     PAGED_CODE();
@@ -4844,7 +4844,7 @@ Return Value:
     PFILE_VALID_DATA_LENGTH_INFORMATION Buffer;
 
     ULONG NewValidDataLength;
-    BOOLEAN ResourceAcquired = FALSE;
+    BOOLEAN _SEH2_VOLATILE ResourceAcquired = FALSE;
 
     PAGED_CODE();
 
@@ -5000,7 +5000,7 @@ FatRenameEAs (
     IN POEM_STRING OldOemName
     )
 {
-    BOOLEAN LockedEaFcb = FALSE;
+    BOOLEAN _SEH2_VOLATILE LockedEaFcb = FALSE;
 
     PBCB EaBcb = NULL;
     PDIRENT EaDirent;

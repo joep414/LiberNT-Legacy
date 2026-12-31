@@ -577,7 +577,7 @@ Return Value:
 {
     PCLEAN_AND_DIRTY_VOLUME_PACKET Packet;
     PLIST_ENTRY Links;
-    PVCB Vcb;
+    PVCB _SEH2_VOLATILE Vcb;
     IRP_CONTEXT IrpContext;
     BOOLEAN VcbExists = FALSE;
 
@@ -1886,7 +1886,7 @@ _Requires_lock_held_(_Global_critical_region_)
 NTSTATUS
 FatPerformVerify (
     _In_ PIRP_CONTEXT IrpContext,
-    _In_ PIRP Irp,
+    _In_ PIRP _SEH2_VOLATILE Irp,
     _In_ PDEVICE_OBJECT Device
     )
 

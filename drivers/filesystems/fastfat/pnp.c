@@ -107,7 +107,7 @@ Return Value:
 
 {
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PIRP_CONTEXT IrpContext = NULL;
+    PIRP_CONTEXT _SEH2_VOLATILE IrpContext = NULL;
 
     BOOLEAN TopLevel;
     BOOLEAN Wait;
@@ -362,7 +362,7 @@ Return Value:
 {
     NTSTATUS Status = STATUS_SUCCESS;
     KEVENT Event;
-    BOOLEAN VcbDeleted = FALSE;
+    BOOLEAN _SEH2_VOLATILE VcbDeleted = FALSE;
     BOOLEAN _SEH2_VOLATILE GlobalHeld = TRUE;
     BOOLEAN _SEH2_VOLATILE QueryLocked = FALSE;
 
@@ -562,7 +562,7 @@ Return Value:
 {
     NTSTATUS Status;
     KEVENT Event;
-    BOOLEAN VcbDeleted = FALSE;
+    BOOLEAN _SEH2_VOLATILE VcbDeleted = FALSE;
 
     PAGED_CODE();
 
@@ -712,7 +712,7 @@ Return Value:
 {
     NTSTATUS Status;
     KEVENT Event;
-    BOOLEAN VcbDeleted = FALSE;
+    BOOLEAN _SEH2_VOLATILE VcbDeleted = FALSE;
 
     PAGED_CODE();
 
