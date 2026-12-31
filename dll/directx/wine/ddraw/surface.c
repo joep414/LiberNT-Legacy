@@ -79,6 +79,24 @@ static BOOL ddraw_gdi_is_front(struct ddraw *ddraw)
     return surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE;
 }
 
+#ifdef __LIBERNT__
+/* Updating the swapchain's front buffer replaces everything in the window's
+ * client area, including what the application has drawn with GDI. On Windows
+ * a windowed blit changes nothing but the pixels it covers. */
+static BOOL ddraw_update_is_partial(const struct ddraw *ddraw, const RECT *rect)
+{
+    RECT client;
+
+    if (ddraw->cooperative_level & DDSCL_EXCLUSIVE)
+        return FALSE;
+    if (!GetClientRect(ddraw->swapchain_window, &client))
+        return FALSE;
+    MapWindowPoints(ddraw->swapchain_window, NULL, (POINT *)&client, 2);
+    return rect->left > client.left || rect->top > client.top
+            || rect->right < client.right || rect->bottom < client.bottom;
+}
+#endif
+
 /* This is slow, of course. Also, in case of locks, we can't prevent other
  * applications from drawing to the screen while we've locked the frontbuffer.
  * We'd like to do this in wined3d instead, but for that to work wined3d needs
@@ -93,6 +111,10 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
     HRESULT hr;
     BOOL ret;
     RECT r;
+#ifdef __LIBERNT__
+    HWND window = NULL;
+    POINT origin = {0, 0};
+#endif
 
     TRACE("surface %p, rect %s, read %#x, swap_interval %u.\n",
             surface, wine_dbgstr_rect(rect), read, swap_interval);
@@ -167,6 +189,15 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
         if (read)
             return DD_OK;
 
+#ifdef __LIBERNT__
+        if (ddraw_update_is_partial(ddraw, rect))
+        {
+            window = ddraw->swapchain_window;
+            ClientToScreen(window, &origin);
+            goto gdi;
+        }
+#endif
+
         if (swap_interval)
             dst_texture = wined3d_swapchain_get_back_buffer(ddraw->wined3d_swapchain, 0);
         else
@@ -182,6 +213,9 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
         return hr;
     }
 
+#ifdef __LIBERNT__
+gdi:
+#endif
     wined3d_texture = ddraw_surface_get_default_texture(surface, read ? (rect ? DDRAW_SURFACE_RW : DDRAW_SURFACE_WRITE)
             : DDRAW_SURFACE_READ);
 
@@ -193,7 +227,11 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
     if (surface->palette)
         wined3d_palette_apply_to_dc(surface->palette->wined3d_palette, surface_dc);
 
+#ifdef __LIBERNT__
+    if (!(screen_dc = GetDC(window)))
+#else
     if (!(screen_dc = GetDC(NULL)))
+#endif
     {
         wined3d_texture_release_dc(wined3d_texture, surface->sub_resource_idx, surface_dc);
         ERR("Failed to get screen DC.\n");
@@ -204,10 +242,18 @@ HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
         ret = BitBlt(surface_dc, x, y, w, h,
                 screen_dc, x, y, SRCCOPY);
     else
+#ifdef __LIBERNT__
+        ret = BitBlt(screen_dc, x - origin.x, y - origin.y, w, h,
+#else
         ret = BitBlt(screen_dc, x, y, w, h,
+#endif
                 surface_dc, x, y, SRCCOPY);
 
+#ifdef __LIBERNT__
+    ReleaseDC(window, screen_dc);
+#else
     ReleaseDC(NULL, screen_dc);
+#endif
     wined3d_texture_release_dc(wined3d_texture, surface->sub_resource_idx, surface_dc);
 
     if (!ret)
