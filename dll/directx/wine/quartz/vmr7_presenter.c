@@ -20,6 +20,7 @@
 
 #include <assert.h>
 #include "quartz_private.h"
+#include "evcode.h"
 
 #include "wine/debug.h"
 
@@ -40,6 +41,14 @@ struct vmr7_presenter
     HWND window;
 
     SIZE native_size, aspect_ratio;
+
+    /* Guards everything below, the window and the surfaces: the stream thread presents while the
+     * application thread moves, repaints or detaches the video. */
+    CRITICAL_SECTION cs;
+    IDirectDrawSurface7 *current;
+    RECT src, dst;
+    DWORD aspect_mode;
+    COLORREF border_color, color_key;
 };
 
 static struct vmr7_presenter *impl_from_IVMRImagePresenter(IVMRImagePresenter *iface)
@@ -89,8 +98,11 @@ static ULONG WINAPI image_presenter_Release(IVMRImagePresenter *iface)
     {
         if (presenter->frontbuffer)
             IDirectDrawSurface7_Release(presenter->frontbuffer);
-        IDirectDrawSurface7_Release(presenter->primary);
+        if (presenter->primary)
+            IDirectDrawSurface7_Release(presenter->primary);
         IDirectDraw7_Release(presenter->ddraw);
+        presenter->cs.DebugInfo->Spare[0] = 0;
+        DeleteCriticalSection(&presenter->cs);
         free(presenter);
     }
     return refcount;
@@ -98,23 +110,100 @@ static ULONG WINAPI image_presenter_Release(IVMRImagePresenter *iface)
 
 static HRESULT WINAPI image_presenter_StartPresenting(IVMRImagePresenter *iface, DWORD_PTR cookie)
 {
-    FIXME("iface %p, cookie %#Ix, stub!\n", iface, cookie);
-    return E_NOTIMPL;
+    TRACE("iface %p, cookie %#Ix.\n", iface, cookie);
+    return S_OK;
 }
 
 static HRESULT WINAPI image_presenter_StopPresenting(IVMRImagePresenter *iface, DWORD_PTR cookie)
 {
-    FIXME("iface %p, cookie %#Ix, stub!\n", iface, cookie);
-    return E_NOTIMPL;
+    TRACE("iface %p, cookie %#Ix.\n", iface, cookie);
+    return S_OK;
+}
+
+static void fill_border(HDC dc, HBRUSH brush, LONG left, LONG top, LONG right, LONG bottom)
+{
+    RECT rect = {left, top, right, bottom};
+
+    if (left < right && top < bottom)
+        FillRect(dc, &rect, brush);
+}
+
+/* Shows the current surface at the video position. The caller holds the lock. */
+static HRESULT vmr7_presenter_draw(struct vmr7_presenter *presenter)
+{
+    RECT src = presenter->src, dst = presenter->dst, video = dst;
+    LONG width = dst.right - dst.left, height = dst.bottom - dst.top;
+    const SIZE *aspect = &presenter->aspect_ratio;
+    HRESULT hr;
+
+    if (!presenter->current || !presenter->primary || !IsWindow(presenter->window)
+            || IsRectEmpty(&src) || IsRectEmpty(&dst))
+        return S_OK;
+
+    if (presenter->aspect_mode == VMR_ARMODE_LETTER_BOX && aspect->cx > 0 && aspect->cy > 0)
+    {
+        LONG fit_width = MulDiv(height, aspect->cx, aspect->cy);
+        LONG fit_height = MulDiv(width, aspect->cy, aspect->cx);
+        HBRUSH brush;
+        HDC dc;
+
+        if (fit_width < width)
+        {
+            video.left += (width - fit_width) / 2;
+            video.right = video.left + fit_width;
+        }
+        else if (fit_height < height)
+        {
+            video.top += (height - fit_height) / 2;
+            video.bottom = video.top + fit_height;
+        }
+
+        if (!EqualRect(&video, &dst) && (dc = GetDC(presenter->window)))
+        {
+            if ((brush = CreateSolidBrush(presenter->border_color)))
+            {
+                fill_border(dc, brush, dst.left, dst.top, dst.right, video.top);
+                fill_border(dc, brush, dst.left, video.bottom, dst.right, dst.bottom);
+                fill_border(dc, brush, dst.left, video.top, video.left, video.bottom);
+                fill_border(dc, brush, video.right, video.top, dst.right, video.bottom);
+                DeleteObject(brush);
+            }
+            ReleaseDC(presenter->window, dc);
+        }
+        if (IsRectEmpty(&video))
+            return S_OK;
+    }
+
+    /* The source position is in units of the native video size. */
+    if (presenter->native_size.cx > 0 && presenter->native_size.cy > 0)
+    {
+        DDSURFACEDESC2 desc = {.dwSize = sizeof(desc)};
+
+        if (SUCCEEDED(IDirectDrawSurface7_GetSurfaceDesc(presenter->current, &desc)))
+        {
+            src.left = MulDiv(src.left, desc.dwWidth, presenter->native_size.cx);
+            src.right = MulDiv(src.right, desc.dwWidth, presenter->native_size.cx);
+            src.top = MulDiv(src.top, desc.dwHeight, presenter->native_size.cy);
+            src.bottom = MulDiv(src.bottom, desc.dwHeight, presenter->native_size.cy);
+        }
+    }
+
+    MapWindowPoints(presenter->window, NULL, (POINT *)&video, 2);
+
+    hr = IDirectDrawSurface7_Blt(presenter->primary, &video, presenter->current, &src, DDBLT_WAIT, NULL);
+    if (hr == DDERR_SURFACELOST && SUCCEEDED(IDirectDraw7_RestoreAllSurfaces(presenter->ddraw)))
+        hr = IDirectDrawSurface7_Blt(presenter->primary, &video, presenter->current, &src, DDBLT_WAIT, NULL);
+    if (FAILED(hr))
+        WARN("Failed to blit, hr %#lx.\n", hr);
+    return hr;
 }
 
 static HRESULT WINAPI image_presenter_PresentImage(IVMRImagePresenter *iface,
         DWORD_PTR cookie, VMRPRESENTATIONINFO *info)
 {
     struct vmr7_presenter *presenter = impl_from_IVMRImagePresenter(iface);
-    POINT point;
+    IVMRSurfaceAllocatorNotify *notify;
     HRESULT hr;
-    RECT rect;
 
     TRACE("iface %p, cookie %#Ix, info %p.\n", iface, cookie, info);
 
@@ -128,12 +217,20 @@ static HRESULT WINAPI image_presenter_PresentImage(IVMRImagePresenter *iface,
     if (info->dwFlags & VMRSample_SrcDstRectsValid)
         FIXME("Ignoring src/dst rects.\n");
 
-    GetClientRect(presenter->window, &rect);
-    point.x = point.y = 0;
-    ClientToScreen(presenter->window, &point);
-    OffsetRect(&rect, point.x, point.y);
-    if (FAILED(hr = IDirectDrawSurface7_Blt(presenter->primary, &rect, info->lpSurf, NULL, DDBLT_WAIT, NULL)))
-        ERR("Failed to blit, hr %#lx.\n", hr);
+    EnterCriticalSection(&presenter->cs);
+    /* The surfaces are gone once the allocator has freed them. */
+    if (presenter->frontbuffer)
+        presenter->current = info->lpSurf;
+    hr = vmr7_presenter_draw(presenter);
+    if ((notify = presenter->notify))
+        IVMRSurfaceAllocatorNotify_AddRef(notify);
+    LeaveCriticalSection(&presenter->cs);
+
+    if (notify)
+    {
+        IVMRSurfaceAllocatorNotify_NotifyEvent(notify, EC_VMR_SURFACE_FLIPPED, hr, 0);
+        IVMRSurfaceAllocatorNotify_Release(notify);
+    }
 
     return S_OK;
 }
@@ -229,6 +326,7 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
 {
     struct vmr7_presenter *presenter = impl_from_IVMRSurfaceAllocator(iface);
     DDSURFACEDESC2 surface_desc = {.dwSize = sizeof(surface_desc)};
+    IVMRSurfaceAllocatorNotify *notify;
     HRESULT hr;
 
     TRACE("presenter %p, id %#Ix, info %p, count %p, surface %p.\n", presenter, id, info, count, surface);
@@ -293,12 +391,15 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
         surface_desc.ddpfPixelFormat.dwFourCC = info->lpHdr->biCompression;
     }
 
+    EnterCriticalSection(&presenter->cs);
+
     if (info->dwFlags & AMAP_DXVA_TARGET)
         hr = IDirectDraw7_CreateSurface(presenter->ddraw, &surface_desc, &presenter->frontbuffer, NULL);
     else
         hr = vmr7_presenter_create_flip_chain(presenter, &surface_desc, *count + 1);
     if (FAILED(hr))
     {
+        LeaveCriticalSection(&presenter->cs);
         WARN("Failed to create surface, hr %#lx.\n", hr);
         return hr;
     }
@@ -307,6 +408,17 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
 
     presenter->native_size = info->szNativeSize;
     presenter->aspect_ratio = info->szAspectRatio;
+    SetRect(&presenter->src, 0, 0, info->szNativeSize.cx, info->szNativeSize.cy);
+    if ((notify = presenter->notify))
+        IVMRSurfaceAllocatorNotify_AddRef(notify);
+
+    LeaveCriticalSection(&presenter->cs);
+
+    if (notify)
+    {
+        IVMRSurfaceAllocatorNotify_NotifyEvent(notify, EC_VMR_RENDERDEVICE_SET, VMR_RENDER_DEVICE_VIDMEM, 0);
+        IVMRSurfaceAllocatorNotify_Release(notify);
+    }
 
     return S_OK;
 }
@@ -314,15 +426,17 @@ static HRESULT WINAPI surface_allocator_AllocateSurface(IVMRSurfaceAllocator *if
 static HRESULT WINAPI surface_allocator_FreeSurface(IVMRSurfaceAllocator *iface, DWORD_PTR id)
 {
     struct vmr7_presenter *presenter = impl_from_IVMRSurfaceAllocator(iface);
-    DDSURFACEDESC2 surface_desc = {.dwSize = sizeof(surface_desc)};
 
     TRACE("presenter %p, id %#Ix.\n", presenter, id);
 
+    EnterCriticalSection(&presenter->cs);
+    presenter->current = NULL;
     if (presenter->frontbuffer)
     {
         IDirectDrawSurface7_Release(presenter->frontbuffer);
         presenter->frontbuffer = NULL;
     }
+    LeaveCriticalSection(&presenter->cs);
 
     return S_OK;
 }
@@ -342,7 +456,14 @@ static HRESULT WINAPI surface_allocator_AdviseNotify(IVMRSurfaceAllocator *iface
 
     TRACE("presenter %p, notify %p.\n", presenter, notify);
 
+    /* No reference is taken: the filter owns the presenter. A NULL notify detaches it. */
+    EnterCriticalSection(&presenter->cs);
     presenter->notify = notify;
+    LeaveCriticalSection(&presenter->cs);
+
+    if (!notify)
+        return S_OK;
+
     IVMRSurfaceAllocatorNotify_SetDDrawDevice(notify, presenter->ddraw,
             MonitorFromRect(&rect, MONITOR_DEFAULTTOPRIMARY));
     return S_OK;
@@ -411,43 +532,102 @@ static HRESULT WINAPI windowless_control_GetNativeVideoSize(IVMRWindowlessContro
 static HRESULT WINAPI windowless_control_GetMinIdealVideoSize(
         IVMRWindowlessControl *iface, LONG *width, LONG *height)
 {
-    FIXME("iface %p, width %p, height %p, stub!\n", iface, width, height);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, width %p, height %p.\n", presenter, width, height);
+
+    if (!width || !height)
+        return E_POINTER;
+    *width = *height = 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_GetMaxIdealVideoSize(
         IVMRWindowlessControl *iface, LONG *width, LONG *height)
 {
-    FIXME("iface %p, width %p, height %p, stub!\n", iface, width, height);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, width %p, height %p.\n", presenter, width, height);
+
+    if (!width || !height)
+        return E_POINTER;
+    /* Windows reports one more than the size of the screen. */
+    *width = GetSystemMetrics(SM_CXSCREEN) + 1;
+    *height = GetSystemMetrics(SM_CYSCREEN) + 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_SetVideoPosition(
         IVMRWindowlessControl *iface, const RECT *source, const RECT *dest)
 {
-    FIXME("iface %p, source %s, dest %s, stub!.\n", iface, wine_dbgstr_rect(source), wine_dbgstr_rect(dest));
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+    HRESULT hr = S_OK;
+
+    TRACE("presenter %p, source %s, dest %s.\n", presenter, wine_dbgstr_rect(source), wine_dbgstr_rect(dest));
+
+    if (!source && !dest)
+        return E_POINTER;
+
+    EnterCriticalSection(&presenter->cs);
+    if (source && (source->left < 0 || source->top < 0 || source->right < source->left || source->bottom < source->top
+            || source->right > presenter->native_size.cx || source->bottom > presenter->native_size.cy))
+        hr = E_INVALIDARG;
+    if (dest && (dest->right < dest->left || dest->bottom < dest->top))
+        hr = E_INVALIDARG;
+    if (SUCCEEDED(hr))
+    {
+        if (source)
+            presenter->src = *source;
+        if (dest)
+            presenter->dst = *dest;
+    }
+    LeaveCriticalSection(&presenter->cs);
+    return hr;
 }
 
 static HRESULT WINAPI windowless_control_GetVideoPosition(
         IVMRWindowlessControl *iface, RECT *source, RECT *dest)
 {
-    FIXME("iface %p, source %p, dest %p.\n", iface, source, dest);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, source %p, dest %p.\n", presenter, source, dest);
+
+    if (!source && !dest)
+        return E_POINTER;
+
+    EnterCriticalSection(&presenter->cs);
+    if (source)
+        *source = presenter->src;
+    if (dest)
+        *dest = presenter->dst;
+    LeaveCriticalSection(&presenter->cs);
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_GetAspectRatioMode(
         IVMRWindowlessControl *iface, DWORD *mode)
 {
-    FIXME("iface %p, mode %p, stub!\n", iface, mode);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, mode %p.\n", presenter, mode);
+
+    if (!mode)
+        return E_POINTER;
+    *mode = presenter->aspect_mode;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_SetAspectRatioMode(
         IVMRWindowlessControl *iface, DWORD mode)
 {
-    FIXME("iface %p, mode %#lx, stub!\n", iface, mode);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, mode %#lx.\n", presenter, mode);
+
+    if (mode != VMR_ARMODE_NONE && mode != VMR_ARMODE_LETTER_BOX)
+        return E_INVALIDARG;
+    presenter->aspect_mode = mode;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_SetVideoClippingWindow(
@@ -459,8 +639,16 @@ static HRESULT WINAPI windowless_control_SetVideoClippingWindow(
 
     TRACE("iface %p, window %p.\n", iface, window);
 
+    if (!IsWindow(window))
+        return E_INVALIDARG;
+
     if (FAILED(hr = IDirectDraw7_CreateClipper(presenter->ddraw, 0, &clipper, NULL)))
+    {
         ERR("Failed to create clipper, hr %#lx.\n", hr);
+        return hr;
+    }
+
+    EnterCriticalSection(&presenter->cs);
     if (FAILED(hr = IDirectDrawClipper_SetHWnd(clipper, 0, window)))
         ERR("Failed to set clip window, hr %#lx.\n", hr);
     if (FAILED(hr = IDirectDrawSurface7_SetClipper(presenter->primary, clipper)))
@@ -468,6 +656,7 @@ static HRESULT WINAPI windowless_control_SetVideoClippingWindow(
     IDirectDrawClipper_Release(clipper);
 
     presenter->window = window;
+    LeaveCriticalSection(&presenter->cs);
 
     return S_OK;
 }
@@ -475,44 +664,152 @@ static HRESULT WINAPI windowless_control_SetVideoClippingWindow(
 static HRESULT WINAPI windowless_control_RepaintVideo(
         IVMRWindowlessControl *iface, HWND window, HDC dc)
 {
-    FIXME("iface %p, window %p, dc %p, stub!\n", iface, window, dc);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+    HRESULT hr;
+
+    TRACE("presenter %p, window %p, dc %p.\n", presenter, window, dc);
+
+    EnterCriticalSection(&presenter->cs);
+    hr = presenter->frontbuffer ? vmr7_presenter_draw(presenter) : VFW_E_BUFFER_NOTSET;
+    LeaveCriticalSection(&presenter->cs);
+    return hr;
 }
 
 static HRESULT WINAPI windowless_control_DisplayModeChanged(IVMRWindowlessControl *iface)
 {
-    FIXME("iface %p, stub!\n", iface);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    /* A lost surface is restored when the next image is shown. */
+    TRACE("presenter %p.\n", presenter);
+    return S_OK;
+}
+
+/* Copies the front buffer into a bottom-up 32-bit DIB. The caller holds the lock. */
+static HRESULT vmr7_presenter_copy_image(struct vmr7_presenter *presenter, BYTE **image)
+{
+    IDirectDrawSurface7 *source = presenter->current ? presenter->current : presenter->frontbuffer, *copy;
+    DDSURFACEDESC2 desc = {.dwSize = sizeof(desc)}, copy_desc = {.dwSize = sizeof(copy_desc)};
+    BITMAPINFOHEADER *header;
+    unsigned int stride, y;
+    HRESULT hr;
+
+    if (FAILED(hr = IDirectDrawSurface7_GetSurfaceDesc(source, &desc)))
+        return hr;
+
+    copy_desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_CAPS;
+    copy_desc.dwWidth = desc.dwWidth;
+    copy_desc.dwHeight = desc.dwHeight;
+    copy_desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    copy_desc.ddpfPixelFormat.dwSize = sizeof(copy_desc.ddpfPixelFormat);
+    copy_desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+    copy_desc.ddpfPixelFormat.dwRGBBitCount = 32;
+    copy_desc.ddpfPixelFormat.dwRBitMask = 0x00ff0000;
+    copy_desc.ddpfPixelFormat.dwGBitMask = 0x0000ff00;
+    copy_desc.ddpfPixelFormat.dwBBitMask = 0x000000ff;
+    if (FAILED(hr = IDirectDraw7_CreateSurface(presenter->ddraw, &copy_desc, &copy, NULL)))
+        return hr;
+
+    if (SUCCEEDED(hr = IDirectDrawSurface7_Blt(copy, NULL, source, NULL, DDBLT_WAIT, NULL))
+            && SUCCEEDED(hr = IDirectDrawSurface7_Lock(copy, NULL, &copy_desc, DDLOCK_READONLY | DDLOCK_WAIT, NULL)))
+    {
+        stride = desc.dwWidth * 4;
+        if ((header = CoTaskMemAlloc(sizeof(*header) + stride * desc.dwHeight)))
+        {
+            memset(header, 0, sizeof(*header));
+            header->biSize = sizeof(*header);
+            header->biWidth = desc.dwWidth;
+            header->biHeight = desc.dwHeight;
+            header->biPlanes = 1;
+            header->biBitCount = 32;
+            header->biCompression = BI_RGB;
+            header->biSizeImage = stride * desc.dwHeight;
+            for (y = 0; y < desc.dwHeight; ++y)
+                memcpy((BYTE *)(header + 1) + (desc.dwHeight - 1 - y) * stride,
+                        (BYTE *)copy_desc.lpSurface + y * copy_desc.lPitch, stride);
+            *image = (BYTE *)header;
+        }
+        else
+        {
+            hr = E_OUTOFMEMORY;
+        }
+        IDirectDrawSurface7_Unlock(copy, NULL);
+    }
+
+    IDirectDrawSurface7_Release(copy);
+    return hr;
 }
 
 static HRESULT WINAPI windowless_control_GetCurrentImage(IVMRWindowlessControl *iface, BYTE **image)
 {
-    FIXME("iface %p, image %p, stub!\n", iface, image);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+    HRESULT hr;
+
+    TRACE("presenter %p, image %p.\n", presenter, image);
+
+    if (!image)
+        return E_POINTER;
+    *image = NULL;
+
+    EnterCriticalSection(&presenter->cs);
+    hr = presenter->frontbuffer ? vmr7_presenter_copy_image(presenter, image) : E_FAIL;
+    LeaveCriticalSection(&presenter->cs);
+    return hr;
 }
 
 static HRESULT WINAPI windowless_control_SetBorderColor(IVMRWindowlessControl *iface, COLORREF color)
 {
-    FIXME("iface %p, color %#08lx, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+    IVMRSurfaceAllocatorNotify *notify;
+
+    TRACE("presenter %p, color %#08lx.\n", presenter, color);
+
+    EnterCriticalSection(&presenter->cs);
+    presenter->border_color = color;
+    if ((notify = presenter->notify))
+        IVMRSurfaceAllocatorNotify_AddRef(notify);
+    LeaveCriticalSection(&presenter->cs);
+
+    if (notify)
+    {
+        IVMRSurfaceAllocatorNotify_SetBorderColor(notify, color);
+        IVMRSurfaceAllocatorNotify_Release(notify);
+    }
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_GetBorderColor(IVMRWindowlessControl *iface, COLORREF *color)
 {
-    FIXME("iface %p, color %p, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, color %p.\n", presenter, color);
+
+    if (!color)
+        return E_POINTER;
+    *color = presenter->border_color;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_SetColorKey(IVMRWindowlessControl *iface, COLORREF color)
 {
-    FIXME("iface %p, color %#08lx, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, color %#08lx.\n", presenter, color);
+
+    /* Only an overlay would use this. */
+    presenter->color_key = color;
+    return S_OK;
 }
 
 static HRESULT WINAPI windowless_control_GetColorKey(IVMRWindowlessControl *iface, COLORREF *color)
 {
-    FIXME("iface %p, color %p, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7_presenter *presenter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("presenter %p, color %p.\n", presenter, color);
+
+    if (!color)
+        return E_POINTER;
+    *color = presenter->color_key;
+    return S_OK;
 }
 
 static const IVMRWindowlessControlVtbl windowless_control_vtbl =
@@ -572,7 +869,16 @@ HRESULT vmr7_presenter_create(IUnknown *outer, IUnknown **out)
         ERR("Failed to set cooperative level, hr %#lx.\n", hr);
 
     if (FAILED(hr = IDirectDraw7_CreateSurface(object->ddraw, &primary_desc, &object->primary, NULL)))
+    {
         ERR("Failed to create primary surface, hr %#lx.\n", hr);
+        IDirectDraw7_Release(object->ddraw);
+        free(object);
+        return hr;
+    }
+
+    InitializeCriticalSectionEx(&object->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+    object->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": vmr7_presenter.cs");
+    object->color_key = RGB(0x10, 0, 0x10);
 
     TRACE("Created VMR7 default presenter %p.\n", object);
     *out = (IUnknown *)&object->IVMRSurfaceAllocator_iface;

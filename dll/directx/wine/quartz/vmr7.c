@@ -98,6 +98,8 @@ struct vmr7
 
     IVMRSurfaceAllocator *allocator;
     IVMRImagePresenter *presenter;
+    /* The default presenter's control; NULL in renderless mode. */
+    IVMRWindowlessControl *control;
     IDirectDrawSurface7 **surfaces;
     IDirectDraw7 *ddraw;
     HMONITOR monitor;
@@ -194,6 +196,18 @@ static void copy_plane(BYTE **dstp, unsigned int dst_pitch, unsigned int dst_hei
 }
 
 static HRESULT allocate_surfaces(struct vmr7 *filter, const AM_MEDIA_TYPE *mt, DWORD count);
+
+/* Tells the default presenter where our window or the application wants the video. */
+static void update_video_position(struct vmr7 *filter)
+{
+    if (!filter->control)
+        return;
+
+    if (filter->mode == VMRMode_Windowed)
+        IVMRWindowlessControl_SetAspectRatioMode(filter->control, filter->aspect_mode);
+    if (FAILED(IVMRWindowlessControl_SetVideoPosition(filter->control, &filter->window.src, &filter->window.dst)))
+        IVMRWindowlessControl_SetVideoPosition(filter->control, NULL, &filter->window.dst);
+}
 
 static HRESULT vmr_render(struct strmbase_renderer *iface, IMediaSample *sample)
 {
@@ -319,6 +333,7 @@ static HRESULT vmr_render(struct strmbase_renderer *iface, IMediaSample *sample)
 
     IDirectDrawSurface7_Unlock(info.lpSurf, NULL);
 
+    update_video_position(filter);
     return IVMRImagePresenter_PresentImage(filter->presenter, filter->cookie, &info);
 }
 
@@ -391,7 +406,6 @@ static HRESULT vmr_query_accept(struct strmbase_renderer *iface, const AM_MEDIA_
 static HRESULT initialize_device(struct vmr7 *filter, VMRALLOCATIONINFO *info, DWORD count)
 {
     IDirectDrawSurface7 *frontbuffer, **surfaces;
-    IVMRWindowlessControl *control;
     HRESULT hr;
 
     if (FAILED(hr = IVMRSurfaceAllocator_AllocateSurface(filter->allocator,
@@ -401,12 +415,11 @@ static HRESULT initialize_device(struct vmr7 *filter, VMRALLOCATIONINFO *info, D
         return hr;
     }
 
-    if (filter->mode != VMRMode_Renderless)
+    if (filter->control)
     {
-        IVMRSurfaceAllocator_QueryInterface(filter->allocator, &IID_IVMRWindowlessControl, (void **)&control);
-        IVMRWindowlessControl_SetVideoClippingWindow(control,
+        IVMRWindowlessControl_SetVideoClippingWindow(filter->control,
                 filter->mode == VMRMode_Windowed ? filter->window.hwnd : filter->clipping_window);
-        IVMRWindowlessControl_Release(control);
+        update_video_position(filter);
     }
 
     if (!count || !(surfaces = calloc(count, sizeof(*surfaces))))
@@ -701,6 +714,8 @@ static void vmr_destroy(struct strmbase_renderer *iface)
     video_window_cleanup(&filter->window);
 
     deallocate_surfaces(filter);
+    if (filter->control)
+        IVMRWindowlessControl_Release(filter->control);
     if (filter->allocator)
         IVMRSurfaceAllocator_Release(filter->allocator);
     if (filter->presenter)
@@ -1213,6 +1228,7 @@ static HRESULT WINAPI filter_config_SetRenderingMode(IVMRFilterConfig *iface, DW
             }
             IUnknown_QueryInterface(default_presenter, &IID_IVMRSurfaceAllocator, (void **)&filter->allocator);
             IUnknown_QueryInterface(default_presenter, &IID_IVMRImagePresenter, (void **)&filter->presenter);
+            IUnknown_QueryInterface(default_presenter, &IID_IVMRWindowlessControl, (void **)&filter->control);
             IVMRSurfaceAllocator_AdviseNotify(filter->allocator, &filter->IVMRSurfaceAllocatorNotify_iface);
             IUnknown_Release(default_presenter);
             break;
@@ -1485,15 +1501,25 @@ static HRESULT WINAPI windowless_control_GetNativeVideoSize(IVMRWindowlessContro
 static HRESULT WINAPI windowless_control_GetMinIdealVideoSize(
         IVMRWindowlessControl *iface, LONG *width, LONG *height)
 {
-    FIXME("iface %p, width %p, height %p, stub!\n", iface, width, height);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetMinIdealVideoSize(filter->control, width, height);
 }
 
 static HRESULT WINAPI windowless_control_GetMaxIdealVideoSize(
         IVMRWindowlessControl *iface, LONG *width, LONG *height)
 {
-    FIXME("iface %p, width %p, height %p, stub!\n", iface, width, height);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetMaxIdealVideoSize(filter->control, width, height);
 }
 
 static HRESULT WINAPI windowless_control_SetVideoPosition(
@@ -1509,6 +1535,7 @@ static HRESULT WINAPI windowless_control_SetVideoPosition(
         filter->window.src = *source;
     if (dest)
         filter->window.dst = *dest;
+    update_video_position(filter);
 
     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
 
@@ -1533,14 +1560,24 @@ static HRESULT WINAPI windowless_control_GetVideoPosition(
 
 static HRESULT WINAPI windowless_control_GetAspectRatioMode(IVMRWindowlessControl *iface, DWORD *mode)
 {
-    FIXME("iface %p, mode %p, stub!\n", iface, mode);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetAspectRatioMode(filter->control, mode);
 }
 
 static HRESULT WINAPI windowless_control_SetAspectRatioMode(IVMRWindowlessControl *iface, DWORD mode)
 {
-    FIXME("iface %p, mode %#lx, stub!\n", iface, mode);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_SetAspectRatioMode(filter->control, mode);
 }
 
 static HRESULT WINAPI windowless_control_SetVideoClippingWindow(IVMRWindowlessControl *iface, HWND window)
@@ -1576,44 +1613,79 @@ static HRESULT WINAPI windowless_control_SetVideoClippingWindow(IVMRWindowlessCo
 static HRESULT WINAPI windowless_control_RepaintVideo(
         IVMRWindowlessControl *iface, HWND window, HDC dc)
 {
-    FIXME("iface %p, window %p, dc %p, stub!\n", iface, window, dc);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_RepaintVideo(filter->control, window, dc);
 }
 
 static HRESULT WINAPI windowless_control_DisplayModeChanged(IVMRWindowlessControl *iface)
 {
-    FIXME("iface %p, stub!\n", iface);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_DisplayModeChanged(filter->control);
 }
 
 static HRESULT WINAPI windowless_control_GetCurrentImage(IVMRWindowlessControl *iface, BYTE **image)
 {
-    FIXME("iface %p, image %p, stub!\n", iface, image);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetCurrentImage(filter->control, image);
 }
 
 static HRESULT WINAPI windowless_control_SetBorderColor(IVMRWindowlessControl *iface, COLORREF color)
 {
-    FIXME("iface %p, color %#08lx, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_SetBorderColor(filter->control, color);
 }
 
 static HRESULT WINAPI windowless_control_GetBorderColor(IVMRWindowlessControl *iface, COLORREF *color)
 {
-    FIXME("iface %p, color %p, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetBorderColor(filter->control, color);
 }
 
 static HRESULT WINAPI windowless_control_SetColorKey(IVMRWindowlessControl *iface, COLORREF color)
 {
-    FIXME("iface %p, color %#08lx, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_SetColorKey(filter->control, color);
 }
 
 static HRESULT WINAPI windowless_control_GetColorKey(IVMRWindowlessControl *iface, COLORREF *color)
 {
-    FIXME("iface %p, color %p, stub!\n", iface, color);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRWindowlessControl(iface);
+
+    TRACE("filter %p.\n", filter);
+
+    if (!filter->control)
+        return VFW_E_WRONG_STATE;
+    return IVMRWindowlessControl_GetColorKey(filter->control, color);
 }
 
 static const IVMRWindowlessControlVtbl windowless_control_vtbl =
@@ -1685,6 +1757,11 @@ static HRESULT WINAPI surface_allocator_notify_AdviseSurfaceAllocator(
         return E_NOINTERFACE;
     }
 
+    if (filter->control)
+    {
+        IVMRWindowlessControl_Release(filter->control);
+        filter->control = NULL;
+    }
     if (filter->allocator)
     {
         IVMRImagePresenter_Release(filter->presenter);
@@ -1735,15 +1812,31 @@ static HRESULT WINAPI surface_allocator_notify_RestoreDDrawSurfaces(IVMRSurfaceA
 static HRESULT WINAPI surface_allocator_notify_NotifyEvent(
         IVMRSurfaceAllocatorNotify *iface, LONG code, LONG_PTR param1, LONG_PTR param2)
 {
-    FIXME("iface %p, code %#lx, param1 %#Ix, param2 %#Ix, stub!\n", iface, code, param1, param2);
-    return E_NOTIMPL;
+    struct vmr7 *filter = impl_from_IVMRSurfaceAllocatorNotify(iface);
+    IFilterGraph *graph = filter->renderer.filter.graph;
+    IMediaEventSink *event_sink;
+
+    TRACE("filter %p, code %#lx, param1 %#Ix, param2 %#Ix.\n", filter, code, param1, param2);
+
+    /* This one is between the presenter and the filter. */
+    if (code == EC_VMR_SURFACE_FLIPPED)
+        return S_OK;
+
+    if (graph && SUCCEEDED(IFilterGraph_QueryInterface(graph, &IID_IMediaEventSink, (void **)&event_sink)))
+    {
+        IMediaEventSink_Notify(event_sink, code, param1, param2);
+        IMediaEventSink_Release(event_sink);
+    }
+    return S_OK;
 }
 
 static HRESULT WINAPI surface_allocator_notify_SetBorderColor(
         IVMRSurfaceAllocatorNotify *iface, COLORREF color)
 {
-    FIXME("iface %p, color %#08lx, stub!\n", iface, color);
-    return E_NOTIMPL;
+    TRACE("iface %p, color %#08lx.\n", iface, color);
+
+    /* The presenter draws the borders. */
+    return S_OK;
 }
 
 static const IVMRSurfaceAllocatorNotifyVtbl surface_allocator_notify_vtbl =

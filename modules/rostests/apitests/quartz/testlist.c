@@ -18,6 +18,7 @@ extern void func_MpegAudioChannels(void);
 extern void func_StreamMediaType(void);
 extern void func_StreamSampleFormat(void);
 extern void func_FilterGraphServices(void);
+extern void func_VideoPresenter(void);
 
 const struct test winetest_testlist[] =
 {
@@ -31,5 +32,6 @@ const struct test winetest_testlist[] =
     { "StreamMediaType", func_StreamMediaType },
     { "StreamSampleFormat", func_StreamSampleFormat },
     { "FilterGraphServices", func_FilterGraphServices },
+    { "VideoPresenter", func_VideoPresenter },
     { 0, 0 }
 };
