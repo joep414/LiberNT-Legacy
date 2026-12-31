@@ -41,16 +41,6 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     return TRUE;
 }
 
-DWORD WINAPI sfc_8()
-{
-    return ERROR_CALL_NOT_IMPLEMENTED;
-}
-
-DWORD WINAPI sfc_9()
-{
-    return ERROR_CALL_NOT_IMPLEMENTED;
-}
-
 BOOL WINAPI SRSetRestorePointA(PRESTOREPOINTINFOA pRestorePtSpec, PSTATEMGRSTATUS pSMgrStatus)
 {
     HMODULE hModule;

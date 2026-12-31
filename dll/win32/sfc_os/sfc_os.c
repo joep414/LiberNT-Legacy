@@ -212,25 +212,54 @@ BOOL WINAPI SfcGetNextProtectedFile(HANDLE RpcHandle, PPROTECTED_FILE_DATA ProtF
     return FALSE;
 }
 
-/******************************************************************
- *              SfcFileException     [sfc_os.@]
- *
- * Disable the protection for the given file during one minute
- *
- * PARAMS
- *  dwUnknown0    [I] Set to 0
- *  pwszFile      [I] Name of the file to unprotect
- *  dwUnknown1    [I] Set to -1
- *
- * RETURNS
- *  Failure: 1;
- *  Success: 0;
- *
+/*
+ * The functions below belonged to the file protection service of Windows XP,
+ * which file ownership has replaced since. Old installers still call them, so
+ * they stay and answer as on Windows 10 and 11.
  */
-DWORD WINAPI SfcFileException(DWORD dwUnknown0, PWCHAR pwszFile, DWORD dwUnknown1)
+
+DWORD WINAPI SfcInitProt(DWORD OverrideRegistry, DWORD Disable, DWORD Scan, DWORD Quota,
+                         HWND ProgressWindow, PCWSTR SourcePath, PCWSTR IgnoreFiles)
 {
-    UNIMPLEMENTED;
-    /* Always return success */
-    return 0;
+    return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
+VOID WINAPI SfcTerminateWatcherThread(VOID)
+{
+}
+
+HANDLE WINAPI SfcConnectToServer(PCWSTR ServerName)
+{
+    return NULL;
+}
+
+VOID WINAPI SfcClose(HANDLE RpcHandle)
+{
+}
+
+DWORD WINAPI SfcFileException(HANDLE RpcHandle, PCWSTR FileName, DWORD ExpectedChangeType)
+{
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI SfcInitiateScan(HANDLE RpcHandle, DWORD ScanWhen)
+{
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI SfcInstallProtectedFiles(HANDLE RpcHandle, PVOID FileInstallData, BOOL AllowUI,
+                                     PCWSTR ClassName, PCWSTR WindowName, PCWSTR SourcePath,
+                                     HWND ParentWindow)
+{
+    return FALSE;
+}
+
+DWORD WINAPI SfpInstallCatalog(PCSTR CatalogName, PCSTR CatalogDependency, PVOID Reserved)
+{
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI SfpDeleteCatalog(PCSTR CatalogName, PVOID Reserved)
+{
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}

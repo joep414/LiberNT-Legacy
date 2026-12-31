@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ProtectionOrdinals.c
     SfcGetFiles.c
     SfcIsFileProtected.c
     testlist.c)
