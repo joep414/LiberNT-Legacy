@@ -83,6 +83,12 @@ NTSTATUS
 BasepCheckAppCertDlls(
     _In_ PCWSTR ImagePath);
 
+PWSTR
+NTAPI
+BaseGetSetup16Replacement(
+    _In_ PCWSTR ApplicationName,
+    _In_ PCWSTR Arguments);
+
 BOOLEAN
 BasepHasExtension(
     _In_ PCUNICODE_STRING Name,

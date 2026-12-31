@@ -34,6 +34,7 @@ typedef struct _BASEP_PROGRAM
     HANDLE Job;
     BOOLEAN CodeChecked;
     BOOLEAN Shell;
+    BOOLEAN Launcher;
     BOOLEAN ImageKeyMissing;
     BOOLEAN LargePages;
     BOOLEAN ManifestInside;
@@ -269,6 +270,52 @@ BasepRunBatchFile(
     return TRUE;
 }
 
+/* What follows the name of the program in its command line */
+static
+PCWSTR
+BasepFindArguments(
+    _In_ PCWSTR CommandLine)
+{
+    BOOLEAN Quoted = FALSE;
+
+    for (; *CommandLine && (Quoted || !BasepIsBlank(*CommandLine)); CommandLine++)
+    {
+        if (*CommandLine == L'"')
+            Quoted = !Quoted;
+    }
+    while (BasepIsBlank(*CommandLine))
+        CommandLine++;
+    return CommandLine;
+}
+
+/* A known 16-bit installer has a 32-bit program that runs in its place */
+static
+BOOL
+BasepRunLauncher(
+    _Inout_ PBASEP_PROGRAM Program,
+    _In_ DWORD Error)
+{
+    PCWSTR Name = Program->Application ? Program->Application : Program->Path;
+    PWSTR CommandLine;
+
+    CommandLine = BaseGetSetup16Replacement(Name, BasepFindArguments(Program->CommandLine));
+    if (!CommandLine)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+    if (wcslen(CommandLine) > BASEP_MAXIMUM_COMMAND_LINE)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, CommandLine);
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+    BasepReplaceCommandLine(Program, CommandLine);
+    BasepForgetProgram(Program);
+    Program->Launcher = TRUE;
+    return TRUE;
+}
+
 /* Reads the image options of the program. Replaced tells that its debugger is to be run instead of it */
 static
 BOOL
@@ -459,7 +506,7 @@ BasepHasManifestResource(
     return Found;
 }
 
-/* Finds and opens the program, going on to the command processor or the debugger where one has to run instead */
+/* Finds and opens the program, going on to the command processor, a launcher or the debugger where one has to run instead */
 static
 BOOL
 BasepOpenProcessProgram(
@@ -495,6 +542,13 @@ BasepOpenProcessProgram(
         if (Status == STATUS_INVALID_IMAGE_NOT_MZ && !Program->Shell && BasepIsBatchFile(&Program->NtName))
         {
             if (!BasepCheckCode(Program, UserToken) || !BasepRunBatchFile(Program))
+                return FALSE;
+            Replaced = TRUE;
+            continue;
+        }
+        if (Status == STATUS_INVALID_IMAGE_WIN_16 && !Program->Launcher && !(Flags & CREATE_FORCEDOS))
+        {
+            if (!BasepCheckCode(Program, UserToken) || !BasepRunLauncher(Program, BasepImageError(Program, Status)))
                 return FALSE;
             Replaced = TRUE;
             continue;

@@ -112,6 +112,7 @@ option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_DMUSIC "Build native DirectMusic tests" ON)
 option(HOST_TEST_MSI "Build native installer database tests" ON)
+option(HOST_TEST_ISETUP "Build native setup launcher tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_EVENTSOUNDS "Build native event sound tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
@@ -785,6 +786,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSI)
     add_subdirectory(msi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_ISETUP)
+    add_subdirectory(isetup)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)

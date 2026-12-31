@@ -151,6 +151,7 @@ list(APPEND SOURCE
     CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
+    CreateProcessSetup16.c
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c

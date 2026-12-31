@@ -628,3 +628,10 @@ HKCR,"Wow6432Node\CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}\InProcServer32","
 HKCR,"Wow6432Node\CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}\InProcServer32","ThreadingModel",0x00000000,"Apartment"
 HKCR,"Wow6432Node\CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}\ProgID","",0x00000000,"DxDiag.DxDiagProvider.1"
 HKCR,"Wow6432Node\CLSID\{A65B8071-3BFE-4213-9A5B-491DA4461CA7}\VersionIndependentProgID","",0x00000000,"DxDiag.DxDiagProvider"
+
+; 32-bit programs that run in place of 16-bit installers
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\INSTALLSHIELD5","CommandLine",0x00000000,"-isw64""%m"" %c"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\INSTALLSHIELD5","InternalName",0x00000000,"*"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\INSTALLSHIELD5","MappedExeName",0x00020000,"%SystemRoot%\SysWOW64\InstallShield\setup.exe"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\INSTALLSHIELD5","ProductName",0x00000000,"InstallShield*"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\INSTALLSHIELD5","ProductVersion",0x00000000,"5*"

@@ -352,6 +352,9 @@ add_cd_file(FILE
 _wow64_get_target_file(powershell _wow64_powershell_file)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_powershell_file} DESTINATION libernt/SysWOW64/WindowsPowerShell/v1.0 FOR all)
 
+_wow64_get_target_file(isetup _wow64_isetup_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_isetup_file} DESTINATION libernt/SysWOW64/InstallShield FOR all)
+
 _wow64_get_target_file(iexplore _wow64_iexplore_file)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_iexplore_file} DESTINATION "Program Files (x86)/Internet Explorer" FOR all)
 

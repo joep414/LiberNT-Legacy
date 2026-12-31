@@ -86,6 +86,7 @@ list(APPEND SOURCE
     client/scale.c
     client/searchpath.c
     client/sessionpath.c
+    client/setup16.c
     client/startup.c
     client/systeminfo.c
     client/thread.c
