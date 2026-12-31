@@ -245,10 +245,16 @@ _KiSystemCallTrampoline@12:
     sub esp, ecx
     mov edi, esp
     shr ecx, 2
+
+PUBLIC _KiSystemCallCopyArguments
+_KiSystemCallCopyArguments:
     rep movsd
 
     call eax
 
+PUBLIC _KiSystemCallCopyFault
+_KiSystemCallCopyFault:
+    lea esp, [ebp - 8]
     pop edi
     pop esi
     leave

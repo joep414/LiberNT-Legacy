@@ -127,7 +127,7 @@ endforeach()
 # A component's own include directories and definitions, without those every target of the build shares (the SDK,
 # its C library and exception support) and those the host cannot honour (the sanitizer, native SEH, its architecture)
 set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ucrt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$|/include/c[+][+](/|$)")
-set(HOSTWDK_UNSUPPORTED_DEFINES "^(KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_M_AMD64|_AMD64_|__aarch64__|__arm64__|_M_ARM64|_ARM64_|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
+set(HOSTWDK_UNSUPPORTED_DEFINES "^(_X86_|_M_IX86|__i386__|i386|_USE_32BIT_TIME_T|KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_M_AMD64|_AMD64_|__aarch64__|__arm64__|_M_ARM64|_ARM64_|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
 
 # hostwdk_flags(<target> [<arch>])
 function(hostwdk_flags TARGET)

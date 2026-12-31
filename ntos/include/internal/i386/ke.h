@@ -197,7 +197,16 @@ FORCEINLINE
 PKTRAP_FRAME
 KiGetLinkedTrapFrame(PKTRAP_FRAME TrapFrame)
 {
-    return (PKTRAP_FRAME)TrapFrame->Edx;
+    return (PKTRAP_FRAME)TrapFrame->DbgArgPointer;
+}
+
+FORCEINLINE
+VOID
+KiLinkTrapFrame(
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_opt_ PKTRAP_FRAME Previous)
+{
+    TrapFrame->DbgArgPointer = (ULONG_PTR)Previous;
 }
 
 typedef struct _KI_SERVICE_EXCEPTION_STATE

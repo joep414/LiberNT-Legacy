@@ -17,6 +17,8 @@ VOID __cdecl KiFastCallEntryWithSingleStep(VOID);
 extern PVOID KeUserPopEntrySListFault;
 extern PVOID KeUserPopEntrySListResume;
 extern PVOID FrRestore;
+extern CHAR KiSystemCallCopyArguments[];
+extern CHAR KiSystemCallCopyFault[];
 VOID FASTCALL Ke386LoadFpuState(IN PFX_SAVE_AREA SaveArea);
 
 UCHAR KiTrapPrefixTable[] =
@@ -1318,6 +1320,21 @@ KiCheckForSListFault(
     return FALSE;
 }
 
+static
+BOOLEAN
+KiRecoverSystemCallCopy(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    if (KiUserTrap(TrapFrame) || (TrapFrame->EFlags & EFLAGS_V86_MASK)) return FALSE;
+    if (TrapFrame->Eip != (ULONG_PTR)KiSystemCallCopyArguments) return FALSE;
+    if (KeGetPreviousMode() == KernelMode) return FALSE;
+    if (MI_IS_WRITE_ACCESS(TrapFrame->ErrCode)) return FALSE;
+
+    TrapFrame->Eip = (ULONG_PTR)KiSystemCallCopyFault;
+    TrapFrame->Eax = STATUS_ACCESS_VIOLATION;
+    return TRUE;
+}
+
 DECLSPEC_NORETURN
 VOID
 FASTCALL
@@ -1382,6 +1399,8 @@ KiTrap0EHandler(
                          TrapFrame->Eip,
                          TrapFrame);
     }
+
+    if (KiRecoverSystemCallCopy(TrapFrame)) KiEoiHelper(TrapFrame);
 
     if (KiVdmTrap(TrapFrame))
     {
@@ -1684,7 +1703,9 @@ KiSystemServiceHandler(
     /* Set debug header */
     KiFillTrapFrameDebug(TrapFrame);
 
-    TrapFrame->Edx = (ULONG_PTR)Thread->TrapFrame;
+    KiLinkTrapFrame(TrapFrame, Thread->TrapFrame);
+    TrapFrame->Ecx = 0;
+    TrapFrame->Edx = 0;
 
     TrapFrame->ErrCode = 0;
 
@@ -1751,6 +1772,11 @@ KiSystemServiceDispatch(
         }
         _SEH2_END;
     }
+    else
+    {
+        Status = STATUS_ACCESS_VIOLATION;
+        goto ExitCall;
+    }
 
     DescriptorTable = (PVOID)((ULONG_PTR)Thread->ServiceTable + Offset);
 
@@ -1799,7 +1825,7 @@ KiSystemServiceDispatch(
     KiExitSystemCallDebugChecks(Id, TrapFrame);
 
 ExitCall:
-    Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->Edx;
+    Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
 
     KiServiceExit(TrapFrame, Status);
 }
@@ -1814,7 +1840,7 @@ KiGuiConversionFailure(
 
     ASSERT(Thread->TrapFrame == TrapFrame);
 
-    Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->Edx;
+    Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
 
     KiServiceExit(TrapFrame, KiGetGuiServiceFailureStatus(TrapFrame->Eax & SERVICE_NUMBER_MASK));
 }

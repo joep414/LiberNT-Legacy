@@ -430,7 +430,10 @@ _\Name\()SegmentsEnd:
 
         and byte ptr [esp - OffsetEsp + KTRAP_FRAME_EFLAGS + 1], NOT (EFLAGS_INTERRUPT_MASK / HEX(100))
 
+    elseif (Flags AND KI_EXIT_IRET)
 
+        mov edx, [esp - OffsetEsp + KTRAP_FRAME_EIP]
+        mov ecx, [esp - OffsetEsp + KTRAP_FRAME_ESP]
 
     endif
 

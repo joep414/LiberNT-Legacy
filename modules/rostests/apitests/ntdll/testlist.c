@@ -119,6 +119,8 @@ extern void func_NtCompareTokens(void);
 extern void func_Code16(void);
 extern void func_LdtEntries(void);
 extern void func_SegmentFaults(void);
+extern void func_SystemCallArguments(void);
+extern void func_SystemCallContext(void);
 #endif
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_NtContinue(void);
@@ -604,6 +606,8 @@ const struct test winetest_testlist[] =
     { "Code16",                         func_Code16 },
     { "LdtEntries",                     func_LdtEntries },
     { "SegmentFaults",                  func_SegmentFaults },
+    { "SystemCallArguments",            func_SystemCallArguments },
+    { "SystemCallContext",              func_SystemCallContext },
 #endif
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "NtContinue",                     func_NtContinue },

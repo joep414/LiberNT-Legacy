@@ -383,6 +383,55 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_i386_trap_exit PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.i386_trap_exit COMMAND ke_i386_trap_exit)
 
+    include(CheckCSourceRuns)
+    set(CMAKE_REQUIRED_FLAGS "-m32 -static -nostdlib -fno-pie")
+    set(CMAKE_REQUIRED_LINK_OPTIONS -no-pie)
+    check_c_source_runs("void _start(void) { for (;;) __asm__(\"int \$0x80\" : : \"a\"(1), \"b\"(0)); }" HOST_RUNS_BARE_M32)
+    unset(CMAKE_REQUIRED_FLAGS)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(HOST_RUNS_BARE_M32)
+        enable_language(ASM)
+        set(_macros ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/i386/asmmacro.S)
+        set(_trap ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/trap.s)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_macros} ${_trap})
+        file(READ ${_macros} _text)
+        string(FIND "${_text}" "#define KI_RESTORE_EAX " _start)
+        string(SUBSTRING "${_text}" ${_start} -1 _exit_macro)
+        file(READ ${_trap} _text)
+        string(REGEX MATCH "KiTrapExitStub KiSystemCallTrapReturn,[^\n]*\n" _exit_stub "${_text}")
+        string(FIND "${_text}" "PUBLIC _KiSystemCallTrampoline@12" _start)
+        string(SUBSTRING "${_text}" ${_start} -1 _trampoline)
+        string(REGEX REPLACE "\nEND[ \t\r\n]*$" "\n" _trampoline "${_trampoline}")
+        foreach(_part _exit_macro _trampoline)
+            string(REPLACE "@\\Name\\()@4" "_\\Name" ${_part} "${${_part}}")
+            string(REGEX REPLACE "@[0-9]+" "" ${_part} "${${_part}}")
+        endforeach()
+        configure_file(i386_system_call_host.S.in i386_system_call_host.S @ONLY)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/traphdlr.c
+            BLOCKS "extern CHAR KiSystemCallCopyArguments" "extern CHAR KiSystemCallCopyFault"
+            FUNCTIONS KiRecoverSystemCallCopy KiSystemServiceDispatch KiSystemServiceHandler KiGuiConversionFailure)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_link.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/i386/ke.h
+            BLOCKS "typedef struct _KI_SERVICE_EXCEPTION_STATE" "} KI_SERVICE_EXCEPTION_STATE"
+            FUNCTIONS KiGetLinkedTrapFrame KiLinkTrapFrame KiLeaveServiceException)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_context.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/exp.c
+            FUNCTIONS KiUpdateDr7 KiRecordDr7 KiEspFromTrapFrame KiEspToTrapFrame KiSsFromTrapFrame KiSsToTrapFrame
+                      KeContextToTrapFrame KeTrapFrameToContext)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_context_type.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/xdk/x86/ke.h
+            BLOCKS "typedef struct _FLOATING_SAVE_AREA" "} FLOATING_SAVE_AREA" "typedef struct _CONTEXT {" "} CONTEXT")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_fx_type.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ndk/i386/ketypes.h
+            BLOCKS "typedef struct _FNSAVE_FORMAT" "} FX_SAVE_AREA")
+        add_executable(ke_i386_system_call t_i386_system_call.c ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_host.S
+            ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_code.h ${CMAKE_CURRENT_BINARY_DIR}/i386_trap_exit_frame.h
+            ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_link.h ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_context.h
+            ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_context_type.h ${CMAKE_CURRENT_BINARY_DIR}/i386_system_call_fx_type.h)
+        target_compile_definitions(ke_i386_system_call PRIVATE $<$<COMPILE_LANGUAGE:ASM>:_M_IX86>)
+        target_compile_options(ke_i386_system_call PRIVATE -m32 -g -fno-pie $<$<COMPILE_LANGUAGE:C>:-std=gnu11>
+            $<$<COMPILE_LANGUAGE:C>:-O1> $<$<COMPILE_LANGUAGE:C>:-Wall> $<$<COMPILE_LANGUAGE:C>:-Wno-unused-function>
+            $<$<COMPILE_LANGUAGE:C>:-ffreestanding> $<$<COMPILE_LANGUAGE:C>:-fno-stack-protector> $<$<COMPILE_LANGUAGE:C>:-mgeneral-regs-only>)
+        target_link_options(ke_i386_system_call PRIVATE -m32 -static -nostdlib -no-pie)
+        target_include_directories(ke_i386_system_call PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/asm)
+        add_test(NAME ke.i386_system_call COMMAND ke_i386_system_call)
+    endif()
 endif()
 
 
