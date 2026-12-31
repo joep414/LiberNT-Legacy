@@ -38,6 +38,10 @@
 
 DEFINE_GUID(_MF_TOPONODE_IMFActivate, 0x33706f4a, 0x309a, 0x49be, 0xa8, 0xdd, 0xe7, 0xc0, 0x87, 0x5e, 0xb6, 0x79);
 
+#ifdef __LIBERNT__
+#include "../mfplat/marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 enum session_command
@@ -87,6 +91,9 @@ struct queued_topology
     struct list entry;
     IMFTopology *topology;
     MF_TOPOSTATUS status;
+#ifdef __LIBERNT__
+    BOOL set_sink_types;
+#endif
 };
 
 enum session_state
@@ -133,6 +140,9 @@ enum object_state
 enum media_source_flags
 {
     SOURCE_FLAG_END_OF_PRESENTATION = 0x1,
+#ifdef __LIBERNT__
+    SOURCE_FLAG_END_OF_SEGMENT = 0x2,
+#endif
 };
 
 struct media_source
@@ -178,6 +188,16 @@ struct transform_stream
     BOOL samples_independent;
     BOOL draining;
 };
+
+#ifdef __LIBERNT__
+struct tee_output
+{
+    struct transform_stream stream;
+    BOOL connected;
+    BOOL discardable;
+    BOOL ended;
+};
+#endif
 
 enum topo_node_flags
 {
@@ -233,6 +253,17 @@ struct topo_node
             BOOL async;
             IMFMediaEventGenerator *event_source;
         } transform;
+#ifdef __LIBERNT__
+        struct
+        {
+            struct tee_output *outputs;
+            unsigned int output_count;
+            /* A sample was asked for upstream and did not arrive yet. */
+            BOOL requested;
+            BOOL ended;
+            BOOL busy;
+        } tee;
+#endif
     } u;
 };
 
@@ -246,6 +277,12 @@ enum presentation_flags
     SESSION_FLAG_RESTARTING = 0x40,
     SESSION_FLAG_PRESENTATION_ENDING = 0x80,
     SESSION_FLAG_SINKS_SUBSCRIBED = 0x100,
+#ifdef __LIBERNT__
+    /* Going on to another topology on our own; the application did not ask for a start. */
+    SESSION_FLAG_CONTINUING = 0x200,
+    /* The current topology was called off, the next one that is set takes its place. */
+    SESSION_FLAG_AWAITING_TOPOLOGY = 0x400,
+#endif
 };
 
 struct media_session
@@ -284,6 +321,12 @@ struct media_session
         float rate;
 
         BOOL thin_committed;
+#ifdef __LIBERNT__
+        /* Where in the awaited topology to start. */
+        MFTIME awaited_start;
+        /* Goes with the end markers that sinks get, those from before a seek do not count any more. */
+        UINT32 end_marker;
+#endif
     } presentation;
     struct list topologies;
     struct list removed_topologies;
@@ -619,7 +662,18 @@ static HRESULT session_submit_command(struct media_session *session, struct sess
     EnterCriticalSection(&session->cs);
     if (SUCCEEDED(hr = session_is_shut_down(session)))
     {
+#ifdef __LIBERNT__
+        /* Queueing another topology or changing the rate does not disturb the end of this one. After any
+         * other command that lets it go on, the end is reported again. */
+        if (op->command != SESSION_CMD_SET_TOPOLOGY && op->command != SESSION_CMD_SET_RATE)
+        {
+            session->presentation.flags &= ~SESSION_FLAG_PRESENTATION_ENDING;
+            if (session->presentation.topo_status == MF_TOPOSTATUS_ENDED)
+                session->presentation.topo_status = MF_TOPOSTATUS_STARTED_SOURCE;
+        }
+#else
         session->presentation.flags &= ~SESSION_FLAG_PRESENTATION_ENDING;
+#endif
         if (list_empty(&session->commands) && session->command_state == COMMAND_STATE_COMPLETE)
         {
             hr = MFPutWorkItem(MFASYNC_CALLBACK_QUEUE_STANDARD, &session->commands_callback, &op->IUnknown_iface);
@@ -759,7 +813,12 @@ static HRESULT session_bind_output_nodes(IMFTopology *topology)
     return hr;
 }
 
+#ifdef __LIBERNT__
+/* The sinks may be playing another topology. They only take their type when this one becomes the current one. */
+static HRESULT session_init_media_types(IMFTopology *topology, BOOL set_sinks)
+#else
 static HRESULT session_init_media_types(IMFTopology *topology)
+#endif
 {
     WORD node_count, i, j;
     IMFTopologyNode *node;
@@ -798,6 +857,11 @@ static HRESULT session_init_media_types(IMFTopology *topology)
 
             if (SUCCEEDED(hr = topology_node_get_type_handler(node, j, FALSE, &handler)))
             {
+#ifdef __LIBERNT__
+                if (!set_sinks)
+                    hr = IMFMediaTypeHandler_IsMediaTypeSupported(handler, type, NULL);
+                else
+#endif
                 hr = IMFMediaTypeHandler_SetCurrentMediaType(handler, type);
                 IMFMediaTypeHandler_Release(handler);
             }
@@ -933,6 +997,13 @@ static void release_topo_node(struct topo_node *node)
             if (node->u.transform.event_source)
                 IMFMediaEventGenerator_Release(node->u.transform.event_source);
             break;
+#ifdef __LIBERNT__
+        case MF_TOPOLOGY_TEE_NODE:
+            for (i = 0; i < node->u.tee.output_count; ++i)
+                transform_stream_drop_events(&node->u.tee.outputs[i].stream);
+            free(node->u.tee.outputs);
+            break;
+#endif
         case MF_TOPOLOGY_OUTPUT_NODE:
             if (node->u.sink.allocator)
                 IMFVideoSampleAllocator_Release(node->u.sink.allocator);
@@ -1068,6 +1139,89 @@ static void session_clear_removed_topologies(struct media_session *session)
     shut_down_sinks_release(&done);
 }
 
+#ifdef __LIBERNT__
+static HRESULT topology_get_output_sink(IMFTopology *topology, WORD index, IMFMediaSink **sink)
+{
+    IMFStreamSink *stream_sink;
+    IMFTopologyNode *node;
+    HRESULT hr;
+
+    *sink = NULL;
+
+    if (FAILED(hr = IMFTopology_GetNode(topology, index, &node)))
+        return hr;
+
+    if (topology_node_get_type(node) == MF_TOPOLOGY_OUTPUT_NODE
+            && SUCCEEDED(topology_node_get_object(node, &IID_IMFStreamSink, (void **)&stream_sink)))
+    {
+        IMFStreamSink_GetMediaSink(stream_sink, sink);
+        IMFStreamSink_Release(stream_sink);
+    }
+
+    IMFTopologyNode_Release(node);
+    return S_OK;
+}
+
+static BOOL topology_uses_sink(IMFTopology *topology, IMFMediaSink *sink)
+{
+    IMFMediaSink *other;
+    BOOL found = FALSE;
+    WORD i;
+
+    for (i = 0; !found && SUCCEEDED(topology_get_output_sink(topology, i, &other)); ++i)
+    {
+        found = other == sink;
+        if (other)
+            IMFMediaSink_Release(other);
+    }
+
+    return found;
+}
+
+static BOOL session_is_sharing_sinks(struct media_session *session, IMFTopology *topology)
+{
+    struct queued_topology *queued;
+    IMFMediaSink *sink;
+    BOOL shared = FALSE;
+    WORD i;
+
+    for (i = 0; !shared && SUCCEEDED(topology_get_output_sink(topology, i, &sink)); ++i)
+    {
+        if (!sink)
+            continue;
+
+        LIST_FOR_EACH_ENTRY(queued, &session->topologies, struct queued_topology, entry)
+        {
+            if ((shared = topology_uses_sink(queued->topology, sink)))
+                break;
+        }
+        IMFMediaSink_Release(sink);
+    }
+
+    return shared;
+}
+
+/* A topology that has been played, or never will be. Its sinks are not kept until the session
+ * shuts down, unless another queued topology uses them too. */
+static void session_retire_topology(struct media_session *session, struct queued_topology *queued)
+{
+    struct shut_down_sinks done = {0};
+
+    list_remove(&queued->entry);
+
+    if (session_is_sharing_sinks(session, queued->topology))
+    {
+        list_add_tail(&session->removed_topologies, &queued->entry);
+        return;
+    }
+
+    topology_shutdown(queued->topology, &done);
+    shut_down_sinks_release(&done);
+    IMFTopology_Release(queued->topology);
+    free(queued);
+}
+#endif
+
 static void session_clear_command_list(struct media_session *session)
 {
     struct session_op *op, *op2;
@@ -1174,6 +1328,7 @@ static void session_command_complete(struct media_session *session)
 
     session->command_state = COMMAND_STATE_COMPLETE;
 
+
     /* Submit next command. */
     if ((e = list_head(&session->commands)))
     {
@@ -1182,6 +1337,18 @@ static void session_command_complete(struct media_session *session)
         if (SUCCEEDED(hr)) session->command_state = COMMAND_STATE_SUBMITTED;
     }
 }
+
+#ifdef __LIBERNT__
+static BOOL session_update_presentation_end(struct media_session *session);
+
+/* For commands that let the presentation go on. It may have come to its end in the meantime. */
+static void session_command_complete_running(struct media_session *session)
+{
+    session->command_state = COMMAND_STATE_COMPLETE;
+    if (!session_update_presentation_end(session))
+        session_command_complete(session);
+}
+#endif
 
 static void session_command_complete_with_event(struct media_session *session, MediaEventType event,
         HRESULT status, const PROPVARIANT *param)
@@ -1235,10 +1402,19 @@ static void session_subscribe_sinks(struct media_session *session)
     session->presentation.flags |= SESSION_FLAG_SINKS_SUBSCRIBED;
 }
 
+#ifdef __LIBERNT__
+static void tee_node_flush(struct topo_node *node);
+#endif
+
 static void session_flush_transform_node(struct topo_node *node)
 {
     struct transform_stream *stream;
     UINT i;
+
+#ifdef __LIBERNT__
+    if (node->type == MF_TOPOLOGY_TEE_NODE)
+        tee_node_flush(node);
+#endif
 
     if (node->type == MF_TOPOLOGY_TRANSFORM_NODE)
     {
@@ -1361,6 +1537,23 @@ static void session_select_topo_streams(struct media_session *session)
 static void session_set_presentation_clock(struct media_session *session);
 static void session_query_sink_streams(struct media_session *session);
 
+#ifdef __LIBERNT__
+static BOOL session_is_current_segment(struct media_session *session, MFSequencerElementId id)
+{
+    struct topo_node *node;
+    UINT32 element_id;
+
+    LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
+    {
+        if (node->type == MF_TOPOLOGY_SOURCESTREAM_NODE
+                && SUCCEEDED(IMFTopologyNode_GetUINT32(node->node, &MF_TOPONODE_SEQUENCE_ELEMENTID, &element_id)))
+            return element_id == id;
+    }
+
+    return FALSE;
+}
+#endif
+
 static void session_start(struct media_session *session, const GUID *time_format, const PROPVARIANT *start_position)
 {
     struct media_source *source;
@@ -1370,6 +1563,29 @@ static void session_start(struct media_session *session, const GUID *time_format
     HRESULT hr;
     UINT i;
 
+#ifdef __LIBERNT__
+    PROPVARIANT offset;
+
+    if (IsEqualGUID(time_format, &MF_TIME_FORMAT_SEGMENT_OFFSET))
+    {
+        MFSequencerElementId id;
+
+        if (!sequencer_get_segment_offset(start_position, &id, &offset.hVal.QuadPart))
+        {
+            session_command_complete_with_event(session, MESessionStarted, MF_E_INVALIDREQUEST, NULL);
+            return;
+        }
+
+        /* Within the current segment this is an ordinary seek. */
+        if (session_is_current_segment(session, id))
+        {
+            offset.vt = VT_I8;
+            start_position = &offset;
+            time_format = &GUID_NULL;
+        }
+    }
+#endif
+
     keep_position = IsEqualGUID(time_format, &GUID_NULL) && start_position->vt == VT_EMPTY;
 
     /* No position change - nothing to do. */
@@ -1377,7 +1593,12 @@ static void session_start(struct media_session *session, const GUID *time_format
     {
         session_set_presentation_clock(session);
         session_query_sink_streams(session);
+#ifdef __LIBERNT__
+        IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MESessionStarted, &GUID_NULL, S_OK, NULL);
+        session_command_complete_running(session);
+#else
         session_command_complete_with_event(session, MESessionStarted, S_OK, NULL);
+#endif
         return;
     }
 
@@ -1446,7 +1667,13 @@ static void session_start(struct media_session *session, const GUID *time_format
 
             LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
             {
-                if (FAILED(hr = IMFMediaSource_Start(source->source, source->pd, &GUID_NULL, start_position)))
+                if (FAILED(hr = IMFMediaSource_Start(source->source, source->pd,
+#ifdef __LIBERNT__
+                        time_format,
+#else
+                        &GUID_NULL,
+#endif
+                        start_position)))
                 {
                     WARN("Failed to start media source %p, hr %#lx.\n", source->source, hr);
                     if (hr == MF_E_SHUTDOWN)
@@ -1454,6 +1681,12 @@ static void session_start(struct media_session *session, const GUID *time_format
                     return session_command_complete_with_event(session, MESessionStarted, hr, NULL);
                 }
             }
+
+#ifdef __LIBERNT__
+            /* After a pause, a transform that has been drained still holds the end of its stream. */
+            if (session->state == SESSION_STATE_PAUSED)
+                break;
+#endif
 
             LIST_FOR_EACH_ENTRY(topo_node, &session->presentation.nodes, struct topo_node, entry)
             {
@@ -1500,13 +1733,26 @@ static void session_set_started(struct media_session *session)
 
     session_set_caps(session, caps);
 
+#ifdef __LIBERNT__
+    if (session->presentation.flags & SESSION_FLAG_CONTINUING)
+    {
+        session->presentation.flags &= ~SESSION_FLAG_CONTINUING;
+        session_command_complete_running(session);
+        return;
+    }
+#endif
+
     if (SUCCEEDED(MFCreateMediaEvent(MESessionStarted, &GUID_NULL, S_OK, NULL, &event)))
     {
         IMFMediaEvent_SetUINT64(event, &MF_EVENT_PRESENTATION_TIME_OFFSET, 0);
         IMFMediaEventQueue_QueueEvent(session->event_queue, event);
         IMFMediaEvent_Release(event);
     }
+#ifdef __LIBERNT__
+    session_command_complete_running(session);
+#else
     session_command_complete(session);
+#endif
 }
 
 static void session_set_paused(struct media_session *session, HRESULT status)
@@ -1564,11 +1810,22 @@ static void session_clear_end_of_presentation(struct media_session *session)
     LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
     {
         source->flags &= ~SOURCE_FLAG_END_OF_PRESENTATION;
+#ifdef __LIBERNT__
+        source->flags &= ~SOURCE_FLAG_END_OF_SEGMENT;
+#endif
     }
     LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
     {
         node->flags &= ~TOPO_NODE_END_OF_STREAM;
     }
+#ifdef __LIBERNT__
+    session->presentation.end_marker++;
+}
+
+static void session_reset_presentation(struct media_session *session)
+{
+    session_clear_end_of_presentation(session);
+#endif
     session->presentation.topo_status = MF_TOPOSTATUS_READY;
 }
 
@@ -1585,7 +1842,11 @@ static void session_set_stopped(struct media_session *session, MediaEventType ev
         IMFMediaEventQueue_QueueEvent(session->event_queue, event);
         IMFMediaEvent_Release(event);
     }
+#ifdef __LIBERNT__
+    session_reset_presentation(session);
+#else
     session_clear_end_of_presentation(session);
+#endif
     session_command_complete(session);
 }
 
@@ -1870,7 +2131,13 @@ static void session_set_rate(struct media_session *session, BOOL thin, float rat
 
     param.vt = VT_R4;
     param.fltVal = rate;
+#ifdef __LIBERNT__
+    IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MESessionRateChanged, &GUID_NULL, hr,
+            SUCCEEDED(hr) ? &param : NULL);
+    session_command_complete_running(session);
+#else
     session_command_complete_with_event(session, MESessionRateChanged, hr, SUCCEEDED(hr) ? &param : NULL);
+#endif
 }
 
 static void session_complete_rate_change(struct media_session *session)
@@ -1894,7 +2161,11 @@ static void session_complete_rate_change(struct media_session *session)
 
     IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MESessionRateChanged, &GUID_NULL, hr,
             SUCCEEDED(hr) ? &param : NULL);
+#ifdef __LIBERNT__
+    session_command_complete_running(session);
+#else
     session_command_complete(session);
+#endif
 }
 
 static struct media_source *session_get_media_source(struct media_session *session, IMFMediaSource *source)
@@ -2161,6 +2432,10 @@ static const IMFVideoSampleAllocatorNotifyVtbl node_sample_allocator_cb_vtbl =
     node_sample_allocator_cb_NotifyRelease,
 };
 
+#ifdef __LIBERNT__
+static HRESULT session_set_tee_outputs(struct topo_node *node);
+#endif
+
 static HRESULT session_append_node(struct media_session *session, IMFTopologyNode *node)
 {
     struct topo_node *topo_node;
@@ -2267,7 +2542,11 @@ static HRESULT session_append_node(struct media_session *session, IMFTopologyNod
 
             break;
         case MF_TOPOLOGY_TEE_NODE:
+#ifdef __LIBERNT__
+            hr = session_set_tee_outputs(topo_node);
+#else
             FIXME("Unsupported node type %d.\n", topo_node->type);
+#endif
 
             break;
         default:
@@ -2396,9 +2675,117 @@ static HRESULT session_set_current_topology(struct media_session *session, IMFTo
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static struct queued_topology *session_get_current_queued_topology(struct media_session *session)
+{
+    struct list *head = list_head(&session->topologies);
+
+    return head ? LIST_ENTRY(head, struct queued_topology, entry) : NULL;
+}
+
+static void session_queue_flagged_event(struct media_session *session, MediaEventType type, const GUID *flag)
+{
+    IMFMediaEvent *event;
+
+    if (FAILED(MFCreateMediaEvent(type, &GUID_NULL, S_OK, NULL, &event)))
+        return;
+
+    IMFMediaEvent_SetUINT32(event, flag, 1);
+    if (type == MESessionStarted)
+        IMFMediaEvent_SetUINT64(event, &MF_EVENT_PRESENTATION_TIME_OFFSET, 0);
+    IMFMediaEventQueue_QueueEvent(session->event_queue, event);
+    IMFMediaEvent_Release(event);
+}
+
+/* Play the topology at the head of the queue, as part of the start that is already under way. */
+static void session_continue_with_topology(struct media_session *session, MFTIME position)
+{
+    struct queued_topology *queued = session_get_current_queued_topology(session);
+    PROPVARIANT start, value;
+    IMFMediaEvent *event;
+    HRESULT hr;
+
+    TRACE("session %p, topology %p.\n", session, queued->topology);
+
+    if (!queued->set_sink_types || SUCCEEDED(hr = session_init_media_types(queued->topology, TRUE)))
+        hr = session_set_current_topology(session, queued->topology);
+    queued->set_sink_types = FALSE;
+
+    value.vt = VT_UNKNOWN;
+    value.punkVal = (IUnknown *)queued->topology;
+    if (SUCCEEDED(MFCreateMediaEvent(MESessionTopologyStatus, &GUID_NULL, S_OK, &value, &event)))
+    {
+        IMFMediaEvent_SetUINT32(event, &MF_EVENT_TOPOLOGY_STATUS, MF_TOPOSTATUS_SINK_SWITCHED);
+        IMFMediaEventQueue_QueueEvent(session->event_queue, event);
+        IMFMediaEvent_Release(event);
+    }
+
+    session_set_topo_status(session, hr, MF_TOPOSTATUS_READY);
+    if (session->quality_manager)
+        IMFQualityManager_NotifyTopology(session->quality_manager, queued->topology);
+
+    session->state = SESSION_STATE_STOPPED;
+    session->presentation.flags |= SESSION_FLAG_CONTINUING;
+
+    start.vt = position ? VT_I8 : VT_EMPTY;
+    start.hVal.QuadPart = position;
+    session_start(session, &GUID_NULL, &start);
+}
+
+static BOOL session_nodes_is_mask_set(struct media_session *session, MF_TOPOLOGY_TYPE node_type, unsigned int flags);
+
+/* The current topology has been played to its end. */
+static BOOL session_play_next_topology(struct media_session *session)
+{
+    struct queued_topology *current = session_get_current_queued_topology(session);
+
+    if (!current || !list_next(&session->topologies, &current->entry))
+        return FALSE;
+
+    session_clear_presentation(session);
+    session_retire_topology(session, current);
+    session_continue_with_topology(session, 0);
+
+    return TRUE;
+}
+
+/* The source gave up the topology that was being started, to play another one instead. It has
+ * announced that one, and the application is about to set it. */
+static void session_cancel_topology(struct media_session *session)
+{
+    struct queued_topology *queued;
+    MFSequencerElementId id;
+    MFTIME position = 0;
+
+    sequencer_get_segment_offset(&session->presentation.start_position, &id, &position);
+
+    session_queue_flagged_event(session, MESessionStarted, &MF_EVENT_SOURCE_FAKE_START);
+    session_queue_flagged_event(session, MEEndOfPresentationSegment, &MF_EVENT_SOURCE_TOPOLOGY_CANCELED);
+    session_set_topo_status(session, S_OK, MF_TOPOSTATUS_ENDED);
+
+    IMFPresentationClock_Stop(session->clock);
+    session_clear_presentation(session);
+
+    /* What had been queued before was to follow the canceled one. */
+    while ((queued = session_get_current_queued_topology(session)))
+        session_retire_topology(session, queued);
+
+    session->state = SESSION_STATE_STOPPED;
+    session->presentation.flags |= SESSION_FLAG_AWAITING_TOPOLOGY;
+    session->presentation.awaited_start = position;
+    session_command_complete(session);
+}
+
+/* Returns TRUE if this has started a topology, which completes the command later. */
+static BOOL session_set_topology(struct media_session *session, DWORD flags, IMFTopology *topology)
+#else
 static void session_set_topology(struct media_session *session, DWORD flags, IMFTopology *topology)
+#endif
 {
     IMFTopology *resolved_topology = NULL;
+#ifdef __LIBERNT__
+    BOOL set_sink_types = FALSE;
+#endif
     HRESULT hr = S_OK;
 
     /* Resolve unless claimed to be full. */
@@ -2410,8 +2797,15 @@ static void session_set_topology(struct media_session *session, DWORD flags, IMF
 
             if (SUCCEEDED(hr))
                 hr = IMFTopoLoader_Load(session->topo_loader, topology, &resolved_topology, NULL /* FIXME? */);
+#ifdef __LIBERNT__
+            set_sink_types = session->presentation.topo_status != MF_TOPOSTATUS_INVALID
+                    && !(flags & MFSESSION_SETTOPOLOGY_IMMEDIATE);
+            if (SUCCEEDED(hr))
+                hr = session_init_media_types(resolved_topology, !set_sink_types);
+#else
             if (SUCCEEDED(hr))
                 hr = session_init_media_types(resolved_topology);
+#endif
 
             if (SUCCEEDED(hr))
                 topology = resolved_topology;
@@ -2425,6 +2819,15 @@ static void session_set_topology(struct media_session *session, DWORD flags, IMF
         if ((topology && topology == session->presentation.current_topology) || !topology)
         {
             /* FIXME: stop current topology, queue next one. */
+#ifdef __LIBERNT__
+            struct queued_topology *current = session_get_current_queued_topology(session);
+
+            if (current && session->presentation.topo_status != MF_TOPOSTATUS_INVALID)
+            {
+                list_remove(&current->entry);
+                list_add_tail(&session->removed_topologies, &current->entry);
+            }
+#endif
             session_clear_presentation(session);
         }
         else
@@ -2448,10 +2851,24 @@ static void session_set_topology(struct media_session *session, DWORD flags, IMF
         if ((queued_topology = calloc(1, sizeof(*queued_topology))))
         {
             queued_topology->topology = topology;
+#ifdef __LIBERNT__
+            queued_topology->set_sink_types = set_sink_types;
+#endif
             IMFTopology_AddRef(queued_topology->topology);
 
             list_add_tail(&session->topologies, &queued_topology->entry);
         }
+
+#ifdef __LIBERNT__
+        if (session->presentation.flags & SESSION_FLAG_AWAITING_TOPOLOGY && queued_topology)
+        {
+            session->presentation.flags &= ~SESSION_FLAG_AWAITING_TOPOLOGY;
+            session_continue_with_topology(session, session->presentation.awaited_start);
+            if (resolved_topology)
+                IMFTopology_Release(resolved_topology);
+            return TRUE;
+        }
+#endif
 
         if (session->presentation.topo_status == MF_TOPOSTATUS_INVALID)
         {
@@ -2464,6 +2881,10 @@ static void session_set_topology(struct media_session *session, DWORD flags, IMF
 
     if (resolved_topology)
         IMFTopology_Release(resolved_topology);
+#ifdef __LIBERNT__
+
+    return FALSE;
+#endif
 }
 
 static HRESULT WINAPI mfsession_QueryInterface(IMFMediaSession *iface, REFIID riid, void **out)
@@ -2471,6 +2892,11 @@ static HRESULT WINAPI mfsession_QueryInterface(IMFMediaSession *iface, REFIID ri
     struct media_session *session = impl_from_IMFMediaSession(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     *out = NULL;
 
@@ -3122,8 +3548,15 @@ static HRESULT WINAPI session_commands_callback_Invoke(IMFAsyncCallback *iface, 
             break;
         case SESSION_CMD_SET_TOPOLOGY:
             session->presentation.flags &= ~SESSION_FLAG_SOURCE_SHUTDOWN;
+#ifdef __LIBERNT__
+            if (session_set_topology(session, op->set_topology.flags, op->set_topology.topology))
+                break;
+
+            session_command_complete_running(session);
+#else
             session_set_topology(session, op->set_topology.flags, op->set_topology.topology);
             session_command_complete(session);
+#endif
             break;
         case SESSION_CMD_START:
             if (session->presentation.flags & SESSION_FLAG_SOURCE_SHUTDOWN)
@@ -3634,6 +4067,9 @@ static void session_set_source_object_state(struct media_session *session, IUnkn
             session->state = SESSION_STATE_STOPPED;
             session->command_state = COMMAND_STATE_STARTING_SOURCES;
             session->presentation.flags |= SESSION_FLAG_RESTARTING;
+#ifdef __LIBERNT__
+            session_clear_end_of_presentation(session);
+#endif
             session_flush_transforms(session);
 
             /* Start sources */
@@ -3661,6 +4097,13 @@ static void session_set_source_object_state(struct media_session *session, IUnkn
 
             session_flush_nodes(session);
             session_set_caps(session, session->caps & ~MFSESSIONCAP_PAUSE);
+#ifdef __LIBERNT__
+            /* Only a sequence goes on by itself. After any other end a queued topology stays where it is. */
+            if (session->presentation.flags & SESSION_FLAG_PRESENTATION_ENDING
+                    && session_nodes_is_mask_set(session, MF_TOPOLOGY_MAX, SOURCE_FLAG_END_OF_SEGMENT)
+                    && session_play_next_topology(session))
+                break;
+#endif
             if (session->presentation.flags & SESSION_FLAG_PRESENTATION_ENDING)
                 session_set_stopped(session, MESessionEnded, S_OK);
             else
@@ -4230,6 +4673,13 @@ static HRESULT transform_node_handle_format_change(struct media_session *session
     return transform_stream_update_input_type(topo_node, input, media_type);
 }
 
+#ifdef __LIBERNT__
+static HRESULT transform_stream_handle_event(struct media_session *session, struct transform_stream *stream,
+        struct topo_node *topo_node, unsigned int input, IMFMediaEvent *event);
+
+#include "session_tee.h"
+#endif
+
 static HRESULT session_handle_format_change(struct media_session *session, struct topo_node *topo_node,
         UINT input, IMFMediaType *media_type)
 {
@@ -4259,6 +4709,11 @@ static HRESULT session_handle_format_change(struct media_session *session, struc
         case MF_TOPOLOGY_TRANSFORM_NODE:
             return transform_node_handle_format_change(session, topo_node, input, media_type);
 
+#ifdef __LIBERNT__
+        case MF_TOPOLOGY_TEE_NODE:
+            return tee_node_handle_format_change(session, topo_node, media_type);
+
+#endif
         default:
             FIXME("Unhandled downstream node type %d.\n", topo_node->type);
             return E_NOTIMPL;
@@ -4401,11 +4856,24 @@ static void session_deliver_sample_to_node(struct media_session *session, struct
                         IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MEError, &GUID_NULL, hr, NULL);
                     }
                 }
+#ifdef __LIBERNT__
+                else
+                {
+                    PROPVARIANT context;
+
+                    context.vt = VT_UI4;
+                    context.ulVal = session->presentation.end_marker;
+                    if (FAILED(hr = IMFStreamSink_PlaceMarker(topo_node->object.sink_stream, MFSTREAMSINK_MARKER_ENDOFSEGMENT,
+                            NULL, &context)))
+                        WARN("Failed to place sink marker, hr %#lx.\n", hr);
+                }
+#else
                 else if (FAILED(hr = IMFStreamSink_PlaceMarker(topo_node->object.sink_stream, MFSTREAMSINK_MARKER_ENDOFSEGMENT,
                         NULL, NULL)))
                 {
                     WARN("Failed to place sink marker, hr %#lx.\n", hr);
                 }
+#endif
             }
             break;
         case MF_TOPOLOGY_TRANSFORM_NODE:
@@ -4426,7 +4894,11 @@ static void session_deliver_sample_to_node(struct media_session *session, struct
             }
             break;
         case MF_TOPOLOGY_TEE_NODE:
+#ifdef __LIBERNT__
+            tee_node_push_sample(session, topo_node, sample);
+#else
             FIXME("Unhandled downstream node type %d.\n", topo_node->type);
+#endif
             break;
         default:
             ;
@@ -4495,7 +4967,11 @@ static HRESULT session_request_sample_from_node(struct media_session *session, s
             break;
         }
         case MF_TOPOLOGY_TEE_NODE:
+#ifdef __LIBERNT__
+            return tee_node_request_sample(session, topo_node, output);
+#else
             FIXME("Unhandled upstream node type %d.\n", topo_node->type);
+#endif
         default:
             hr = E_UNEXPECTED;
     }
@@ -4652,11 +5128,24 @@ static void session_raise_end_of_presentation(struct media_session *session)
     if (!session_nodes_is_mask_set(session, MF_TOPOLOGY_SOURCESTREAM_NODE, TOPO_NODE_END_OF_STREAM))
         return;
 
+#ifdef __LIBERNT__
+    if (session->presentation.flags & SESSION_FLAG_PRESENTATION_ENDING)
+        return;
+
+#endif
     if (session->command_state == COMMAND_STATE_COMPLETE)
     {
         if (session_nodes_is_mask_set(session, MF_TOPOLOGY_MAX, SOURCE_FLAG_END_OF_PRESENTATION))
         {
             session->presentation.flags |= SESSION_FLAG_PRESENTATION_ENDING;
+#ifdef __LIBERNT__
+            if (session_nodes_is_mask_set(session, MF_TOPOLOGY_MAX, SOURCE_FLAG_END_OF_SEGMENT))
+            {
+                IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MEEndOfPresentationSegment,
+                        &GUID_NULL, S_OK, NULL);
+                return;
+            }
+#endif
             IMFMediaEventQueue_QueueEventParamVar(session->event_queue, MEEndOfPresentation, &GUID_NULL, S_OK, NULL);
         }
     }
@@ -4674,8 +5163,27 @@ static void session_handle_end_of_stream(struct media_session *session, IMFMedia
 
     session_deliver_sample(session, stream, NULL);
 
+#ifdef __LIBERNT__
+    session_update_presentation_end(session);
+#else
     session_raise_end_of_presentation(session);
+#endif
 }
+
+#ifdef __LIBERNT__
+static void session_handle_end_of_presentation(struct media_session *session, IMFMediaSource *object);
+
+static void session_handle_end_of_segment(struct media_session *session, IMFMediaSource *object)
+{
+    struct media_source *source;
+
+    if ((source = session_get_media_source(session, object)))
+    {
+        source->flags |= SOURCE_FLAG_END_OF_SEGMENT;
+        session_handle_end_of_presentation(session, object);
+    }
+}
+#endif
 
 static void session_handle_end_of_presentation(struct media_session *session, IMFMediaSource *object)
 {
@@ -4688,7 +5196,11 @@ static void session_handle_end_of_presentation(struct media_session *session, IM
             if (!(source->flags & SOURCE_FLAG_END_OF_PRESENTATION))
             {
                 source->flags |= SOURCE_FLAG_END_OF_PRESENTATION;
+#ifdef __LIBERNT__
+                session_update_presentation_end(session);
+#else
                 session_raise_end_of_presentation(session);
+#endif
             }
 
             break;
@@ -4696,10 +5208,45 @@ static void session_handle_end_of_presentation(struct media_session *session, IM
     }
 }
 
+#ifdef __LIBERNT__
+/* The source reports its end and the sinks theirs, in any order and possibly while a command is under way, which
+ * finishes first. Returns TRUE if this was the last of it and the session is being stopped. */
+static BOOL session_update_presentation_end(struct media_session *session)
+{
+    HRESULT hr;
+
+    session_raise_end_of_presentation(session);
+
+    if (session->state != SESSION_STATE_STARTED || session->command_state != COMMAND_STATE_COMPLETE
+            || !list_empty(&session->commands)
+            || !session_nodes_is_mask_set(session, MF_TOPOLOGY_OUTPUT_NODE, TOPO_NODE_END_OF_STREAM))
+        return FALSE;
+
+    session_set_topo_status(session, S_OK, MF_TOPOSTATUS_ENDED);
+
+    if (!(session->presentation.flags & SESSION_FLAG_PRESENTATION_ENDING))
+        return FALSE;
+
+    session_set_caps(session, session->caps & ~MFSESSIONCAP_PAUSE);
+
+    IMFPresentationClock_GetTime(session->clock, &session->presentation.clock_stop_time);
+    if (SUCCEEDED(hr = IMFPresentationClock_Stop(session->clock)))
+        session->command_state = COMMAND_STATE_STOPPING_SINKS;
+    else
+        session_set_stopped(session, MESessionEnded, hr);
+
+    return TRUE;
+}
+
+static void session_sink_stream_marker(struct media_session *session, IMFStreamSink *stream_sink, const PROPVARIANT *context)
+#else
 static void session_sink_stream_marker(struct media_session *session, IMFStreamSink *stream_sink)
+#endif
 {
     struct topo_node *node;
+#ifndef __LIBERNT__
     HRESULT hr;
+#endif
 
     if (!(node = session_get_node_object(session, (IUnknown *)stream_sink, MF_TOPOLOGY_OUTPUT_NODE))
             || node->flags & TOPO_NODE_END_OF_STREAM)
@@ -4707,6 +5254,13 @@ static void session_sink_stream_marker(struct media_session *session, IMFStreamS
         return;
     }
 
+#ifdef __LIBERNT__
+    if (context->vt == VT_UI4 && context->ulVal != session->presentation.end_marker)
+        return;
+
+    node->flags |= TOPO_NODE_END_OF_STREAM;
+    session_update_presentation_end(session);
+#else
     node->flags |= TOPO_NODE_END_OF_STREAM;
 
     if (session->presentation.flags & SESSION_FLAG_PRESENTATION_ENDING &&
@@ -4721,6 +5275,7 @@ static void session_sink_stream_marker(struct media_session *session, IMFStreamS
         else
             session_set_stopped(session, MESessionEnded, hr);
     }
+#endif
 }
 
 static void session_sink_stream_scrub_complete(struct media_session *session, IMFStreamSink *stream_sink)
@@ -4759,6 +5314,25 @@ static struct topo_node *session_get_async_transform_node(const struct media_ses
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static BOOL session_is_current_object(struct media_session *session, IUnknown *object)
+{
+    struct topo_node *node;
+    BOOL found = FALSE;
+
+    EnterCriticalSection(&session->cs);
+    LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
+    {
+        if ((found = node->object.object == object || (node->type == MF_TOPOLOGY_TRANSFORM_NODE
+                && (IUnknown *)node->u.transform.event_source == object)))
+            break;
+    }
+    LeaveCriticalSection(&session->cs);
+
+    return found;
+}
+#endif
+
 static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     struct media_session *session = impl_from_events_callback_IMFAsyncCallback(iface);
@@ -4766,6 +5340,9 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
     IMFMediaEventGenerator *event_source;
     IMFMediaEvent *event = NULL;
     MediaEventType event_type;
+#ifdef __LIBERNT__
+    UINT32 canceled = 0;
+#endif
     IUnknown *object = NULL;
     IUnknown *state;
     IMFMediaSource *source;
@@ -4792,6 +5369,12 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
         {
             session_handle_source_shutdown(session);
         }
+#ifdef __LIBERNT__
+        else if (hr == MF_E_SHUTDOWN && !session_is_current_object(session, (IUnknown *)event_source))
+        {
+            TRACE("%p of an earlier topology was shut down.\n", event_source);
+        }
+#endif
         else
         {
             WARN("Failed to get event from %p, hr %#lx.\n", event_source, hr);
@@ -4828,6 +5411,17 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
         case MEStreamStopped:
 
             EnterCriticalSection(&session->cs);
+#ifdef __LIBERNT__
+            if (event_type == MESourceStarted
+                    && SUCCEEDED(IMFMediaEvent_GetUINT32(event, &MF_EVENT_SOURCE_TOPOLOGY_CANCELED, &canceled))
+                    && canceled)
+            {
+                if (session->command_state == COMMAND_STATE_STARTING_SOURCES
+                        && session_get_media_source(session, (IMFMediaSource *)event_source))
+                    session_cancel_topology(session);
+            }
+            else
+#endif
             session_set_source_object_state(session, (IUnknown *)event_source, event_type);
             LeaveCriticalSection(&session->cs);
 
@@ -4883,8 +5477,14 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
                 break;
             }
 
+#ifdef __LIBERNT__
+            /* The stream may belong to a source that the one in the topology stands in for. */
+            source = (IMFMediaSource *)event_source;
+            IMFMediaSource_AddRef(source);
+#else
             if (FAILED(hr = IMFMediaStream_GetMediaSource(stream, &source)))
                 break;
+#endif
 
             EnterCriticalSection(&session->cs);
             if (SUCCEEDED(hr = session_add_media_stream(session, source, stream)))
@@ -4907,7 +5507,11 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
         case MEStreamSinkMarker:
 
             EnterCriticalSection(&session->cs);
+#ifdef __LIBERNT__
+            session_sink_stream_marker(session, (IMFStreamSink *)event_source, &value);
+#else
             session_sink_stream_marker(session, (IMFStreamSink *)event_source);
+#endif
             LeaveCriticalSection(&session->cs);
 
             break;
@@ -4946,6 +5550,21 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
             LeaveCriticalSection(&session->cs);
 
             break;
+#ifdef __LIBERNT__
+        case MEEndOfPresentationSegment:
+
+            EnterCriticalSection(&session->cs);
+            session_handle_end_of_segment(session, (IMFMediaSource *)event_source);
+            LeaveCriticalSection(&session->cs);
+
+            break;
+        case MENewPresentation:
+        case MESequencerSourceTopologyUpdated:
+
+            IMFMediaEventQueue_QueueEvent(session->event_queue, event);
+
+            break;
+#endif
         case MEAudioSessionGroupingParamChanged:
         case MEAudioSessionIconChanged:
         case MEAudioSessionNameChanged:
@@ -5064,6 +5683,12 @@ failed:
         {
             session_handle_source_shutdown(session);
         }
+#ifdef __LIBERNT__
+        else if (hr == MF_E_SHUTDOWN && !session_is_current_object(session, (IUnknown *)event_source))
+        {
+            TRACE("%p of an earlier topology was shut down.\n", event_source);
+        }
+#endif
         else
         {
             WARN("Failed to re-subscribe, hr %#lx.\n", hr);

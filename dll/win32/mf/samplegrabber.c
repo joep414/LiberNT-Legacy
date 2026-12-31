@@ -797,6 +797,12 @@ static HRESULT WINAPI sample_grabber_stream_timer_callback_Invoke(IMFAsyncCallba
     struct scheduled_item *item, *item2;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    /* The clock stopped or went elsewhere, which also drops the items. */
+    if (IMFAsyncResult_GetStatus(result) == MF_E_TIMER_ORPHANED)
+        return S_OK;
+#endif
+
     EnterCriticalSection(&grabber->cs);
 
     LIST_FOR_EACH_ENTRY_SAFE(item, item2, &grabber->items, struct scheduled_item, entry)

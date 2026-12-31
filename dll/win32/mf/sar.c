@@ -2219,6 +2219,17 @@ static HRESULT WINAPI audio_renderer_stream_type_handler_SetCurrentMediaType(IMF
         return E_POINTER;
 
     EnterCriticalSection(&renderer->cs);
+#ifdef __LIBERNT__
+    /* Setting up the device again would drop what is queued and stop the sound. */
+    if (renderer->audio_client && renderer->current_media_type
+            && SUCCEEDED(IMFMediaType_Compare(renderer->current_media_type, (IMFAttributes *)media_type,
+            MF_ATTRIBUTES_MATCH_ALL_ITEMS, &compare_result)) && compare_result)
+    {
+        LeaveCriticalSection(&renderer->cs);
+        return S_OK;
+    }
+
+#endif
     if (SUCCEEDED(hr = check_media_type(media_type, renderer->media_type)))
     {
         if (renderer->current_media_type)

@@ -112,6 +112,104 @@ static void topology_node_transform_unlock_async(IMFTopologyNode *node)
     }
 }
 
+#ifdef __LIBERNT__
+/* Set on the nodes whose transform had its types before the topology was resolved. */
+static const GUID _MF_TOPONODE_HAS_TYPES = {0x3b0d3a0e, 0x6c5f, 0x4a5b, {0x9d, 0x21, 0x5e, 0x0c, 0x7f, 0x4b, 0x92, 0x16}};
+
+static BOOL topology_node_has_stream_type(IMFTopologyNode *node, BOOL output)
+{
+    IMFMediaTypeHandler *handler;
+    IMFMediaType *type;
+    HRESULT hr;
+
+    if (FAILED(topology_node_get_type_handler(node, 0, output, &handler)))
+        return FALSE;
+    if (SUCCEEDED(hr = IMFMediaTypeHandler_GetCurrentMediaType(handler, &type)))
+        IMFMediaType_Release(type);
+    IMFMediaTypeHandler_Release(handler);
+    return SUCCEEDED(hr);
+}
+
+/* An activation object may hand out a transform that is at work in the current topology, so its types stay as they are. */
+static BOOL topology_node_keeps_types(IMFTopologyNode *node)
+{
+    UINT32 value;
+
+    return SUCCEEDED(IMFTopologyNode_GetUINT32(node, &_MF_TOPONODE_HAS_TYPES, &value)) && value;
+}
+
+/* What one side leaves open does not matter. */
+static BOOL is_compatible_media_type(IMFMediaType *type, IMFMediaType *current)
+{
+    BOOL result;
+
+    return SUCCEEDED(IMFMediaType_Compare(current, (IMFAttributes *)type, MF_ATTRIBUTES_MATCH_INTERSECTION, &result))
+            && result;
+}
+
+static HRESULT topology_node_set_stream_type(IMFTopologyNode *node, IMFMediaTypeHandler *handler, IMFMediaType *type)
+{
+    IMFMediaType *current;
+    HRESULT hr;
+
+    if (!topology_node_keeps_types(node))
+        return IMFMediaTypeHandler_SetCurrentMediaType(handler, type);
+
+    if (FAILED(hr = IMFMediaTypeHandler_GetCurrentMediaType(handler, &current)))
+        return hr;
+    hr = is_compatible_media_type(type, current) ? S_OK : MF_E_INVALIDMEDIATYPE;
+    IMFMediaType_Release(current);
+    return hr;
+}
+
+/* A transform node may hold an activation object, or only the class id of the transform. The resolved node holds
+ * the transform itself, and keeps the class id. The node of the source topology is left as it is. */
+static HRESULT topology_node_create_transform(IMFTopologyNode *node)
+{
+    IMFTransform *transform = NULL;
+    IMFActivate *activate = NULL;
+    IUnknown *object;
+    GUID clsid;
+    HRESULT hr;
+
+    if (SUCCEEDED(IMFTopologyNode_GetObject(node, &object)))
+    {
+        if (SUCCEEDED(IUnknown_QueryInterface(object, &IID_IMFTransform, (void **)&transform)))
+        {
+            IMFTransform_Release(transform);
+            IUnknown_Release(object);
+            return S_OK;
+        }
+
+        hr = IUnknown_QueryInterface(object, &IID_IMFActivate, (void **)&activate);
+        IUnknown_Release(object);
+        /* An object of another kind is refused later, when the node is connected. */
+        if (FAILED(hr))
+            return S_OK;
+
+        hr = IMFActivate_ActivateObject(activate, &IID_IMFTransform, (void **)&transform);
+        IMFActivate_Release(activate);
+    }
+    else if (SUCCEEDED(IMFTopologyNode_GetGUID(node, &MF_TOPONODE_TRANSFORM_OBJECTID, &clsid)))
+        hr = CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&transform);
+    else
+        return S_OK;
+
+    if (FAILED(hr))
+    {
+        WARN("Failed to create the transform of node %p, hr %#lx.\n", node, hr);
+        return MF_E_TOPO_CODEC_NOT_FOUND;
+    }
+
+    hr = IMFTopologyNode_SetObject(node, (IUnknown *)transform);
+    IMFTransform_Release(transform);
+    if (SUCCEEDED(hr) && activate && topology_node_has_stream_type(node, FALSE)
+            && topology_node_has_stream_type(node, TRUE))
+        hr = IMFTopologyNode_SetUINT32(node, &_MF_TOPONODE_HAS_TYPES, TRUE);
+    return hr;
+}
+#endif
+
 static HRESULT topology_clone_node(IMFTopology *topology, IMFTopologyNode *node, IMFTopologyNode **clone)
 {
     HRESULT hr;
@@ -125,6 +223,10 @@ static HRESULT topology_clone_node(IMFTopology *topology, IMFTopologyNode *node,
         return hr;
 
     hr = IMFTopologyNode_CloneFrom(*clone, node);
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && topology_node_get_type(*clone) == MF_TOPOLOGY_TRANSFORM_NODE)
+        hr = topology_node_create_transform(*clone);
+#endif
     if (SUCCEEDED(hr))
     {
         /* unlock transforms now to enable querying of types */
@@ -214,11 +316,39 @@ static HRESULT topology_branch_create(IMFTopologyNode *source, DWORD source_stre
 static void topology_branch_destroy(struct topology_branch *branch)
 {
     IMFTopologyNode_Release(branch->up.node);
-    IMFMediaTypeHandler_Release(branch->up.handler);
     IMFTopologyNode_Release(branch->down.node);
+#ifdef __LIBERNT__
+    if (branch->up.handler)
+        IMFMediaTypeHandler_Release(branch->up.handler);
+    if (branch->down.handler)
+        IMFMediaTypeHandler_Release(branch->down.handler);
+#else
+    IMFMediaTypeHandler_Release(branch->up.handler);
     IMFMediaTypeHandler_Release(branch->down.handler);
+#endif
     free(branch);
 }
+
+#ifdef __LIBERNT__
+/* A branch of the source topology, which only names the nodes to connect. There are no type handlers, because a
+ * transform node may still hold an activation object or a class id there. Its clone holds the transform. */
+static HRESULT topology_branch_create_source(IMFTopologyNode *source, DWORD source_stream,
+        IMFTopologyNode *sink, DWORD sink_stream, struct topology_branch **out)
+{
+    struct topology_branch *branch;
+
+    if (!(branch = calloc(1, sizeof(*branch))))
+        return E_OUTOFMEMORY;
+
+    IMFTopologyNode_AddRef((branch->up.node = source));
+    branch->up.stream = source_stream;
+    IMFTopologyNode_AddRef((branch->down.node = sink));
+    branch->down.stream = sink_stream;
+
+    *out = branch;
+    return S_OK;
+}
+#endif
 
 static HRESULT topology_branch_create_indirect(struct topology_branch *branch,
         IMFTopologyNode *node, struct topology_branch **up, struct topology_branch **down)
@@ -252,7 +382,11 @@ static HRESULT topology_branch_create_for_output(IMFTopologyNode *node, DWORD st
         if (FAILED(hr))
             return hr;
     }
+#ifdef __LIBERNT__
+    hr = topology_branch_create_source(node, stream, down_node, down_stream, out);
+#else
     hr = topology_branch_create(node, stream, down_node, down_stream, out);
+#endif
     IMFTopologyNode_Release(down_node);
 
     return hr;
@@ -409,7 +543,11 @@ static void topology_branch_find_best_up_type(struct topology_branch *branch, IM
     HRESULT hr;
 
     /* actually set the down type to enforce some transform internal parameters like frame size on the enumerated types */
+#ifdef __LIBERNT__
+    if (FAILED(hr = topology_node_set_stream_type(branch->up.node, branch->up.handler, down_type)))
+#else
     if (FAILED(hr = IMFMediaTypeHandler_SetCurrentMediaType(branch->up.handler, down_type)))
+#endif
     {
         TRACE("down type %s not supported by upstream, hr %#lx\n", debugstr_media_type(down_type), hr);
         return;
@@ -470,18 +608,38 @@ static HRESULT topology_branch_find_best_type(struct topology_branch *branch, IM
     return *type ? S_OK : MF_E_INVALIDMEDIATYPE;
 }
 
+/* The type of these nodes is set as it comes from upstream. Tee nodes accept every type, transforms may refuse it. */
+static BOOL topology_node_takes_any_type(IMFTopologyNode *node)
+{
+    MF_TOPOLOGY_TYPE type = topology_node_get_type(node);
+
+#ifdef __LIBERNT__
+    if (type == MF_TOPOLOGY_TEE_NODE)
+        return TRUE;
+#endif
+    return type == MF_TOPOLOGY_TRANSFORM_NODE;
+}
+
 static HRESULT topology_branch_connect_with_type(IMFTopology *topology, struct topology_branch *branch, IMFMediaType *type)
 {
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = topology_node_set_stream_type(branch->up.node, branch->up.handler, type)))
+#else
     if (FAILED(hr = IMFMediaTypeHandler_SetCurrentMediaType(branch->up.handler, type)))
+#endif
     {
         WARN("Failed to set upstream node media type, hr %#lx\n", hr);
         return hr;
     }
 
-    if (topology_node_get_type(branch->down.node) == MF_TOPOLOGY_TRANSFORM_NODE
+    if (topology_node_takes_any_type(branch->down.node)
+#ifdef __LIBERNT__
+            ? FAILED(hr = topology_node_set_stream_type(branch->down.node, branch->down.handler, type))
+#else
             ? FAILED(hr = IMFMediaTypeHandler_SetCurrentMediaType(branch->down.handler, type))
+#endif
             : FAILED(hr = IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, type, NULL)))
     {
         WARN("Failed to set transform node media type, hr %#lx\n", hr);
@@ -634,6 +792,14 @@ HRESULT topology_node_init_media_type(IMFTopologyNode *node, DWORD stream, BOOL 
 
     if (SUCCEEDED(hr = topology_node_get_type_handler(node, stream, output, &handler)))
     {
+#ifdef __LIBERNT__
+        /* A type that is there already is not set again, the transform may be at work. */
+        if (SUCCEEDED(hr = IMFMediaTypeHandler_GetCurrentMediaType(handler, type)))
+        {
+            IMFMediaTypeHandler_Release(handler);
+            return hr;
+        }
+#endif
         if (SUCCEEDED(hr = get_first_supported_media_type(handler, type)))
             hr = IMFMediaTypeHandler_SetCurrentMediaType(handler, *type);
         IMFMediaTypeHandler_Release(handler);
@@ -641,6 +807,14 @@ HRESULT topology_node_init_media_type(IMFTopologyNode *node, DWORD stream, BOOL 
 
     return hr;
 }
+
+#ifdef __LIBERNT__
+static BOOL topology_branch_sink_accepts(struct topology_branch *branch, IMFMediaType *up_type)
+{
+    return topology_node_get_type(branch->down.node) == MF_TOPOLOGY_OUTPUT_NODE
+            && SUCCEEDED(IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, up_type, NULL));
+}
+#endif
 
 static HRESULT topology_branch_connect_direct(IMFTopology *topology, struct topology_branch *branch, IMFMediaType *up_type)
 {
@@ -651,8 +825,14 @@ static HRESULT topology_branch_connect_direct(IMFTopology *topology, struct topo
     TRACE("topology %p, branch %s, up_type %s.\n", topology, debugstr_topology_branch(branch),
             debugstr_media_type(up_type));
 
-    if (topology_node_get_type(branch->down.node) == MF_TOPOLOGY_TRANSFORM_NODE)
+    if (topology_node_takes_any_type(branch->down.node))
         return topology_branch_connect_with_type(topology, branch, up_type);
+
+#ifdef __LIBERNT__
+    /* The sink decides. Its current type only tells a converter what to deliver. */
+    if (topology_branch_sink_accepts(branch, up_type))
+        return topology_branch_connect_with_type(topology, branch, up_type);
+#endif
 
     if (SUCCEEDED(hr = IMFMediaTypeHandler_GetCurrentMediaType(branch->down.handler, &down_type)))
     {
@@ -722,6 +902,22 @@ static HRESULT topology_branch_connect_down(IMFTopology *topology, enum connect_
     return hr;
 }
 
+static HRESULT topology_branch_connect_up_type(IMFTopology *topology, enum connect_method method,
+        struct topology_branch *branch, IMFMediaType *upstream, IMFMediaType *up_type)
+{
+    HRESULT hr;
+
+#ifdef __LIBERNT__
+    /* A transform may refuse its own type once something was added to it, so a type that suits the sink stays as it is. */
+    if (upstream && (method & CONNECT_DIRECT) && topology_branch_sink_accepts(branch, up_type)
+            && SUCCEEDED(hr = topology_branch_connect_with_type(topology, branch, up_type)))
+        return hr;
+#endif
+    if (upstream && FAILED(hr = update_media_type_from_upstream(up_type, upstream)))
+        WARN("Failed to update type from upstream, hr %#lx\n", hr);
+    return topology_branch_connect_down(topology, method, branch, up_type);
+}
+
 static HRESULT topology_branch_foreach_up_types(IMFTopology *topology, enum connect_method method_mask,
         struct topology_branch *branch, IMFMediaType *upstream, BOOL force_enumerate)
 {
@@ -747,13 +943,15 @@ static HRESULT topology_branch_foreach_up_types(IMFTopology *topology, enum conn
             break;
     }
 
+#ifdef __LIBERNT__
+    if (topology_node_keeps_types(branch->up.node))
+        enumerate = force_enumerate = FALSE;
+#endif
     if (enumerate || force_enumerate)
     {
         for (UINT i = 0; SUCCEEDED(hr = media_type_handler_get_type(branch->up.handler, i, &up_type)); i++)
         {
-            if (upstream && FAILED(hr = update_media_type_from_upstream(up_type, upstream)))
-                WARN("Failed to update type from upstream, hr %#lx\n", hr);
-            hr = topology_branch_connect_down(topology, method_mask, branch, up_type);
+            hr = topology_branch_connect_up_type(topology, method_mask, branch, upstream, up_type);
             IMFMediaType_Release(up_type);
             if (SUCCEEDED(hr))
                 return hr;
@@ -764,9 +962,7 @@ static HRESULT topology_branch_foreach_up_types(IMFTopology *topology, enum conn
     if (SUCCEEDED(hr = media_type_handler_get_current(branch->up.handler, &up_type))
             || SUCCEEDED(hr = media_type_handler_get_type(branch->up.handler, 0, &up_type)))
     {
-        if (upstream && FAILED(hr = update_media_type_from_upstream(up_type, upstream)))
-            WARN("Failed to update type from upstream, hr %#lx\n", hr);
-        hr = topology_branch_connect_down(topology, method_mask, branch, up_type);
+        hr = topology_branch_connect_up_type(topology, method_mask, branch, upstream, up_type);
         IMFMediaType_Release(up_type);
         return hr;
     }
@@ -868,6 +1064,9 @@ static HRESULT topology_branch_connect_optional_chain(IMFTopology *topology, str
     return hr;
 }
 
+#ifdef __LIBERNT__
+#include "topology_resolve.h"
+#else
 static HRESULT topology_loader_resolve_node(IMFTopology *topology, IMFTopologyNode *node)
 {
     enum connect_method method_mask = connect_method_from_mf(MF_CONNECT_ALLOW_DECODER);
@@ -902,6 +1101,7 @@ static HRESULT topology_loader_resolve_node(IMFTopology *topology, IMFTopologyNo
     TRACE("returning %#lx\n", hr);
     return hr;
 }
+#endif
 
 static BOOL topology_node_get_object_attributes(IMFTopologyNode *node, IMFAttributes **attributes)
 {

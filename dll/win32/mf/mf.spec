@@ -1,7 +1,7 @@
 @ stub AppendPropVariant
 @ stub ConvertPropVariant
 @ stub CopyPropertyStore
-@ stub CreateNamedPropertyStore
+@ stdcall CreateNamedPropertyStore(ptr)
 @ stdcall -private DllCanUnloadNow()
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stdcall -private DllRegisterServer()
@@ -11,14 +11,14 @@
 @ stdcall MFCreateAC3MediaSink(ptr ptr ptr)
 @ stdcall MFCreateADTSMediaSink(ptr ptr ptr)
 @ stub MFCreateASFByteStreamPlugin
-@ stub MFCreateASFContentInfo
+@ stdcall MFCreateASFContentInfo(ptr)
 @ stub MFCreateASFIndexer
 @ stub MFCreateASFIndexerByteStream
 @ stub MFCreateASFMediaSink
-@ stub MFCreateASFMediaSinkActivate
+@ stdcall MFCreateASFMediaSinkActivate(wstr ptr ptr)
 @ stub MFCreateASFMultiplexer
-@ stub MFCreateASFProfile
-@ stub MFCreateASFProfileFromPresentationDescriptor
+@ stdcall MFCreateASFProfile(ptr)
+@ stdcall MFCreateASFProfileFromPresentationDescriptor(ptr ptr)
 @ stub MFCreateASFSplitter
 @ stub MFCreateASFStreamSelector
 @ stub MFCreateASFStreamingMediaSink
@@ -29,7 +29,7 @@
 @ stdcall MFCreateAudioRendererActivate(ptr)
 @ stub MFCreateByteCacheFile
 @ stub MFCreateCacheManager
-@ stub MFCreateCredentialCache
+@ stdcall MFCreateCredentialCache(ptr)
 @ stdcall MFCreateDeviceSource(ptr ptr)
 @ stub MFCreateDeviceSourceActivate
 @ stub MFCreateDrmNetNDSchemePlugin
@@ -44,14 +44,14 @@
 @ stub MFCreateMediaProcessor
 @ stdcall MFCreateMediaSession(ptr ptr)
 @ stub MFCreateNSCByteStreamPlugin
-@ stub MFCreateNetSchemePlugin
+@ stdcall MFCreateNetSchemePlugin(ptr ptr)
 @ stub MFCreatePMPHost
 @ stdcall MFCreatePMPMediaSession(long ptr ptr ptr)
 @ stub MFCreatePMPServer
 @ stdcall MFCreatePresentationClock(ptr)
 @ stub MFCreatePresentationDescriptorFromASFProfile
-@ stub MFCreateProxyLocator
-@ stub MFCreateRemoteDesktopPlugin
+@ stdcall MFCreateProxyLocator(wstr ptr ptr)
+@ stdcall MFCreateRemoteDesktopPlugin(ptr)
 @ stub MFCreateSAMIByteStreamPlugin
 @ stdcall MFCreateSampleCopierMFT(ptr)
 @ stdcall MFCreateSampleGrabberSinkActivate(ptr ptr ptr)
@@ -71,8 +71,8 @@
 @ stub MFCreateUrlmonSchemePlugin
 @ stdcall MFCreateVideoRenderer(ptr ptr)
 @ stdcall MFCreateVideoRendererActivate(long ptr)
-@ stub MFCreateWMAEncoderActivate
-@ stub MFCreateWMVEncoderActivate
+@ stdcall MFCreateWMAEncoderActivate(ptr ptr ptr)
+@ stdcall MFCreateWMVEncoderActivate(ptr ptr ptr)
 @ stdcall MFEnumDeviceSources(ptr ptr ptr)
 @ stub MFGetMultipleServiceProviders
 @ stdcall MFGetService(ptr ptr ptr ptr)

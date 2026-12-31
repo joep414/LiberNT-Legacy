@@ -33,6 +33,10 @@
 #include "mf_private.h"
 #include "intsafe.h"
 
+#ifdef __LIBERNT__
+#include "../mfplat/marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 static LONG next_node_id;
@@ -80,12 +84,14 @@ struct topology
     TOPOID id;
 };
 
+#ifndef __LIBERNT__ /* In sequencer.c. */
 struct seq_source
 {
     IMFSequencerSource IMFSequencerSource_iface;
     IMFMediaSourceTopologyProvider IMFMediaSourceTopologyProvider_iface;
     LONG refcount;
 };
+#endif
 
 static inline struct topology *impl_from_IMFTopology(IMFTopology *iface)
 {
@@ -112,6 +118,7 @@ static HRESULT topology_node_connect_output(struct topology_node *node, DWORD ou
 
 static struct topology *unsafe_impl_from_IMFTopology(IMFTopology *iface);
 
+#ifndef __LIBERNT__
 static struct seq_source *impl_from_IMFSequencerSource(IMFSequencerSource *iface)
 {
     return CONTAINING_RECORD(iface, struct seq_source, IMFSequencerSource_iface);
@@ -121,6 +128,7 @@ static struct seq_source *impl_from_IMFMediaSourceTopologyProvider(IMFMediaSourc
 {
     return CONTAINING_RECORD(iface, struct seq_source, IMFMediaSourceTopologyProvider_iface);
 }
+#endif
 
 static HRESULT topology_node_reserve_streams(struct node_streams *streams, DWORD index)
 {
@@ -144,6 +152,11 @@ static HRESULT WINAPI topology_QueryInterface(IMFTopology *iface, REFIID riid, v
     struct topology *topology = impl_from_IMFTopology(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFTopology) ||
             IsEqualIID(riid, &IID_IMFAttributes) ||
@@ -913,6 +926,11 @@ static HRESULT WINAPI topology_node_QueryInterface(IMFTopologyNode *iface, REFII
     struct topology_node *node = impl_from_IMFTopologyNode(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFTopologyNode) ||
             IsEqualIID(riid, &IID_IMFAttributes) ||
@@ -1950,6 +1968,11 @@ static HRESULT WINAPI type_handler_SetCurrentMediaType(IMFMediaTypeHandler *ifac
             return IMFTransform_SetInputType(handler->transform, handler->stream, type, 0);
     }
 
+#ifdef __LIBERNT__
+    /* Every output of a tee node has the type of its input. */
+    if (handler->output)
+        return IMFTopologyNode_SetInputPrefType(handler->node, 0, type);
+#endif
     return IMFTopologyNode_SetInputPrefType(handler->node, handler->stream, type);
 }
 
@@ -2086,6 +2109,7 @@ HRESULT WINAPI MFGetTopoNodeCurrentType(IMFTopologyNode *node, DWORD stream, BOO
     return hr;
 }
 
+#ifndef __LIBERNT__
 static HRESULT WINAPI seq_source_QueryInterface(IMFSequencerSource *iface, REFIID riid, void **out)
 {
     struct seq_source *seq_source = impl_from_IMFSequencerSource(iface);
@@ -2322,3 +2346,4 @@ HRESULT WINAPI MFCreateSequencerSegmentOffset(MFSequencerElementId id, MFTIME ti
 
     return S_OK;
 }
+#endif

@@ -23,6 +23,10 @@
 
 #include "mf_private.h"
 
+#ifdef __LIBERNT__
+#include "../mfplat/marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 struct clock_sink
@@ -212,6 +216,11 @@ static HRESULT WINAPI present_clock_QueryInterface(IMFPresentationClock *iface, 
     struct presentation_clock *clock = impl_from_IMFPresentationClock(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, out);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFPresentationClock) ||
             IsEqualIID(riid, &IID_IMFClock) ||
@@ -584,6 +593,22 @@ static void CALLBACK presentation_clock_timer_callback(IUnknown *context)
         IMFPresentationTimeSource_Release(time_source);
 }
 
+#ifdef __LIBERNT__
+/* The time that these timers wait for has no meaning any more. */
+static void clock_orphan_timers(struct presentation_clock *clock)
+{
+    struct clock_timer *timer, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE(timer, next, &clock->timers, struct clock_timer, entry)
+    {
+        list_remove(&timer->entry);
+        IMFAsyncResult_SetStatus(timer->result, MF_E_TIMER_ORPHANED);
+        MFInvokeCallback(timer->result);
+        IUnknown_Release(&timer->IUnknown_iface);
+    }
+}
+#endif
+
 static HRESULT clock_change_state(struct presentation_clock *clock, enum clock_command command,
         struct clock_state_change_param param)
 {
@@ -651,6 +676,12 @@ static HRESULT clock_change_state(struct presentation_clock *clock, enum clock_c
             }
         }
     }
+
+#ifdef __LIBERNT__
+    /* Timers survive a pause, but neither a stop nor a start from another position. */
+    if (command == CLOCK_CMD_STOP || (command == CLOCK_CMD_START && param.u.offset != PRESENTATION_CURRENT_POSITION))
+        clock_orphan_timers(clock);
+#endif
 
     LIST_FOR_EACH_ENTRY(sink, &clock->sinks, struct clock_sink, entry)
     {
@@ -896,6 +927,24 @@ static HRESULT WINAPI present_clock_timer_SetTimer(IMFTimer *iface, DWORD flags,
 
     clock_timer->IUnknown_iface.lpVtbl = &clock_timer_vtbl;
     clock_timer->refcount = 1;
+
+#ifdef __LIBERNT__
+    /* This one is due at once, even if the clock does not run. */
+    if ((flags & MFTIMER_RELATIVE) && !time)
+    {
+        hr = MFInvokeCallback(clock_timer->result);
+        if (SUCCEEDED(hr) && cancel_key)
+        {
+            *cancel_key = &clock_timer->IUnknown_iface;
+            IUnknown_AddRef(*cancel_key);
+        }
+        IUnknown_Release(&clock_timer->IUnknown_iface);
+        return hr;
+    }
+
+    /* The list is sorted by clock time. */
+    time = clock_timer->time;
+#endif
 
     EnterCriticalSection(&clock->cs);
 

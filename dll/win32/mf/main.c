@@ -32,6 +32,10 @@
 #include "wine/list.h"
 #include "wine/mfinternal.h"
 
+#ifdef __LIBERNT__
+#include "../mfplat/marshal.h"
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 extern const GUID CLSID_FileSchemePlugin;
@@ -238,6 +242,11 @@ static struct activate_object *impl_from_IMFActivate(IMFActivate *iface)
 static HRESULT WINAPI activate_object_QueryInterface(IMFActivate *iface, REFIID riid, void **obj)
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
+
+#ifdef __LIBERNT__
+    if (IsEqualIID(riid, &IID_IMarshal))
+        return mf_create_marshaler(iface, obj);
+#endif
 
     if (IsEqualIID(riid, &IID_IMFActivate) ||
             IsEqualIID(riid, &IID_IMFAttributes) ||

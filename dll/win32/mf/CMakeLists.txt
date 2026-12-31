@@ -7,14 +7,18 @@ list(APPEND SOURCE
     evr.c
     ksvideo.c
     main.c
+    ../mfplat/marshal.c
+    namedstore.c
     network.c
     quality.c
     sac.c
     samplegrabber.c
     sar.c
     scheme_handler.c
+    sequencer.c
     session.c
     topology.c
+    unsupported.c
     topology_loader.c)
 
 set_source_files_properties(mf.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mf.rgs)
@@ -24,7 +28,7 @@ set_module_type(mf win32dll)
 target_compile_definitions(mf PRIVATE __WINESRC__)
 target_link_libraries(mf mfuuid strmiids uuid wine wine_dll_canunload wine_dll_register)
 add_importlibs(mf advapi32 bcrypt mfplat ole32 kernelbase wininet msvcrt kernel32 ntdll)
-add_delay_importlibs(mf evr urlmon user32 setupapi ksuser cfgmgr32)
+add_delay_importlibs(mf evr oleaut32 urlmon user32 setupapi ksuser cfgmgr32)
 add_cd_file(TARGET mf DESTINATION libernt/system32 FOR all)
 set_wine_module(mf)
 
