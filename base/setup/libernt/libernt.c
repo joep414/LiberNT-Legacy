@@ -1546,6 +1546,9 @@ wWinMain(
     ULONG Error;
     ULONG UpgradeResult = ERROR_GEN_FAILURE;
 
+    /* Setup looks at every volume, and an empty drive must not stop it with a system error box */
+    SetErrorMode(SEM_FAILCRITICALERRORS);
+
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
 
     SetupData.bUpgradeOnly = (wcsstr(lpszCmdLine, L"/upgrade") != NULL);
