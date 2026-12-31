@@ -3,6 +3,10 @@ host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.attach_display_failure SOURCE t_attach_display_failure.c COMPONENT win32k)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mdev_destroy.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/mdevobj.c
+    FUNCTIONS MDEVOBJ_vDestroy)
+host_c_test(NAME win32k.mode_change_palette SOURCE t_mode_change_palette.c COMPONENT win32k
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/mdev_destroy.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME win32k.display_join SOURCE t_display_join.c COMPONENT win32k)
 host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT win32k)
 host_c_test(NAME win32k.turned_display SOURCE t_turned_display.c COMPONENT win32k)
@@ -31,6 +35,13 @@ host_c_test(NAME win32k.rle_delta SOURCE t_rle_delta.c COMPONENT win32k
 host_c_test(NAME win32k.dib_color_table SOURCE t_dib_color_table.c COMPONENT win32k
     OPTIONS -fsanitize=address -fno-omit-frame-pointer
     LIBS -fsanitize=address)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bitmap_of_device.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/bitmaps.c
+    FUNCTIONS BITMAP_CopyBitmap)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bitmap_compatible.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/dcobjs.c
+    FUNCTIONS DC_bIsBitmapCompatible)
+host_c_test(NAME win32k.bitmap_of_device SOURCE t_bitmap_of_device.c COMPONENT win32k
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/bitmap_of_device.h ${CMAKE_CURRENT_BINARY_DIR}/bitmap_compatible.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME win32k.dde_post_data SOURCE t_dde_post_data.c COMPONENT win32k
     OPTIONS -fsanitize=address -fno-omit-frame-pointer
     LIBS -fsanitize=address)
@@ -56,6 +67,8 @@ host_c_test(NAME win32k.video_memory SOURCE t_video_memory.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_damage SOURCE t_pointer_damage.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_mask SOURCE t_pointer_mask.c COMPONENT win32k)
 host_c_test(NAME win32k.pointer_engine_wait SOURCE t_pointer_engine_wait.c COMPONENT win32k)
+host_c_test(NAME win32k.layered_picture_depth SOURCE t_layered_picture_depth.c COMPONENT win32k
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/dcobjs.c)
 host_c_test(NAME win32k.realize_palette SOURCE t_realize_palette.c COMPONENT win32k)
 host_c_test(NAME win32k.nearest_color SOURCE t_nearest_color.c COMPONENT win32k)
 host_c_test(NAME win32k.dib_flip SOURCE t_dib_flip.c COMPONENT win32k)

@@ -917,6 +917,7 @@ PDEVOBJ_bDynamicModeChange(
     temp.devinfo = ppdev->devinfo;
     ppdev->devinfo = ppdev2->devinfo;
     ppdev2->devinfo = temp.devinfo;
+    SwitchPointer(&ppdev->ppalSurf, &ppdev2->ppalSurf);
 
     /* Exchange gdiinfo */
     temp.gdiinfo = ppdev->gdiinfo;
@@ -1075,7 +1076,6 @@ PDEVOBJ_bAttachDisplay(
             /* The former single display now lives in the new PDEV: it takes that display's identity too */
             SwitchPointer(&ppdevGlobal->pGraphicsDevice, &ppdevMeta->pGraphicsDevice);
             SwitchPointer(&ppdevGlobal->hSpooler, &ppdevMeta->hSpooler);
-            SwitchPointer(&ppdevGlobal->ppalSurf, &ppdevMeta->ppalSurf);
             ppdevMeta->dwAccelerationLevel = ppdevGlobal->dwAccelerationLevel;
             ppdevGlobal->dwAccelerationLevel = 0;
             ASSERT(ppdevGlobal->pGraphicsDevice == NULL);
@@ -1174,7 +1174,6 @@ PDEVOBJ_bDetachDisplay(
         {
             SwitchPointer(&ppdevGlobal->pGraphicsDevice, &ppdevSwap->pGraphicsDevice);
             SwitchPointer(&ppdevGlobal->hSpooler, &ppdevSwap->hSpooler);
-            SwitchPointer(&ppdevGlobal->ppalSurf, &ppdevSwap->ppalSurf);
             ppdevGlobal->dwAccelerationLevel = ppdevSwap->dwAccelerationLevel;
             ppdevSwap->dwAccelerationLevel = 0;
             /* A desktop of one display starts at its display */

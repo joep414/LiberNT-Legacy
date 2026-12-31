@@ -1235,9 +1235,9 @@ GreGetDIBitsInternal(
     }
 
     /* Image data can only be retrieved from a DDB that is compatible
-       with the DC: same depth or monochrome. Pure header queries with
-       biBitCount = 0 still work on any bitmap. */
-    if ((bpp != 0) && (psurf->hSecure == NULL) &&
+       with the DC: same device, same depth or monochrome. Pure header
+       queries with biBitCount = 0 still work on any bitmap. */
+    if ((bpp != 0) && (psurf->hSecure == NULL) && (psurf->SurfObj.hdev != (HDEV)pDC->ppdev) &&
         (psurf->ppal == appalSurfaceDefault[psurf->SurfObj.iBitmapFormat]))
     {
         ULONG cBppSurf = BitsPerFormat(psurf->SurfObj.iBitmapFormat);

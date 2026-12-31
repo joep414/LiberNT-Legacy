@@ -622,6 +622,14 @@ IntLayeredChangeEnd(PWND pWnd)
    IntLayeredReturn();
 }
 
+/* A bitmap of another depth than the screen can only be selected into a DC of its own device */
+static VOID
+IntLayeredSetPictureDevice(PSURFACE psurf, PPDEVOBJ ppdev, PPALETTE ppal)
+{
+   SURFACE_vSetPalette(psurf, ppal);
+   psurf->SurfObj.hdev = (HDEV)ppdev;
+}
+
 /* The picture of a DIB section must not be one too: other processes draw it, and they cannot reach its memory */
 static HBITMAP
 IntLayeredCreatePictureBitmap(HDC hdcSrc, const SIZE *Size)
@@ -646,7 +654,7 @@ IntLayeredCreatePictureBitmap(HDC hdcSrc, const SIZE *Size)
    if (psurf)
    {
       ASSERT(!psurf->hSecure);
-      SURFACE_vSetPalette(psurf, psurfSrc->ppal);
+      IntLayeredSetPictureDevice(psurf, pdc->ppdev, psurfSrc->ppal);
       SURFACE_ShareUnlockSurface(psurf);
    }
    DC_UnlockDc(pdc);
@@ -722,7 +730,7 @@ IntLayeredKeepPicture(PWND pWnd, PSURFACE psurf)
    psurfPicture = hbm ? SURFACE_ShareLockSurface(hbm) : NULL;
    if (!psurfPicture)
       return;
-   SURFACE_vSetPalette(psurfPicture, psurf->ppal);
+   IntLayeredSetPictureDevice(psurfPicture, gpmdev->ppdevGlobal, psurf->ppal);
    Ret = IntCompositionCopySurface(psurfPicture, psurf, &Whole);
    SURFACE_ShareUnlockSurface(psurfPicture);
    if (!Ret || !GreSetObjectOwner(hbm, GDI_OBJ_HMGR_PUBLIC))

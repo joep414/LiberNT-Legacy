@@ -821,6 +821,7 @@ BITMAP_CopyBitmap(HBITMAP hBitmap)
 
             /* Reference the palette of the source bitmap and use it */
             SURFACE_vSetPalette(psurfNew, psurfSrc->ppal);
+            psurfNew->SurfObj.hdev = psurfSrc->SurfObj.hdev;
 
             /* Unlock the new surface */
             SURFACE_ShareUnlockSurface(psurfNew);
