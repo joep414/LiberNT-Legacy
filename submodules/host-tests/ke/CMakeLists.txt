@@ -22,6 +22,7 @@ host_c_test(NAME ke.thread_flags_alert SOURCE t_thread_flags_alert.c COMPONENT n
 host_c_test(NAME ke.thread_flags_preempt SOURCE t_thread_flags_preempt.c COMPONENT ntoskrnl)
 host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME io.hard_error_requester SOURCE t_hard_error_requester.c COMPONENT ntoskrnl)
+host_c_test(NAME io.hard_error_status SOURCE t_hard_error_status.c COMPONENT ntoskrnl)
 host_c_test(NAME io.verify_volume SOURCE t_verify_volume.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPONENT ntoskrnl)

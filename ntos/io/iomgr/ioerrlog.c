@@ -570,8 +570,9 @@ IoRaiseHardError(
     {
         Irp->IoStatus.Status = STATUS_VERIFY_REQUIRED;
     }
-    else
+    else if (Response != ResponseReturnToCaller || NT_SUCCESS(Irp->IoStatus.Status))
     {
+        /* Without an answer from a user, the caller gets the error that the file system stored */
         Irp->IoStatus.Status = STATUS_CANCELLED;
     }
 
