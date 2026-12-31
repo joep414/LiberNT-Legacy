@@ -42,6 +42,13 @@
 #define ATLASSERT(expr) _ASSERTE(expr)
 #endif // ATLASSERT
 
+/* Global objects of a program can use the ATL modules in their constructors */
+#ifdef __GNUC__
+#define _ATL_INIT_PRIORITY(priority) __attribute__((init_priority(priority)))
+#else
+#define _ATL_INIT_PRIORITY(priority)
+#endif
+
 namespace ATL
 {
 
@@ -217,7 +224,7 @@ public:
     HINSTANCE GetHInstanceAt(int i);
 };
 
-__declspec(selectany) CAtlBaseModule _AtlBaseModule;
+__declspec(selectany) _ATL_INIT_PRIORITY(101) CAtlBaseModule _AtlBaseModule;
 __declspec(selectany) bool CAtlBaseModule::m_bInitFailed = false;
 
 

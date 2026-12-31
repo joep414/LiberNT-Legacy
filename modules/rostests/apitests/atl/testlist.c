@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AtlBaseModule(void);
 extern void func_AtlObjMap(void);
 extern void func_atlconv(void);
 extern void func_atltypes(void);
@@ -23,6 +24,7 @@ extern void func_SubclassWindow(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AtlBaseModule", func_AtlBaseModule },
     { "AtlObjMap", func_AtlObjMap },
     { "atlconv", func_atlconv },
     { "atltypes", func_atltypes },

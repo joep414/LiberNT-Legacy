@@ -22,7 +22,9 @@ list(APPEND SOURCE
     CSimpleMap.cpp
     CString.cpp
     CString.inl
-    SubclassWindow.cpp)
+    SubclassWindow.cpp
+    # Linked last: constructors run from the last object to the first
+    AtlBaseModule.cpp)
 
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)

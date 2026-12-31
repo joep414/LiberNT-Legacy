@@ -688,7 +688,7 @@ public:
     }
 };
 
-__declspec(selectany) CAtlComModule _AtlComModule;
+__declspec(selectany) _ATL_INIT_PRIORITY(102) CAtlComModule _AtlComModule;
 
 
 template <class T>
@@ -1115,7 +1115,7 @@ public:
     }
 };
 
-__declspec(selectany) CAtlWinModule _AtlWinModule;
+__declspec(selectany) _ATL_INIT_PRIORITY(103) CAtlWinModule _AtlWinModule;
 
 
 class CComAllocator
