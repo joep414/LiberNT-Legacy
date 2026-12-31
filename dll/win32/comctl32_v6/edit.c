@@ -87,6 +87,7 @@ typedef struct tagLINEDEF {
 	INT width;			/* width of the line in pixels */
 	INT index; 			/* line index into the buffer */
 	SCRIPT_STRING_ANALYSIS ssa;	/* Uniscribe Data */
+	HDC ssa_dc;			/* DC that the Uniscribe data draws to */
 	struct tagLINEDEF *next;
 } LINEDEF;
 
@@ -151,6 +152,7 @@ typedef struct
 	 */
 	SCRIPT_LOGATTR *logAttr;
 	SCRIPT_STRING_ANALYSIS ssa; /* Uniscribe Data for single line controls */
+	HDC ssa_dc;			/* DC that the Uniscribe data draws to */
 } EDITSTATE;
 
 
@@ -342,6 +344,10 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HD
 	if (!line_def)
 		return NULL;
 
+	/* The data draws to the DC it was made for, which can be released by now */
+	if (dc && line_def->ssa_dc != dc)
+		EDIT_InvalidateUniscribeData_linedef(line_def);
+
 	if (line_def->net_length && !line_def->ssa)
 	{
 		int index = line_def->index;
@@ -352,6 +358,7 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData_linedef(EDITSTATE *es, HD
 
 		if (!udc)
 			udc = GetDC(es->hwndSelf);
+		line_def->ssa_dc = udc;
 		if (es->font)
 			old_font = SelectObject(udc, es->font);
 
@@ -391,6 +398,12 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData(EDITSTATE *es, HDC dc, IN
 
 	if (!(es->style & ES_MULTILINE))
 	{
+		if (dc && es->ssa && es->ssa_dc != dc)
+		{
+			ScriptStringFree(&es->ssa);
+			es->ssa = NULL;
+		}
+
 		if (!es->ssa)
 		{
 			INT length = get_text_length(es);
@@ -399,6 +412,7 @@ static SCRIPT_STRING_ANALYSIS EDIT_UpdateUniscribeData(EDITSTATE *es, HDC dc, IN
 
 			if (!udc)
 				udc = GetDC(es->hwndSelf);
+			es->ssa_dc = udc;
 			if (es->font)
 				old_font = SelectObject(udc, es->font);
 

@@ -125,6 +125,7 @@ list(APPEND PCH_SKIP_SOURCE
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringOutDeadDC.c
     ScriptStringTabs.c
     testlist.c)
 

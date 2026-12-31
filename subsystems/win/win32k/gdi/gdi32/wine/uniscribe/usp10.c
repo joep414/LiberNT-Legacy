@@ -2993,6 +2993,36 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
     return hr;
 }
 
+/* Draws the text of an analysis, first plain and then the selected part */
+static HRESULT SS_DrawItems( SCRIPT_STRING_ANALYSIS ssa, int iX, int iY, UINT uOptions, const RECT *prc,
+                             int iMinSel, int iMaxSel, BOOL fDisabled )
+{
+    StringAnalysis *analysis = ssa;
+    int item;
+    HRESULT hr;
+
+    for (item = 0; item < analysis->numItems; item++)
+    {
+        hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], -1, -1, uOptions, prc, FALSE, fDisabled);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    if (iMinSel < iMaxSel && (iMinSel > 0 || iMaxSel > 0))
+    {
+        if (iMaxSel > 0 &&  iMinSel < 0)
+            iMinSel = 0;
+        for (item = 0; item < analysis->numItems; item++)
+        {
+            hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], iMinSel, iMaxSel, uOptions, prc, TRUE, fDisabled);
+            if (FAILED(hr))
+                return hr;
+        }
+    }
+
+    return S_OK;
+}
+
 /***********************************************************************
  *      ScriptStringOut (USP10.@)
  *
@@ -3024,8 +3054,10 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
                                BOOL fDisabled)
 {
     StringAnalysis *analysis;
-    int   item;
     HRESULT hr;
+#ifdef __LIBERNT__
+    DWORD layout;
+#endif
 
     TRACE("(%p,%d,%d,0x%08x,%s,%d,%d,%d)\n",
          ssa, iX, iY, uOptions, wine_dbgstr_rect(prc), iMinSel, iMaxSel, fDisabled);
@@ -3035,12 +3067,13 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
 
 #ifdef __LIBERNT__
     /* The analysis is turned around for a mirrored DC already, so its parts go from left to right there too */
-    if (GetLayout(analysis->hdc) & LAYOUT_RTL)
+    layout = GetLayout(analysis->hdc);
+    if (layout == GDI_ERROR) return E_FAIL; /* the DC is gone */
+    if (layout & LAYOUT_RTL)
     {
         const SIZE *size = ScriptString_pSize(ssa);
         POINT text[2] = {{iX, iY}, {iX, iY}};
         RECT rect;
-        DWORD layout;
 
         if (!size) return E_OUTOFMEMORY;
         text[1].x += size->cx;
@@ -3050,7 +3083,7 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
             rect = *prc;
             LPtoDP(analysis->hdc, (POINT *)&rect, 2);
         }
-        layout = SetLayout(analysis->hdc, 0);
+        if (SetLayout(analysis->hdc, 0) == GDI_ERROR) return E_FAIL;
         DPtoLP(analysis->hdc, text, 2);
         if (prc)
         {
@@ -3061,32 +3094,13 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
             rect.right = rect.left + 1;
             rect.left = left;
         }
-        hr = ScriptStringOut(ssa, text[1].x + 1, text[1].y, uOptions, prc ? &rect : NULL, iMinSel, iMaxSel, fDisabled);
+        hr = SS_DrawItems(ssa, text[1].x + 1, text[1].y, uOptions, prc ? &rect : NULL, iMinSel, iMaxSel, fDisabled);
         SetLayout(analysis->hdc, layout);
         return hr;
     }
 #endif
 
-    for (item = 0; item < analysis->numItems; item++)
-    {
-        hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], -1, -1, uOptions, prc, FALSE, fDisabled);
-        if (FAILED(hr))
-            return hr;
-    }
-
-    if (iMinSel < iMaxSel && (iMinSel > 0 || iMaxSel > 0))
-    {
-        if (iMaxSel > 0 &&  iMinSel < 0)
-            iMinSel = 0;
-        for (item = 0; item < analysis->numItems; item++)
-        {
-            hr = SS_ItemOut( ssa, iX, iY, analysis->logical2visual[item], iMinSel, iMaxSel, uOptions, prc, TRUE, fDisabled);
-            if (FAILED(hr))
-                return hr;
-        }
-    }
-
-    return S_OK;
+    return SS_DrawItems(ssa, iX, iY, uOptions, prc, iMinSel, iMaxSel, fDisabled);
 }
 
 /***********************************************************************
