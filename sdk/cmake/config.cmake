@@ -377,6 +377,13 @@ cmake_dependent_option(WOW64_I386_RUNTIME
                        "Whether this i386 build provides the 32-bit guest half of WoW64." OFF
                        "ARCH STREQUAL i386" OFF)
 
+# 16-bit Windows programs run on 32-bit systems. The 32-bit part of a 64-bit system does not have them.
+if(ARCH STREQUAL "i386" AND NOT WOW64_I386_RUNTIME AND NOT MSVC)
+    set(WIN16 ON)
+else()
+    set(WIN16 OFF)
+endif()
+
 if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
     option(_PREFAST_ "Whether to enable PREFAST while compiling." OFF)
     option(_VS_ANALYZE_ "Whether to enable static analysis while compiling." OFF)

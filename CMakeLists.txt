@@ -101,6 +101,7 @@ include(sdk/cmake/compilerflags.cmake)
 
 # set_wine_module function
 include(sdk/cmake/set_wine_module.cmake)
+include(sdk/cmake/win16.cmake)
 
 add_definitions(
     -D__LIBERNT__

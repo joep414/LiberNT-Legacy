@@ -9,6 +9,9 @@ function(setup_host_tools)
     if(NOT MSVC)
         list(APPEND HOST_TOOLS pefixup symz)
     endif()
+    if(WIN16)
+        list(APPEND HOST_TOOLS winebuild)
+    endif()
     if ((ARCH STREQUAL "amd64") AND (CMAKE_C_COMPILER_ID STREQUAL "GNU") AND (NOT USE_DUMMY_PSEH))
         execute_process(
             COMMAND ${CMAKE_C_COMPILER} --print-file-name=plugin
