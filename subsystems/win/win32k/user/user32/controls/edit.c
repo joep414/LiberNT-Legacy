@@ -5733,7 +5733,7 @@ LRESULT WINAPI EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
  */
 LRESULT WINAPI EditWndProcA(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    return EditWndProc_common(hWnd, uMsg, wParam, lParam, FALSE);
+    return WowHandlers.EditProc(hWnd, uMsg, wParam, lParam, FALSE);
 }
 
 /*********************************************************************
@@ -5742,7 +5742,7 @@ LRESULT WINAPI EditWndProcA(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
  */
 LRESULT WINAPI EditWndProcW(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    return EditWndProc_common(hWnd, uMsg, wParam, lParam, TRUE);
+    return WowHandlers.EditProc(hWnd, uMsg, wParam, lParam, TRUE);
 }
 
 #endif /* __LIBERNT__ */

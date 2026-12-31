@@ -288,7 +288,7 @@ BasepFindArguments(
     return CommandLine;
 }
 
-/* A known 16-bit installer has a 32-bit program that runs in its place */
+/* A known 16-bit installer has a 32-bit program that runs in its place, and any other 16-bit program runs in NTVDM */
 static
 BOOL
 BasepRunLauncher(
@@ -296,14 +296,14 @@ BasepRunLauncher(
     _In_ DWORD Error)
 {
     PCWSTR Name = Program->Application ? Program->Application : Program->Path;
+    PCWSTR Arguments = BasepFindArguments(Program->CommandLine);
     PWSTR CommandLine;
 
-    CommandLine = BaseGetSetup16Replacement(Name, BasepFindArguments(Program->CommandLine));
+    CommandLine = BaseGetSetup16Replacement(Name, Arguments);
     if (!CommandLine)
-    {
-        SetLastError(Error);
+        CommandLine = BaseGetNtVdmCommandLine(Name, Arguments, Error);
+    if (!CommandLine)
         return FALSE;
-    }
     if (wcslen(CommandLine) > BASEP_MAXIMUM_COMMAND_LINE)
     {
         RtlFreeHeap(RtlGetProcessHeap(), 0, CommandLine);

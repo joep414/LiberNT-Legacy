@@ -1,0 +1,13 @@
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "16-Bit-Windows-Programm"
+    IDS_ENABLE "%s\n\nDies ist ein 16-Bit-Programm, und die Unterstützung für 16-Bit-Programme ist ausgeschaltet. Sie ist weniger sicher als die Ausführung von 32-Bit-Programmen.\n\nFür alle Benutzer dieses Computers einschalten?"
+    IDS_NOT_ADMIN "%s\n\nDies ist ein 16-Bit-Programm, und die Unterstützung für 16-Bit-Programme ist ausgeschaltet. Ein Administrator kann sie einschalten, indem er dieses Programm startet."
+    IDS_DISALLOWED "%s\n\nDies ist ein 16-Bit-Programm. Ihr Administrator lässt auf diesem Computer keine 16-Bit-Programme zu."
+    IDS_START_FAILED "%s\n\nDieses 16-Bit-Programm konnte nicht gestartet werden."
+    IDS_NO_MEMORY "%s\n\nEs ist nicht genügend Speicher vorhanden, um dieses 16-Bit-Programm zu starten."
+    IDS_MISSING_DLL "%s\n\nDieses 16-Bit-Programm oder eine benötigte Datei wurde nicht gefunden."
+    IDS_BAD_PROGRAM "%s\n\nDiese Datei ist kein gültiges 16-Bit-Windows-Programm."
+END

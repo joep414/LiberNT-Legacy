@@ -2203,13 +2203,13 @@ LRESULT WINAPI ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPAR
 LRESULT WINAPI ComboWndProcA(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (!IsWindow(hwnd)) return 0;
-    return ComboWndProc_common(hwnd, message, wParam, lParam, FALSE);
+    return WowHandlers.ComboProc(hwnd, message, wParam, lParam, FALSE);
 }
 
 LRESULT WINAPI ComboWndProcW(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (!IsWindow(hwnd)) return 0;
-    return ComboWndProc_common(hwnd, message, wParam, lParam, TRUE);
+    return WowHandlers.ComboProc(hwnd, message, wParam, lParam, TRUE);
 }
 
 BOOL WINAPI GetComboBoxInfo(HWND hwndCombo, PCOMBOBOXINFO pcbi)

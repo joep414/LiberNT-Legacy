@@ -11,3 +11,7 @@ add_subdirectory(ntdll)
 add_subdirectory(opengl)
 add_subdirectory(shellext)
 add_subdirectory(win32)
+
+if(WIN16)
+    add_subdirectory(win16)
+endif()

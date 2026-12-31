@@ -1,0 +1,13 @@
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Programa de Windows de 16 bits"
+    IDS_ENABLE "%s\n\nEste es un programa de 16 bits y la compatibilidad con programas de 16 bits está desactivada. Es menos segura que ejecutar programas de 32 bits.\n\n¿Desea activarla para todos los usuarios de este equipo?"
+    IDS_NOT_ADMIN "%s\n\nEste es un programa de 16 bits y la compatibilidad con programas de 16 bits está desactivada. Un administrador puede activarla iniciando este programa."
+    IDS_DISALLOWED "%s\n\nEste es un programa de 16 bits. El administrador no permite programas de 16 bits en este equipo."
+    IDS_START_FAILED "%s\n\nNo se pudo iniciar este programa de 16 bits."
+    IDS_NO_MEMORY "%s\n\nNo hay memoria suficiente para iniciar este programa de 16 bits."
+    IDS_MISSING_DLL "%s\n\nNo se encontró este programa de 16 bits o un archivo que necesita."
+    IDS_BAD_PROGRAM "%s\n\nEste archivo no es un programa de Windows de 16 bits válido."
+END

@@ -432,6 +432,7 @@ extern void func_NamedPipeAttribute(void);
 extern void func_ObjectCreation(void);
 extern void func_ReplacePartitionUnit(void);
 extern void func_LoadStringByReference(void);
+extern void func_Win16Program(void);
 const struct test winetest_testlist[] =
 {
     { "ActCtxInformation", func_ActCtxInformation },
@@ -862,5 +863,6 @@ const struct test winetest_testlist[] =
     { "LocaleDisplayName", func_LocaleDisplayName },
     { "FileOperations", func_FileOperations },
     { "FileMappingAccess", func_FileMappingAccess },
+    { "Win16Program",                func_Win16Program },
     { 0, 0 }
 };

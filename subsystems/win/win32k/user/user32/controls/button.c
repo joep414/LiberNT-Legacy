@@ -716,7 +716,7 @@ LRESULT WINAPI ButtonWndProc_common(HWND hWnd, UINT uMsg,
 LRESULT WINAPI ButtonWndProcW(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     if (!IsWindow(hWnd)) return 0;
-    return ButtonWndProc_common(hWnd, uMsg, wParam, lParam, TRUE);
+    return WowHandlers.ButtonProc(hWnd, uMsg, wParam, lParam, TRUE);
 }
 
 /***********************************************************************
@@ -725,7 +725,7 @@ LRESULT WINAPI ButtonWndProcW(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 LRESULT WINAPI ButtonWndProcA(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     if (!IsWindow(hWnd)) return 0;
-    return ButtonWndProc_common(hWnd, uMsg, wParam, lParam, FALSE);
+    return WowHandlers.ButtonProc(hWnd, uMsg, wParam, lParam, FALSE);
 }
 
 #endif /* __LIBERNT__ */

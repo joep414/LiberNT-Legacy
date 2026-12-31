@@ -3406,10 +3406,10 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
 LRESULT WINAPI ListBoxWndProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
-    return ListBoxWndProc_common( hwnd, msg, wParam, lParam, FALSE );
+    return WowHandlers.ListBoxProc( hwnd, msg, wParam, lParam, FALSE );
 }
 
 LRESULT WINAPI ListBoxWndProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
-    return ListBoxWndProc_common( hwnd, msg, wParam, lParam, TRUE );
+    return WowHandlers.ListBoxProc( hwnd, msg, wParam, lParam, TRUE );
 }

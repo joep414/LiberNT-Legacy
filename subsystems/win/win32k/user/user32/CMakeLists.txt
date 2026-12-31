@@ -53,6 +53,7 @@ list(APPEND SOURCE
     misc/usrapihk.c
     misc/winhelp.c
     misc/winsta.c
+    misc/wow.c
     misc/wallpaper.c
     misc/wallpaperdither.c
     misc/wallpaperfit.c

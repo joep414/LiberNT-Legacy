@@ -443,15 +443,6 @@ DWORD WINAPI GetMenuIndex(HMENU hMenu, HMENU hSubMenu)
   return NtUserGetMenuIndex(hMenu, hSubMenu);
 }
 
-/*
- * @unimplemented
- */
-DWORD WINAPI UserRegisterWowHandlers(PVOID Unknown1, PVOID Unknown2)
-{
-  UNIMPLEMENTED;
-  return 0;
-}
-
 BOOL
 WINAPI
 BuildReasonArray(PVOID Pointer)

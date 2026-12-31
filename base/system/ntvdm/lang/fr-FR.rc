@@ -1,0 +1,13 @@
+LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Programme Windows 16 bits"
+    IDS_ENABLE "%s\n\nCeci est un programme 16 bits et la prise en charge des programmes 16 bits est désactivée. Elle est moins sûre que l’exécution de programmes 32 bits.\n\nL’activer pour tous les utilisateurs de cet ordinateur ?"
+    IDS_NOT_ADMIN "%s\n\nCeci est un programme 16 bits et la prise en charge des programmes 16 bits est désactivée. Un administrateur peut l’activer en démarrant ce programme."
+    IDS_DISALLOWED "%s\n\nCeci est un programme 16 bits. Votre administrateur n’autorise pas les programmes 16 bits sur cet ordinateur."
+    IDS_START_FAILED "%s\n\nImpossible de démarrer ce programme 16 bits."
+    IDS_NO_MEMORY "%s\n\nMémoire insuffisante pour démarrer ce programme 16 bits."
+    IDS_MISSING_DLL "%s\n\nCe programme 16 bits ou un fichier nécessaire est introuvable."
+    IDS_BAD_PROGRAM "%s\n\nCe fichier n’est pas un programme Windows 16 bits valide."
+END

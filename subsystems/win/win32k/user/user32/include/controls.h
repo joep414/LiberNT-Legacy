@@ -123,3 +123,28 @@ LRESULT WINAPI StaticWndProcW( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPara
 LRESULT WINAPI StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL unicode);
 LRESULT WINAPI SwitchWndProcA( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam );
 LRESULT WINAPI SwitchWndProcW( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam );
+
+/* Control procedures that the 16-bit user.exe can replace, must match its user_private.h */
+typedef LRESULT (WINAPI *WOW_CONTROL_PROC)( HWND, UINT, WPARAM, LPARAM, BOOL );
+
+typedef struct _WOW_HANDLERS16
+{
+    WOW_CONTROL_PROC ButtonProc;
+    WOW_CONTROL_PROC ComboProc;
+    WOW_CONTROL_PROC EditProc;
+    WOW_CONTROL_PROC ListBoxProc;
+    WOW_CONTROL_PROC MDIClientProc;
+    WOW_CONTROL_PROC ScrollBarProc;
+    WOW_CONTROL_PROC StaticProc;
+} WOW_HANDLERS16;
+
+typedef struct _WOW_HANDLERS32
+{
+    WOW_HANDLERS16 Controls;
+    HWND (WINAPI *GetWindowHandle)( HWND );
+    PVOID (WINAPI *GetDialogInfo)( HWND, BOOL );
+    INT (WINAPI *DialogBoxLoop)( HWND, HWND );
+    VOID (WINAPI *CalcChildScroll)( HWND, INT );
+} WOW_HANDLERS32;
+
+extern WOW_HANDLERS16 WowHandlers;

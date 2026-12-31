@@ -427,6 +427,7 @@ list(APPEND PCH_SKIP_SOURCE
     MapViewOfFileExecute.c
     SmartIoctl.c
     TokenExports.c
+    Win16Program.c
     testlist.c)
 
 add_executable(kernel32_apitest

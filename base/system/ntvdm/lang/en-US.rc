@@ -1,0 +1,13 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "16-bit Windows program"
+    IDS_ENABLE "%s\n\nThis is a 16-bit program, and support for 16-bit programs is turned off. It is less secure than running 32-bit programs.\n\nTurn it on for all users of this computer?"
+    IDS_NOT_ADMIN "%s\n\nThis is a 16-bit program, and support for 16-bit programs is turned off. An administrator can turn it on by starting this program."
+    IDS_DISALLOWED "%s\n\nThis is a 16-bit program. Your administrator does not allow 16-bit programs on this computer."
+    IDS_START_FAILED "%s\n\nThis 16-bit program could not be started."
+    IDS_NO_MEMORY "%s\n\nThere is not enough memory to start this 16-bit program."
+    IDS_MISSING_DLL "%s\n\nThis 16-bit program or a file that it needs could not be found."
+    IDS_BAD_PROGRAM "%s\n\nThis file is not a valid 16-bit Windows program."
+END

@@ -89,6 +89,13 @@ BaseGetSetup16Replacement(
     _In_ PCWSTR ApplicationName,
     _In_ PCWSTR Arguments);
 
+PWSTR
+NTAPI
+BaseGetNtVdmCommandLine(
+    _In_ PCWSTR ApplicationName,
+    _In_ PCWSTR Arguments,
+    _In_ DWORD MissingError);
+
 BOOLEAN
 BasepHasExtension(
     _In_ PCUNICODE_STRING Name,

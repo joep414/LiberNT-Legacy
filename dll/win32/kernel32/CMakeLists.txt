@@ -71,6 +71,7 @@ list(APPEND SOURCE
     client/loadstring.c
     client/memorynotify.c
     client/mui.c
+    client/ntvdm.c
     client/numa.c
     client/objects.c
     client/pathnames.c

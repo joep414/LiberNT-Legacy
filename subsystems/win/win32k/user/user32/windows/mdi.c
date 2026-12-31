@@ -1449,7 +1449,7 @@ LRESULT WINAPI MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, 
 LRESULT WINAPI MDIClientWndProcA( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
 {
     if (!IsWindow(hwnd)) return 0;
-    return MDIClientWndProc_common( hwnd, message, wParam, lParam, FALSE );
+    return WowHandlers.MDIClientProc( hwnd, message, wParam, lParam, FALSE );
 }
 
 /***********************************************************************
@@ -1458,7 +1458,7 @@ LRESULT WINAPI MDIClientWndProcA( HWND hwnd, UINT message, WPARAM wParam, LPARAM
 LRESULT WINAPI MDIClientWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
 {
     if (!IsWindow(hwnd)) return 0;
-    return MDIClientWndProc_common( hwnd, message, wParam, lParam, TRUE );
+    return WowHandlers.MDIClientProc( hwnd, message, wParam, lParam, TRUE );
 }
 
 /***********************************************************************
