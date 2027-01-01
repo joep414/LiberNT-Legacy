@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Estrae i contenuti della cartella"
     IDS_MENUITEM_HERE "Estrai &qui"
     IDS_HELPTEXT_HERE "Estrae i contenuti in questa cartella"
+    IDS_MENUITEM_OPEN "&Apri"
     IDS_FRIENDLYNAME "Cartella Compressa"
 END

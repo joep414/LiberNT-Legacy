@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Extrait le contenu du répertoire"
     IDS_MENUITEM_HERE "Extraire &ici"
     IDS_HELPTEXT_HERE "Extrait le contenu dans ce répertoire"
+    IDS_MENUITEM_OPEN "&Ouvrir"
     IDS_FRIENDLYNAME "Répertoire compressé (zip)"
 END

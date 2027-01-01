@@ -99,5 +99,6 @@ BEGIN
     IDS_HELPTEXT "Wyodrębnia zawartość folderów"
     IDS_MENUITEM_HERE "Wyodrębnij &tutaj"
     IDS_HELPTEXT_HERE "Wyodrębnia zawartość do tego folderu"
+    IDS_MENUITEM_OPEN "&Otwórz"
     IDS_FRIENDLYNAME "Folder skompresowany (zip)"
 END

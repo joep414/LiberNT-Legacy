@@ -61,6 +61,8 @@ class CZipFolder :
     HRESULT DeleteEntries(const CAtlList<CStringW>& targetPaths);
     HRESULT FindEntry(LPCOLESTR pwcsName, ZipDataItem *pItem);
     HRESULT DoDeleteItems(CComPtr<IDataObject> pDataObj);
+    HRESULT OpenItems(HWND hwndOwner, IDataObject *pDataObj);
+    static bool StartsWithFile(IDataObject *pDataObj);
     HRESULT CopyZipEntry(unzFile uf, zipFile zf, unz_file_info64* info, LPCSTR nameA);
     static DWORD WINAPI s_ExtractProc(LPVOID arg);
     static DWORD WINAPI s_ExtractHereProc(LPVOID arg);

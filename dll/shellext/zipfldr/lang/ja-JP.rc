@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "フォルダー内容の展開"
     IDS_MENUITEM_HERE "ここに展開(&H)"
     IDS_HELPTEXT_HERE "このフォルダーに内容を展開します"
+    IDS_MENUITEM_OPEN "開く(&O)"
     IDS_FRIENDLYNAME "圧縮 (zip) フォルダー"
 END

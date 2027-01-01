@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "استخراج محتويات المجلد"
     IDS_MENUITEM_HERE "الاستخراج &هنا"
     IDS_HELPTEXT_HERE "استخراج المحتويات إلى هذا المجلد"
+    IDS_MENUITEM_OPEN "&فتح"
     IDS_FRIENDLYNAME "مجلد مضغوط"
 END

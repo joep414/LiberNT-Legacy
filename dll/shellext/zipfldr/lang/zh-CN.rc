@@ -99,5 +99,6 @@ BEGIN
     IDS_HELPTEXT "解压文件夹内容"
     IDS_MENUITEM_HERE "解压到此处(&H)"
     IDS_HELPTEXT_HERE "将内容解压到此文件夹"
+    IDS_MENUITEM_OPEN "打开(&O)"
     IDS_FRIENDLYNAME "压缩文件夹"
 END

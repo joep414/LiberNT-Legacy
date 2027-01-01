@@ -97,5 +97,6 @@ BEGIN
     IDS_HELPTEXT "Видобуває вміст папки"
     IDS_MENUITEM_HERE "Видобути &сюди"
     IDS_HELPTEXT_HERE "Видобуває вміст у цю папку"
+    IDS_MENUITEM_OPEN "&Відкрити"
     IDS_FRIENDLYNAME "Стиснена (ZIP) папка"
 END

@@ -26,6 +26,7 @@ list(APPEND SOURCE
     CZipFolderDropHandler.cpp
     CZipRightDragHandler.hpp
     CZipRightDragHandler.cpp
+    CZipOpen.cpp
     CZipPassword.cpp
     Debug.cpp
     zipfldr.spec

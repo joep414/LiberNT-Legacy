@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Extrair o conteúdo da pasta"
     IDS_MENUITEM_HERE "Extrair &aqui"
     IDS_HELPTEXT_HERE "Extrai o conteúdo para esta pasta"
+    IDS_MENUITEM_OPEN "A&brir"
     IDS_FRIENDLYNAME "Pasta compactada (zipada)"
 END

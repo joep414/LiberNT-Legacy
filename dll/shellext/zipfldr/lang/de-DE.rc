@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Ordnerinhalt extrahieren"
     IDS_MENUITEM_HERE "&Hier extrahieren"
     IDS_HELPTEXT_HERE "Extrahiert den Inhalt in diesen Ordner"
+    IDS_MENUITEM_OPEN "Ö&ffnen"
     IDS_FRIENDLYNAME "ZIP-komprimierter Ordner"
 END

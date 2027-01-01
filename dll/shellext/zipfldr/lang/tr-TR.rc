@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Dizin içeriğini çıkartır"
     IDS_MENUITEM_HERE "&Buraya çıkart"
     IDS_HELPTEXT_HERE "İçeriği bu dizine çıkartır"
+    IDS_MENUITEM_OPEN "&Aç"
     IDS_FRIENDLYNAME "Sıkıştırılmış Dizin"
 END

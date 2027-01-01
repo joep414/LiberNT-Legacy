@@ -652,6 +652,45 @@ STDMETHODIMP CZipFolder::GetAttributesOf(UINT cidl, PCUITEMID_CHILD_ARRAY apidl,
     return S_OK;
 }
 
+// The menu of an item has the commands of the archive itself (0 and 1) and this one
+#define ITEM_COMMAND_OPEN 2
+
+bool CZipFolder::StartsWithFile(IDataObject *pDataObj)
+{
+    CDataObjectHIDA cida(pDataObj);
+    if (!cida || cida->cidl <= 0)
+        return false;
+
+    const ZipPidlEntry* pEntry = _ZipFromIL(HIDA_GetPIDLItem(cida, 0));
+    return pEntry && !pEntry->IsDirectory();
+}
+
+HRESULT CZipFolder::OpenItems(HWND hwndOwner, IDataObject *pDataObj)
+{
+    CDataObjectHIDA cida(pDataObj);
+    if (!cida || cida->cidl <= 0)
+        return E_FAIL;
+
+    CAtlArray<ZipDataItem> items;
+    for (UINT i = 0; i < cida->cidl; ++i)
+    {
+        const ZipPidlEntry* pEntry = _ZipFromIL(HIDA_GetPIDLItem(cida, i));
+        if (!pEntry || pEntry->IsDirectory())
+            continue;
+
+        ZipDataItem item;
+        HRESULT hr = FindEntry(pEntry->Name, &item);
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+        if (item.Directory)
+            continue;
+        item.Name = pEntry->Name;
+        items.Add(item);
+    }
+
+    return _CZipOpen_Start(hwndOwner, m_ZipFile, items);
+}
+
 HRESULT CALLBACK CZipFolder::ZipFolderMenuCallback(
     IShellFolder *psf, HWND hwnd, IDataObject *pdtobj,
     UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -682,9 +721,37 @@ HRESULT CALLBACK CZipFolder::ZipFolderMenuCallback(
             if (FAILED_UNEXPECTEDLY(hr))
                 return hr;
 
+            if (StartsWithFile(pdtobj) && pqcminfo->idCmdFirst + ITEM_COMMAND_OPEN <= pqcminfo->idCmdLast)
+            {
+                // A file in here has no verbs: its program cannot reach it before it is unpacked
+                CStringW openText(MAKEINTRESOURCEW(IDS_MENUITEM_OPEN));
+                UINT idOpen = pqcminfo->idCmdFirst + ITEM_COMMAND_OPEN;
+
+                if (InsertMenuW(pqcminfo->hmenu, pqcminfo->indexMenu, MF_BYPOSITION | MF_STRING, idOpen, openText))
+                {
+                    if (!(wParam & CMF_NODEFAULT))
+                        SetMenuDefaultItem(pqcminfo->hmenu, idOpen, FALSE);
+                    pqcminfo->idCmdFirst = idOpen + 1;
+                    return S_OK;
+                }
+            }
+
             pqcminfo->idCmdFirst += HRESULT_CODE(hr);
             return S_OK;
         }
+        case DFM_MAPCOMMANDNAME:
+            if (lstrcmpiW((PCWSTR)lParam, OPEN_VERBW) || !StartsWithFile(pdtobj))
+                return E_NOTIMPL;
+            *(int *)wParam = ITEM_COMMAND_OPEN;
+            return S_OK;
+        case DFM_GETVERBA:
+            if (LOWORD(wParam) != ITEM_COMMAND_OPEN)
+                return E_NOTIMPL;
+            return StringCchCopyA((PSTR)lParam, HIWORD(wParam), OPEN_VERBA);
+        case DFM_GETVERBW:
+            if (LOWORD(wParam) != ITEM_COMMAND_OPEN)
+                return E_NOTIMPL;
+            return StringCchCopyW((PWSTR)lParam, HIWORD(wParam), OPEN_VERBW);
         case DFM_INVOKECOMMANDEX:
             return E_NOTIMPL;
         case DFM_INVOKECOMMAND:
@@ -693,6 +760,8 @@ HRESULT CALLBACK CZipFolder::ZipFolderMenuCallback(
                 return pThis->DoDeleteItems(pdtobj);
             if ((INT)wParam < 0)
                 return S_FALSE;
+            if (wParam == ITEM_COMMAND_OPEN)
+                return pThis->OpenItems(hwnd, pdtobj);
 
             CComQIIDPtr<I_ID(IContextMenu)> spContextMenu(psf);
             if (!spContextMenu)

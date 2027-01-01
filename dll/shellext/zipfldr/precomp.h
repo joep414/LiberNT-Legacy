@@ -28,6 +28,8 @@
 #define EXTRACT_VERBW L"extract"
 #define EXTRACT_HERE_VERBA "extracthere"
 #define EXTRACT_HERE_VERBW L"extracthere"
+#define OPEN_VERBA "open"
+#define OPEN_VERBW L"open"
 
 EXTERN_C const GUID CLSID_ZipFolderStorageHandler;
 EXTERN_C const GUID CLSID_ZipFolderSendTo;
@@ -66,6 +68,7 @@ HRESULT _CZipDataObject_CreateInstance(PCWSTR ZipFile, PCWSTR ZipDir, HWND hwnd,
 void _CZipExtract_runWizard(PCWSTR Filename);
 void _CZipExtract_runWizardTo(PCWSTR Filename, PCWSTR Directory);
 void _CZipExtract_extractHere(PCWSTR Filename, HWND hwndOwner);
+HRESULT _CZipOpen_Start(HWND hwndOwner, PCWSTR ZipFile, const CAtlArray<struct ZipDataItem> &Items);
 
 struct ZipDataItem
 {

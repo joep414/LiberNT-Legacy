@@ -156,6 +156,31 @@ static void test_ItemVerb(IShellFolder *pFolder, PCUITEMID_CHILD child, LPCSTR V
     DestroyMenu(hMenu);
 }
 
+/* A double click asks for the default item only */
+static void test_DefaultVerb(IShellFolder *pFolder, PCUITEMID_CHILD child, UINT Flags)
+{
+    CComPtr<IContextMenu> spMenu;
+    HRESULT hr = pFolder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<LPVOID*>(&spMenu));
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    HMENU hMenu = CreatePopupMenu();
+    hr = spMenu->QueryContextMenu(hMenu, 0, 1, 0x7fff, Flags);
+    ok(SUCCEEDED(hr), "0x%x: QueryContextMenu returned 0x%lx\n", Flags, hr);
+
+    UINT Id = GetMenuDefaultItem(hMenu, FALSE, 0);
+    ok(Id != (UINT)-1, "0x%x: the menu has no default item\n", Flags);
+    if (Id != (UINT)-1)
+    {
+        CHAR Verb[64] = "";
+        hr = spMenu->GetCommandString(Id - 1, GCS_VERBA, NULL, Verb, _countof(Verb));
+        ok_hr(hr, S_OK);
+        ok(!lstrcmpiA(Verb, "open"), "0x%x: the default verb is '%s'\n", Flags, Verb);
+    }
+    DestroyMenu(hMenu);
+}
+
 static void test_ContextMenu(const WCHAR *Filename)
 {
     CComPtr<IShellFolder> spFolder;
@@ -181,6 +206,8 @@ static void test_ContextMenu(const WCHAR *Filename)
     ok(FAILED(hr), "GetUIObjectOf(cidl 0) returned 0x%lx\n", hr);
     ok(spNone == NULL, "GetUIObjectOf(cidl 0) returned a menu\n");
 
+    test_DefaultVerb(spFolder, child, CMF_NORMAL);
+    test_DefaultVerb(spFolder, child, CMF_DEFAULTONLY);
     test_ItemVerb(spFolder, child, "copy");
     test_ItemVerb(spFolder, child, "cut");
 }

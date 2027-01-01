@@ -98,5 +98,6 @@ BEGIN
     IDS_HELPTEXT "Extracts folder contents"
     IDS_MENUITEM_HERE "Extract &Here"
     IDS_HELPTEXT_HERE "Extracts the contents into this folder"
+    IDS_MENUITEM_OPEN "&Open"
     IDS_FRIENDLYNAME "Compressed (zipped) Folder"
 END
