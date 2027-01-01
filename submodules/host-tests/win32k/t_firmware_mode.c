@@ -21,6 +21,7 @@ static const TESTMODE Shallow[] = { { 1280, 1024, 32 }, { 1024, 768, 16 }, { 102
 
 static DEVMODEW Saved;
 static SIZEL Firmware, Driver;
+static BOOL AskedWddm;
 
 NTSTATUS
 EngpGetDisplayDriverParameters(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm)
@@ -46,6 +47,7 @@ EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Ou
     PVIDEO_MODE_INFORMATION Mode = Out;
 
     HOST_CHECK(Code == IOCTL_VIDEO_QUERY_CURRENT_MODE && OutSize == sizeof(*Mode));
+    HOST_CHECK_MSG(AskedWddm, "an XDDM driver without a mode was asked for its current one");
     *Returned = 0;
     if (Driver.cx == 0)
         return ERROR_NOT_READY;
@@ -91,7 +93,7 @@ Check(const char *Case, const TESTMODE *Modes, ULONG Count, BOOL Wddm, const TES
     Device.pdevmodeInfo = &Listed;
     Device.pDevModeList = Entries;
     Device.cDevModes = Count;
-    Device.WddmDevice = Wddm;
+    Device.WddmDevice = AskedWddm = Wddm;
     RtlZeroMemory(&Asked, sizeof(Asked));
     Asked.dmSize = sizeof(Asked);
     if (Request != NULL)
@@ -136,6 +138,7 @@ main(void)
     Set(1024, 0, 0, 0, 0, 0, 0);
     Check("a firmware framebuffer without a height", ByDepth, RTL_NUMBER_OF(ByDepth), FALSE, NULL, 1920, 1200, 8);
     Set(-1, -1, 1280, 1024, 0, 0, 32);
-    Check("the current mode of the driver without a firmware one", ByDepth, RTL_NUMBER_OF(ByDepth), FALSE, NULL, 1280, 1024, 32);
+    Check("the current mode of a WDDM driver", ByDepth, RTL_NUMBER_OF(ByDepth), TRUE, NULL, 1280, 1024, 32);
+    Check("no firmware framebuffer and a stored depth", ByDepth, RTL_NUMBER_OF(ByDepth), FALSE, NULL, 1280, 1024, 32);
     return HOST_CHECK_DONE();
 }

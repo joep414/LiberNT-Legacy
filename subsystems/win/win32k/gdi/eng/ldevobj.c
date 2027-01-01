@@ -1068,8 +1068,11 @@ LDEVOBJ_bProbeAndCaptureDevmode(
         LDEVOBJ_vUseFirmwareMode(pGraphicsDevice, &dmSearch);
     }
 
-    /* A display without a size of its own keeps the one its driver laid out for the monitor */
-    if (dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0 &&
+    /*
+     * A display without a size of its own keeps the one its driver laid out for the monitor.
+     * Only a WDDM driver has one before the first mode set: an XDDM miniport may read a mode it does not have yet.
+     */
+    if (pGraphicsDevice->WddmDevice && dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0 &&
         EngDeviceIoControl((HANDLE)pGraphicsDevice->DeviceObject, IOCTL_VIDEO_QUERY_CURRENT_MODE, NULL, 0,
                            &ModeInfo, sizeof(ModeInfo), &cbReturned) == ERROR_SUCCESS &&
         cbReturned >= sizeof(ModeInfo) && ModeInfo.VisScreenWidth != 0 && ModeInfo.VisScreenHeight != 0)
