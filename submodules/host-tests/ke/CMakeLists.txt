@@ -359,6 +359,21 @@ target_compile_options(ke_i386_ldt_switch PRIVATE -std=gnu11 -g -O1 -Wall -Wno-u
 target_include_directories(ke_i386_ldt_switch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.i386_ldt_switch COMMAND ke_i386_ldt_switch)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_context.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/i386/ke.h
+    BLOCKS "typedef struct _FLOATING_SAVE_CONTEXT" "} FLOATING_SAVE_CONTEXT, *PFLOATING_SAVE_CONTEXT;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_trap.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/traphdlr.c
+    FUNCTIONS KiTrap07Handler)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_save.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/cpu.c
+    BLOCKS "KeSaveFloatingPointState(" "}")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_restore.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/cpu.c
+    BLOCKS "KeRestoreFloatingPointState(" "}")
+add_executable(ke_i386_floating_save t_i386_floating_save.c ${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_context.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_trap.h ${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_save.h
+    ${CMAKE_CURRENT_BINARY_DIR}/i386_floating_save_restore.h)
+target_compile_options(ke_i386_floating_save PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function)
+target_include_directories(ke_i386_floating_save PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.i386_floating_save COMMAND ke_i386_floating_save)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_ldt_growth_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/ldt.c
         BLOCKS "typedef struct _KI_LDT_CHANGE" "} KI_LDT_CHANGE, *PKI_LDT_CHANGE;"

@@ -1182,8 +1182,6 @@ KeSaveFloatingPointState(
     _Out_ PKFLOATING_SAVE Save)
 {
     PFLOATING_SAVE_CONTEXT FsContext;
-    PFX_SAVE_AREA FxSaveAreaFrame;
-    PKPRCB CurrentPrcb;
 
     ASSERT(Save);
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
@@ -1219,27 +1217,15 @@ KeSaveFloatingPointState(
      */
     FsContext->PfxSaveArea = ALIGN_UP_POINTER_BY(FsContext->Buffer, 16);
 
-    _disable();
-    CurrentPrcb = KeGetCurrentPrcb();
-
     FsContext->CurrentThread = KeGetCurrentThread();
 
-    if (FsContext->CurrentThread != CurrentPrcb->NpxThread)
-    {
-        if ((CurrentPrcb->NpxThread != NULL) &&
-            (CurrentPrcb->NpxThread->NpxState == NPX_STATE_LOADED))
-        {
-            FxSaveAreaFrame = KiGetThreadNpxArea(CurrentPrcb->NpxThread);
+    _disable();
 
-            Ke386SaveFpuState(FxSaveAreaFrame);
-
-            CurrentPrcb->NpxThread->NpxState = NPX_STATE_NOT_LOADED;
-            FxSaveAreaFrame->NpxSavedCpu = 0;
-        }
-
-        CurrentPrcb->NpxThread = FsContext->CurrentThread;
-    }
-
+    /*
+     * If another thread's state is in the registers, this access faults and
+     * KiTrap07Handler loads ours. NpxThread must not name this thread before
+     * that, or the handler saves the foreign registers over our state.
+     */
     Ke386SaveFpuState(FsContext->PfxSaveArea);
 
     FsContext->OldNpxIrql = KeGetCurrentIrql();
