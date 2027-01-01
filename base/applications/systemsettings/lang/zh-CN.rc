@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "桌面模式"
     IDS_COLOR_DEPTH "颜色深度"
     IDS_BITS_FORMAT "%lu 位"
+    IDS_CLASSIC_DISPLAY "经典显示设置"
+    IDS_CLASSIC_DISPLAY_DESC "在显示属性中更改颜色深度和其他选项"
     IDS_NO_DISPLAY "没有显示器连接到桌面。"
     IDS_KEEP_DISPLAY "要保留这些显示设置吗?"
     IDS_KEEP_DISPLAY_TEXT "将在 %d 秒后还原为以前的显示设置。"

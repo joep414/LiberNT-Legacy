@@ -1730,6 +1730,40 @@ SetMode(PCWSTR Value, DWORD Light)
     return Old;
 }
 
+/* The Display page only shows the color depth; the display applet changes it */
+START_TEST(SettingsClassicDisplay)
+{
+    HWINEVENTHOOK Hook = NULL;
+    SETTINGS Settings;
+    ROWS Rows;
+    HWND Tab;
+    INT Row;
+
+    if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
+        goto Done;
+    ListRows(&Settings, &Rows);
+    Row = FindRow(&Rows, L"Classic display settings");
+    ok(Row >= 0, "The Display page has no link to the display applet\n");
+    if (Row < 0)
+        goto Done;
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The display applet could not be watched\n");
+    if (!Hook)
+        goto Done;
+    ExpectShown(L"Display Properties", NULL, FALSE);
+    SendMessageW(Rows.Row[Row], BM_CLICK, 0, 0);
+    ok(WaitShown() != NULL, "The link did not open the display applet\n");
+    if (!ShownWindow)
+        goto Done;
+    Tab = (HWND)SendMessageW(ShownWindow, PSM_GETTABCONTROL, 0, 0);
+    ok(SendMessageW(Tab, TCM_GETCURSEL, 0, 0) == 3, "The display applet did not open on its Settings page\n");
+    SendMessageW(ShownWindow, WM_CLOSE, 0, 0);
+Done:
+    if (Hook)
+        UnhookWinEvent(Hook);
+    CloseSettings(&Settings);
+}
+
 START_TEST(SettingsRows)
 {
     WCHAR Global[MAX_PATH];

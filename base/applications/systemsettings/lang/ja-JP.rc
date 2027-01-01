@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "デスクトップ モード"
     IDS_COLOR_DEPTH "色の深度"
     IDS_BITS_FORMAT "%lu ビット"
+    IDS_CLASSIC_DISPLAY "従来の画面設定"
+    IDS_CLASSIC_DISPLAY_DESC "画面のプロパティで色の深度やその他のオプションを変更します"
     IDS_NO_DISPLAY "デスクトップにディスプレイが接続されていません。"
     IDS_KEEP_DISPLAY "このディスプレイ設定を維持しますか?"
     IDS_KEEP_DISPLAY_TEXT "%d 秒後に以前のディスプレイ設定に戻ります。"

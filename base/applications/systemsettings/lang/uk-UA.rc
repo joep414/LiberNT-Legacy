@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "Режим робочого столу"
     IDS_COLOR_DEPTH "Глибина кольору"
     IDS_BITS_FORMAT "%lu біт"
+    IDS_CLASSIC_DISPLAY "Класичні параметри екрана"
+    IDS_CLASSIC_DISPLAY_DESC "Змінити глибину кольору та інші параметри у властивостях екрана"
     IDS_NO_DISPLAY "До робочого столу не підключено жодного дисплея."
     IDS_KEEP_DISPLAY "Зберегти ці параметри дисплея?"
     IDS_KEEP_DISPLAY_TEXT "Повернення до попередніх параметрів дисплея через %d с."

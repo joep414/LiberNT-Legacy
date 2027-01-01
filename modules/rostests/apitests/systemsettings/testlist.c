@@ -26,6 +26,7 @@ extern void func_ThemeRepaint(void);
 extern void func_SettingsBroadcast(void);
 extern void func_SettingsChoiceCommit(void);
 extern void func_SettingsChrome(void);
+extern void func_SettingsClassicDisplay(void);
 extern void func_SettingsColdFocus(void);
 extern void func_SettingsCrumbs(void);
 extern void func_SettingsGlassBand(void);
@@ -73,6 +74,7 @@ const struct test winetest_testlist[] =
     { "SettingsBroadcast", func_SettingsBroadcast },
     { "SettingsChoiceCommit", func_SettingsChoiceCommit },
     { "SettingsChrome", func_SettingsChrome },
+    { "SettingsClassicDisplay", func_SettingsClassicDisplay },
     { "SettingsColdFocus", func_SettingsColdFocus },
     { "SettingsCrumbs", func_SettingsCrumbs },
     { "SettingsGlassBand", func_SettingsGlassBand },

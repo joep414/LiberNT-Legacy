@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "Desktop mode"
     IDS_COLOR_DEPTH "Color depth"
     IDS_BITS_FORMAT "%lu-bit"
+    IDS_CLASSIC_DISPLAY "Classic display settings"
+    IDS_CLASSIC_DISPLAY_DESC "Change the color depth and other options in Display Properties"
     IDS_NO_DISPLAY "No display is attached to the desktop."
     IDS_KEEP_DISPLAY "Keep these display settings?"
     IDS_KEEP_DISPLAY_TEXT "Reverting to the previous display settings in %d seconds."

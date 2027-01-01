@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "وضع سطح المكتب"
     IDS_COLOR_DEPTH "عمق الألوان"
     IDS_BITS_FORMAT "%lu بت"
+    IDS_CLASSIC_DISPLAY "إعدادات العرض الكلاسيكية"
+    IDS_CLASSIC_DISPLAY_DESC "تغيير عمق الألوان وخيارات أخرى في خصائص الشاشة"
     IDS_NO_DISPLAY "لا توجد شاشة متصلة بسطح المكتب."
     IDS_KEEP_DISPLAY "هل تريد الاحتفاظ بإعدادات العرض هذه؟"
     IDS_KEEP_DISPLAY_TEXT "ستتم العودة إلى إعدادات العرض السابقة خلال %d ثانية."

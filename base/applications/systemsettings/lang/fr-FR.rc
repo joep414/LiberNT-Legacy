@@ -137,6 +137,8 @@ BEGIN
     IDS_DESKTOP_MODE "Mode du bureau"
     IDS_COLOR_DEPTH "Profondeur de couleur"
     IDS_BITS_FORMAT "%lu bits"
+    IDS_CLASSIC_DISPLAY "Paramètres d'affichage classiques"
+    IDS_CLASSIC_DISPLAY_DESC "Modifier la profondeur de couleur et d'autres options dans les propriétés d'affichage"
     IDS_NO_DISPLAY "Aucun écran n'est relié au bureau."
     IDS_KEEP_DISPLAY "Conserver ces paramètres d'affichage ?"
     IDS_KEEP_DISPLAY_TEXT "Retour aux paramètres d'affichage précédents dans %d secondes."

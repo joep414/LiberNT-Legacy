@@ -1023,6 +1023,13 @@ PrimaryDisplay()
     return std::wstring();
 }
 
+static void
+AddClassicDisplay(PageBuilder &page)
+{
+    page.Link(Str(IDS_CLASSIC_DISPLAY), Str(IDS_CLASSIC_DISPLAY_DESC), L"settings_20_regular",
+              [](int) { Launch(L"rundll32.exe", L"shell32.dll,Control_RunDLL desk.cpl,,@Settings"); });
+}
+
 void
 BuildDisplay(PageBuilder &page)
 {
@@ -1043,6 +1050,7 @@ BuildDisplay(PageBuilder &page)
         page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
         page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
+        AddClassicDisplay(page);
         return;
     }
     DisplayDevices(names);
@@ -1242,6 +1250,7 @@ BuildDisplay(PageBuilder &page)
     page.Info(Str(IDS_DESKTOP_MODE),
               Printf(L"%lu \x00D7 %lu, %lu Hz", current.dmPelsWidth, current.dmPelsHeight, current.dmDisplayFrequency));
     page.Info(Str(IDS_COLOR_DEPTH), Format(IDS_BITS_FORMAT, current.dmBitsPerPel));
+    AddClassicDisplay(page);
 }
 
 static const DWORD PowerTimes[] = { 60, 120, 180, 300, 600, 900, 1200, 1500, 1800, 2700, 3600, 7200, 10800,
