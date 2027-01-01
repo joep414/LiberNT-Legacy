@@ -1477,6 +1477,7 @@ IopLoadUnloadDriverInSystemProcess(
     _In_ BOOLEAN Unload)
 {
     IOP_LOAD_UNLOAD_PACKET Packet;
+    UNICODE_STRING SystemName;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1494,6 +1495,12 @@ IopLoadUnloadDriverInSystemProcess(
         return Packet.Status;
     }
 
+    SystemName.Length = SystemName.MaximumLength = DriverServiceName->Length;
+    SystemName.Buffer = ExAllocatePoolWithTag(PagedPool, SystemName.Length, TAG_IO_DRIVER_NAME);
+    if (SystemName.Buffer == NULL) return STATUS_NO_MEMORY;
+    RtlCopyMemory(SystemName.Buffer, DriverServiceName->Buffer, SystemName.Length);
+    Packet.DriverServiceName = &SystemName;
+
     KeInitializeEvent(&Packet.Event, NotificationEvent, FALSE);
     ExInitializeWorkItem(&Packet.WorkItem, IopLoadUnloadDriverWorker, &Packet);
     ExQueueWorkItem(&Packet.WorkItem, DelayedWorkQueue);
@@ -1501,6 +1508,7 @@ IopLoadUnloadDriverInSystemProcess(
     Status = KeWaitForSingleObject(&Packet.Event, UserRequest, KernelMode, FALSE, NULL);
     ASSERT(Status == STATUS_SUCCESS);
 
+    ExFreePoolWithTag(SystemName.Buffer, TAG_IO_DRIVER_NAME);
     return Packet.Status;
 }
 
