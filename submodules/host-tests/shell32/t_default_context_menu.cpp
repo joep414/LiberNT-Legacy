@@ -212,9 +212,11 @@ static void CheckText(const CStringW &Found, PCWSTR Expected, int Line)
 }
 #define CHECK_TEXT(Found, Expected) CheckText(Found, Expected, __LINE__)
 
-/* No separator is at an end of the menu or beside another one, whatever the parts add */
+/* No separator is at an end of the menu or beside another one, whatever the parts add, and the verbs give the default item that was announced */
 static void TestSeparators(void)
 {
+    UINT Defaults[2] = {};
+
     for (UINT i = 0; i < _countof(s_Cases); i++)
     {
         const MENU_CASE &Case = s_Cases[i];
@@ -243,7 +245,16 @@ static void TestSeparators(void)
             AppendMenuW(Shown, MF_STRING, 1, L"One");
             AppendMenuW(Shown, MF_STRING, 2, L"Two");
         }
+        s_Log[0] = 0;
         Menu->QueryContextMenu(Shown, Case.Style & USED_MENU ? 1 : 0, FIRST_ID, LAST_ID, Case.Flags);
+        /* The folder is asked for a default item when no verb is one. A handler has to know that before the verbs are there */
+        if (!Case.Style && !(Case.Flags & (CMF_NODEFAULT | CMF_DONOTPICKDEFAULT | CMF_NOVERBS)) && !wcsstr(Case.Keys, L"abcdefghijabcdefghij"))
+        {
+            const BOOL Has = SHELL32_HasDefaultVerb(Keys, KeyCount, Case.Flags);
+
+            HOST_CHECK_MSG(Has == !wcsstr(s_Log, L"cb14"), "case %u (%s, flags %x): %d", i, (PCSTR)CStringA(Case.Keys), Case.Flags, Has);
+            Defaults[Has]++;
+        }
         for (int j = 0; j < GetMenuItemCount(Shown); j++)
         {
             const BOOL Separator = HostIsSeparator(Shown, j);
@@ -262,6 +273,7 @@ static void TestSeparators(void)
         ILFree(Item);
         DropKeys();
     }
+    HOST_CHECK(Defaults[FALSE] && Defaults[TRUE]);
     s_Style = 0;
 }
 

@@ -385,6 +385,42 @@ static BOOL CollectVerbs(HKEY Shell, UINT Flags, CSimpleArray<CStringW> &Verbs)
     return CanBeDefault;
 }
 
+static BOOL IsLeftOut(HKEY Verb, PCWSTR Name, UINT Flags)
+{
+    return !_wcsicmp(Name, L"printto") || RegValueExists(Verb, L"ProgrammaticAccessOnly") ||
+           (!(Flags & CMF_EXTENDEDVERBS) && RegValueExists(Verb, L"Extended"));
+}
+
+/* Whether the verbs of these classes will give the menu its default item. A handler cannot see that, because the verbs come after it */
+BOOL SHELL32_HasDefaultVerb(const HKEY *Keys, UINT Count, UINT Flags)
+{
+    for (UINT i = 0; i < Count; i++)
+    {
+        CSimpleArray<CStringW> Names;
+        CRegKey Shell;
+
+        if (Shell.Open(Keys[i], L"shell", KEY_READ) || !CollectVerbs(Shell, Flags, Names) ||
+            RegValueExists(Keys[i], L"NoStaticDefaultVerb"))
+        {
+            continue;
+        }
+        for (int Name = 0; Name < Names.GetSize(); Name++)
+        {
+            CRegKey Verb;
+
+            if (Verb.Open(Shell, Names[Name], KEY_READ) ||
+                (!(Flags & CMF_DISABLEDVERBS) && RegValueExists(Verb, L"LegacyDisable")) || IsLeftOut(Verb, Names[Name], Flags))
+            {
+                continue;
+            }
+            if (!RegValueExists(Verb, L"NeverDefault"))
+                return TRUE;
+            break;
+        }
+    }
+    return FALSE;
+}
+
 /* The name of the key or its value is a class id. CLSIDFromString would also take the name of a class, and "New" is one */
 static BOOL ReadHandlerClass(HKEY Handlers, PCWSTR Name, CLSID &Class)
 {
@@ -996,12 +1032,8 @@ BOOL CStandardContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDST
     DWORD Policy;
     CLSID Class;
 
-    if (!_wcsicmp(Name, L"printto") || RegValueExists(Verb, L"ProgrammaticAccessOnly") ||
-        (!(Flags & CMF_EXTENDEDVERBS) && RegValueExists(Verb, L"Extended")) ||
-        (RegValueExists(Verb, L"OnlyInBrowserWindow") && !IsInBrowserWindow(m_Site)))
-    {
+    if (IsLeftOut(Verb, Name, Flags) || (RegValueExists(Verb, L"OnlyInBrowserWindow") && !IsInBrowserWindow(m_Site)))
         return TRUE;
-    }
     /* FIXME: the class keys have no OnlyInBrowserWindow for this verb */
     if (!ForInvoke && !_wcsicmp(Name, L"opennewwindow") && !IsInBrowserWindow(m_Site))
         return TRUE;

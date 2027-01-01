@@ -320,23 +320,10 @@ START_TEST(DriveDesktopShortcut)
 }
 
 /* The verb that a double click runs */
-static void TestDefaultVerb(PCWSTR name, PCWSTR expected)
+static void TestItemDefaultVerb(IShellFolder *folder, PCUITEMID_CHILD child, PCWSTR name, PCWSTR expected)
 {
-    CComHeapPtr<ITEMIDLIST> item;
-    HRESULT hr = SHParseDisplayName(name, NULL, &item, 0, NULL);
-    ok(hr == S_OK, "%ls: SHParseDisplayName returned %#lx\n", name, hr);
-    if (hr != S_OK)
-        return;
-
-    CComPtr<IShellFolder> folder;
-    PCUITEMID_CHILD child;
-    hr = SHBindToParent(item, IID_PPV_ARG(IShellFolder, &folder), &child);
-    ok(hr == S_OK, "%ls: SHBindToParent returned %#lx\n", name, hr);
-    if (hr != S_OK)
-        return;
-
     CComPtr<IContextMenu> context;
-    hr = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&context));
+    HRESULT hr = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&context));
     ok(hr == S_OK && context, "%ls: getting the context menu returned %#lx\n", name, hr);
     if (hr != S_OK || !context)
         return;
@@ -357,6 +344,45 @@ static void TestDefaultVerb(PCWSTR name, PCWSTR expected)
     DestroyMenu(menu);
 }
 
+static void TestDefaultVerb(PCWSTR name, PCWSTR expected)
+{
+    CComHeapPtr<ITEMIDLIST> item;
+    HRESULT hr = SHParseDisplayName(name, NULL, &item, 0, NULL);
+    ok(hr == S_OK, "%ls: SHParseDisplayName returned %#lx\n", name, hr);
+    if (hr != S_OK)
+        return;
+
+    CComPtr<IShellFolder> folder;
+    PCUITEMID_CHILD child;
+    hr = SHBindToParent(item, IID_PPV_ARG(IShellFolder, &folder), &child);
+    ok(hr == S_OK, "%ls: SHBindToParent returned %#lx\n", name, hr);
+    if (hr != S_OK)
+        return;
+
+    TestItemDefaultVerb(folder, child, name, expected);
+}
+
+static void TestFileTypeDefaultVerb(void)
+{
+    static const WCHAR extension[] = L"Software\\Classes\\.lntverbtest", program[] = L"Software\\Classes\\lntverbtest.file";
+    WCHAR path[MAX_PATH], command[] = L"cmd.exe /c exit";
+
+    SHSetValueW(HKEY_CURRENT_USER, extension, NULL, REG_SZ, L"lntverbtest.file", sizeof(L"lntverbtest.file"));
+    SHSetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\lntverbtest.file\\shell\\attach\\command", NULL, REG_SZ, command, sizeof(command));
+    GetTempPathW(_countof(path), path);
+    PathAppendW(path, L"verb.lntverbtest");
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Creating the file failed with %lu\n", GetLastError());
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(file);
+        TestDefaultVerb(path, L"attach");
+        DeleteFileW(path);
+    }
+    SHDeleteKeyW(HKEY_CURRENT_USER, extension);
+    SHDeleteKeyW(HKEY_CURRENT_USER, program);
+}
+
 START_TEST(DesktopDefaultVerbs)
 {
     WCHAR drive[] = L"C:\\", windows[MAX_PATH];
@@ -373,6 +399,7 @@ START_TEST(DesktopDefaultVerbs)
     TestDefaultVerb(L"::{645FF040-5081-101B-9F08-00AA002F954E}", L"open");
     TestDefaultVerb(drive, L"open");
     TestDefaultVerb(windows, L"open");
+    TestFileTypeDefaultVerb();
     OleUninitialize();
 }
 

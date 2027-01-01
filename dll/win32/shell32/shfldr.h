@@ -192,6 +192,8 @@ static inline BOOL IsIllegalFsFileName(PCWSTR Name)
 void CloseRegKeyArray(HKEY* array, UINT cKeys);
 LSTATUS AddClassKeyToArray(const WCHAR* szClass, HKEY* array, UINT* cKeys);
 LSTATUS AddClsidKeyToArray(REFCLSID clsid, HKEY* array, UINT* cKeys);
+void AddFileTypeKeysToArray(PCWSTR Extension, BOOL Single, HKEY* array, UINT* cKeys);
+BOOL SHELL32_HasDefaultVerb(const HKEY* Keys, UINT Count, UINT Flags);
 void AddFSClassKeysToArray(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, HKEY* array, UINT* cKeys);
 void AddPidlClassKeysToArray(LPCITEMIDLIST pidl, HKEY* array, UINT* cKeys);
 

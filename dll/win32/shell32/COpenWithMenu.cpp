@@ -1235,6 +1235,8 @@ COpenWithMenu::COpenWithMenu()
 {
     m_idCmdFirst = 0;
     m_idCmdLast = 0;
+    m_hSubMenu = NULL;
+    m_bSingle = FALSE;
     m_pAppList = new COpenWithList;
 }
 
@@ -1355,6 +1357,14 @@ static const CMVERBMAP g_VerbMap[] =
     { NULL }
 };
 
+BOOL COpenWithMenu::HasDefaultVerb(UINT uFlags)
+{
+    CRegKeyHandleArray Keys;
+
+    AddFileTypeKeysToArray(PathFindExtensionW(m_wszPath), m_bSingle, Keys, Keys);
+    return SHELL32_HasDefaultVerb(Keys, Keys, uFlags);
+}
+
 HRESULT WINAPI COpenWithMenu::QueryContextMenu(
     HMENU hMenu,
     UINT indexMenu,
@@ -1364,10 +1374,11 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
 {
     TRACE("hMenu %p indexMenu %u idFirst %u idLast %u uFlags %u\n", hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
 
-    INT DefaultPos = GetMenuDefaultItem(hMenu, TRUE, 0);
+    /* The verbs of the file come after this item, so the menu alone does not tell if it will have a default item */
+    const BOOL bDefault = GetMenuDefaultItem(hMenu, TRUE, 0) == (UINT)-1 && !HasDefaultVerb(uFlags);
 
     WCHAR wszName[100];
-    UINT NameId = (DefaultPos == -1 ? IDS_OPEN : IDS_OPEN_WITH);
+    UINT NameId = (bDefault ? IDS_OPEN : IDS_OPEN_WITH);
     if (!LoadStringW(shell32_hInstance, NameId, wszName, _countof(wszName)))
     {
         ERR("Failed to load string\n");
@@ -1378,14 +1389,14 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
     m_idCmdFirst = m_idCmdLast = idCmdFirst;
     m_hSubMenu = NULL;
 
-    /* We can only be a submenu if we are not the default */
-    if (DefaultPos != -1)
+    /* We can only be a submenu if we are not the default, and nobody sees the menu that is asked for its default item only */
+    if (!bDefault && !(uFlags & CMF_DEFAULTONLY))
     {
         /* Load applications list */
         m_pAppList->Load();
         m_pAppList->LoadRecommended(m_wszPath);
 
-        /* Create submenu only if there is more than one application and menu has a default item */
+        /* Create submenu only if there is more than one application */
         if (m_pAppList->GetRecommendedCount() > 1)
         {
             m_hSubMenu = CreatePopupMenu();
@@ -1419,7 +1430,7 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
     mii.fType = MFT_STRING;
     mii.dwTypeData = (LPWSTR)wszName;
     mii.fState = MFS_ENABLED;
-    if (DefaultPos == -1)
+    if (bDefault)
     {
         mii.fState |= MFS_DEFAULT;
         indexMenu = 0;
@@ -1519,6 +1530,7 @@ COpenWithMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder,
 
     pidlFolder2 = HIDA_GetPIDLFolder(pida);
     pidlChild = HIDA_GetPIDLItem(pida, 0);
+    m_bSingle = pida->cidl == 1;
 
     if (!_ILIsValue(pidlChild))
     {
