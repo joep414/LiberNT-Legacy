@@ -57,9 +57,17 @@ typedef struct _RpcContextHandle
     UUID uuid;
     /* a call, not a thread, holds the lock: it may be answered by another thread */
     BOOL locked; /* CS RpcAssoc.cs */
-    CONDITION_VARIABLE unlocked;
+    struct list waiting_calls; /* CS RpcAssoc.cs, empty unless locked */
     unsigned int refs;
 } RpcContextHandle;
+
+/* A call that waits for the lock of a context handle, on the stack of its thread */
+struct waiting_call
+{
+    struct list entry;
+    CONDITION_VARIABLE granted_cv;
+    BOOL granted;
+};
 
 static void RpcContextHandle_Destroy(RpcContextHandle *context_handle);
 
@@ -479,7 +487,7 @@ RPC_STATUS RpcServerAssoc_AllocateContextHandle(RpcAssoc *assoc, void *CtxGuard,
         return RPC_S_OUT_OF_MEMORY;
 
     context_handle->ctx_guard = CtxGuard;
-    InitializeConditionVariable(&context_handle->unlocked);
+    list_init(&context_handle->waiting_calls);
     context_handle->refs = 1;
 
     /* lock here to mirror unmarshall, so we don't need to special-case the
@@ -492,6 +500,44 @@ RPC_STATUS RpcServerAssoc_AllocateContextHandle(RpcAssoc *assoc, void *CtxGuard,
 
     *SContext = (NDR_SCONTEXT)context_handle;
     return RPC_S_OK;
+}
+
+/* Calls get the lock in the order in which they came: a client that polls must not keep passing one that waits.
+ * The caller holds RpcAssoc.cs. */
+static void RpcContextHandle_Lock(RpcAssoc *assoc, RpcContextHandle *context_handle)
+{
+    struct waiting_call call;
+
+    if (!context_handle->locked)
+    {
+        context_handle->locked = TRUE;
+        return;
+    }
+
+    InitializeConditionVariable(&call.granted_cv);
+    call.granted = FALSE;
+    list_add_tail(&context_handle->waiting_calls, &call.entry);
+    while (!call.granted)
+        SleepConditionVariableCS(&call.granted_cv, &assoc->cs, INFINITE);
+}
+
+/* Hands the lock to the call that has waited longest. The caller holds RpcAssoc.cs. */
+static void RpcContextHandle_Unlock(RpcContextHandle *context_handle)
+{
+    struct list *first = list_head(&context_handle->waiting_calls);
+    struct waiting_call *call;
+
+    assert(context_handle->locked);
+    if (!first)
+    {
+        context_handle->locked = FALSE;
+        return;
+    }
+
+    call = LIST_ENTRY(first, struct waiting_call, entry);
+    list_remove(&call->entry);
+    call->granted = TRUE;
+    WakeConditionVariable(&call->granted_cv);
 }
 
 BOOL RpcContextHandle_IsGuardCorrect(NDR_SCONTEXT SContext, void *CtxGuard)
@@ -516,11 +562,7 @@ RPC_STATUS RpcServerAssoc_FindContextHandle(RpcAssoc *assoc, const UUID *uuid,
             {
                 *locked = lock && !RPCRT4_IsThreadContextHandleLocked(*SContext);
                 if (*locked)
-                {
-                    while (context_handle->locked)
-                        SleepConditionVariableCS(&context_handle->unlocked, &assoc->cs, INFINITE);
-                    context_handle->locked = TRUE;
-                }
+                    RpcContextHandle_Lock(assoc, context_handle);
                 LeaveCriticalSection(&assoc->cs);
                 TRACE("found %p\n", context_handle);
                 return RPC_S_OK;
@@ -592,11 +634,7 @@ unsigned int RpcServerAssoc_ReleaseContextHandle(RpcAssoc *assoc, NDR_SCONTEXT S
 
     EnterCriticalSection(&assoc->cs);
     if (release_lock)
-    {
-        assert(context_handle->locked);
-        context_handle->locked = FALSE;
-        WakeConditionVariable(&context_handle->unlocked);
-    }
+        RpcContextHandle_Unlock(context_handle);
     assert(context_handle->refs != 0);
     refs = --context_handle->refs;
     if (!refs)
