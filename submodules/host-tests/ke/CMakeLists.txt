@@ -77,6 +77,13 @@ host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.quark_cache_topology SOURCE t_quark_cache_topology.c COMPONENT ntoskrnl)
+foreach(Arch i386 amd64)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/${Arch}_invalidate_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/${Arch}/cpu.c
+        FUNCTIONS KiInvalidateCachesWorker? KeInvalidateAllCaches)
+    host_c_test(NAME ke.${Arch}_invalidate_all_caches SOURCE t_invalidate_all_caches.c COMPONENT ntoskrnl
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES TEST_CODE="${Arch}_invalidate_code.h"
+        SOURCES ${CMAKE_CURRENT_BINARY_DIR}/${Arch}_invalidate_code.h)
+endforeach()
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)

@@ -69,6 +69,14 @@ void _mm_mfence(void)
 
 VOID __wbinvd(VOID) { Wbinvd++; }
 
+static ULONG Broadcasts;
+
+ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER BroadcastFunction, ULONG_PTR Context)
+{
+    Broadcasts++;
+    return BroadcastFunction(Context);
+}
+
 static VOID ProcessorFlush(void const *Address)
 {
 #if defined(__x86_64__)
@@ -109,7 +117,7 @@ static VOID Run(ULONG Max, ULONG Edx, ULONG Ebx)
     MaxLeaf = Max;
     Leaf1Edx = Edx;
     Leaf7Ebx = Ebx;
-    Ordered = Unordered = Faulted = Wbinvd = Fences = FencesAfterLast = 0;
+    Ordered = Unordered = Faulted = Wbinvd = Broadcasts = Fences = FencesAfterLast = 0;
     KeInvalidateRangeAllCaches(Pages + 0x20, (LINES - 1) * PAGE_SIZE);
 }
 
@@ -147,6 +155,7 @@ int main(void)
 
     Run(0x20, 0, 1u << 23);
     HOST_CHECK_MSG(Wbinvd == 1 && Ordered + Unordered == 0, "without a line flush the whole cache is written back");
+    HOST_CHECK_MSG(Broadcasts == 1, "the write-back reaches every processor: %u broadcasts", Broadcasts);
 
     HostFaultHook = NULL;
     return HOST_CHECK_DONE();

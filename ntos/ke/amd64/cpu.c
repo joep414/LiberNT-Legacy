@@ -702,11 +702,22 @@ KxRestoreFloatingPointState(
     return STATUS_SUCCESS;
 }
 
+static
+ULONG_PTR
+NTAPI
+KiInvalidateCachesWorker(
+    _In_ ULONG_PTR Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    __wbinvd();
+    return 0;
+}
+
 BOOLEAN
 NTAPI
 KeInvalidateAllCaches(VOID)
 {
-    __wbinvd();
+    KeIpiGenericCall(KiInvalidateCachesWorker, 0);
     return TRUE;
 }
 
@@ -735,7 +746,7 @@ KeInvalidateRangeAllCaches(
     KiCpuId(&CpuInfo, 1);
     if (!(CpuInfo.Edx & (1UL << 19)))
     {
-        __wbinvd();
+        KeInvalidateAllCaches();
         return;
     }
 
