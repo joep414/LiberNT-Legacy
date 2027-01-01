@@ -90,6 +90,17 @@ EngGetTickCount(
 
 #define EngGetTickCount32() (ULONG)EngGetTickCount()
 
+FORCEINLINE
+ULONG_PTR
+EngUserZeroBits(VOID)
+{
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process() != NULL)
+        return MAXLONG;
+#endif
+    return 0;
+}
+
 HANDLE
 APIENTRY
 EngSecureMemForRead(

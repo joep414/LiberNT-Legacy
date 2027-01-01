@@ -1157,6 +1157,7 @@ WEAK LONG_PTR ObfReferenceObject(PVOID Object) { (void)Object; return __atomic_a
 WEAK LONG_PTR ObfDereferenceObject(PVOID Object) { (void)Object; return __atomic_sub_fetch(&HostObjectReferences, 1, __ATOMIC_SEQ_CST); }
 WEAK LONG_PTR ObfReferenceObjectWithTag(PVOID Object, ULONG Tag) { (void)Tag; return ObfReferenceObject(Object); }
 WEAK LONG_PTR ObfDereferenceObjectWithTag(PVOID Object, ULONG Tag) { (void)Tag; return ObfDereferenceObject(Object); }
+WEAK PVOID PsGetCurrentProcessWow64Process(VOID) { return NULL; }
 WEAK VOID ObDereferenceObjectDeferDelete(PVOID Object) { ObfDereferenceObject(Object); }
 WEAK VOID ObDereferenceObjectDeferDeleteWithTag(PVOID Object, ULONG Tag) { (void)Tag; ObfDereferenceObject(Object); }
 WEAK BOOLEAN ObReferenceObjectSafe(PVOID Object) { ObfReferenceObject(Object); return TRUE; }

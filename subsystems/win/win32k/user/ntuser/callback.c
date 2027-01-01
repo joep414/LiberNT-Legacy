@@ -333,7 +333,7 @@ co_IntCallWindowProc(WNDPROC Proc,
       CopyDataUserSize = Source->cbData;
       Status = ZwAllocateVirtualMemory(NtCurrentProcess(),
                                        &CopyDataUser,
-                                       0,
+                                       EngUserZeroBits(),
                                        &CopyDataUserSize,
                                        MEM_COMMIT | MEM_RESERVE,
                                        PAGE_READWRITE);

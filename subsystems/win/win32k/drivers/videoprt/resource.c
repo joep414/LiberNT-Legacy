@@ -330,6 +330,20 @@ IntVideoPortMapPhysicalMemory(
    HANDLE hMemObj;
    NTSTATUS Status;
    SIZE_T Size;
+   ULONG_PTR ZeroBits = 0;
+#ifdef _WIN64
+   PEPROCESS Target;
+
+   Status = ObReferenceObjectByHandle(Process, 0, *PsProcessType, KernelMode, (PVOID *)&Target, NULL);
+   if (!NT_SUCCESS(Status))
+   {
+      WARN_(VIDEOPRT, "The process of a mapping is not valid (0x%x)\n", Status);
+      return Status;
+   }
+   if (PsGetProcessWow64Process(Target) != NULL)
+      ZeroBits = MAXLONG;
+   ObDereferenceObject(Target);
+#endif
 
    /* Initialize object attribs */
    RtlInitUnicodeString(&UnicodeString, L"\\Device\\PhysicalMemory");
@@ -351,7 +365,7 @@ IntVideoPortMapPhysicalMemory(
    Status = ZwMapViewOfSection(hMemObj,
                                Process,
                                VirtualAddress,
-                               0,
+                               ZeroBits,
                                Size,
                                (PLARGE_INTEGER)(&PhysicalAddress),
                                &Size,

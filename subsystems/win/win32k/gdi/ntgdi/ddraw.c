@@ -415,8 +415,8 @@ DDRAW_pvUserMemoryAlloc(
 {
     PVOID pv = NULL;
 
-    if (cj == 0 || !NT_SUCCESS(ZwAllocateVirtualMemory(NtCurrentProcess(), &pv, 0, &cj, MEM_RESERVE | MEM_COMMIT,
-                                                      PAGE_READWRITE)))
+    if (cj == 0 || !NT_SUCCESS(ZwAllocateVirtualMemory(NtCurrentProcess(), &pv, EngUserZeroBits(), &cj,
+                                                      MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
     {
         return NULL;
     }

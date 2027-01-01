@@ -16,9 +16,36 @@
 
 static UCHAR Kernel[4096];
 static HANDLE ViewProcess;
-static BOOLEAN FailUser, FailKernel;
+static BOOLEAN FailUser, FailKernel, Wow64;
+static ULONG_PTR ViewZeroBits;
+static LONG References;
+static UCHAR Target;
+static POBJECT_TYPE ProcessType;
+POBJECT_TYPE *PsProcessType = &ProcessType;
 static ULONG Unmaps, KernelMaps, ViewProtect;
 static VIDEO_PORT_DEVICE_EXTENSION *Device;
+
+NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJECT_TYPE Type, KPROCESSOR_MODE Mode,
+                                         PVOID *Object, POBJECT_HANDLE_INFORMATION Information)
+{
+    HOST_CHECK(Handle == PROCESS || Handle == NtCurrentProcess());
+    HOST_CHECK(Type == ProcessType && Mode == KernelMode);
+    References++;
+    *Object = &Target;
+    return STATUS_SUCCESS;
+}
+
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
+{
+    HOST_CHECK(Object == &Target && References > 0);
+    return --References;
+}
+
+PVOID NTAPI PsGetProcessWow64Process(PEPROCESS Process)
+{
+    HOST_CHECK((PVOID)Process == &Target && References > 0);
+    return Wow64 ? &Target : NULL;
+}
 
 BOOLEAN NTAPI HalTranslateBusAddress(INTERFACE_TYPE InterfaceType, ULONG BusNumber, PHYSICAL_ADDRESS BusAddress,
                                      PULONG AddressSpace, PPHYSICAL_ADDRESS TranslatedAddress)
@@ -66,6 +93,7 @@ NTSTATUS NTAPI ZwMapViewOfSection(HANDLE SectionHandle, HANDLE ProcessHandle, PV
         return STATUS_INVALID_PARAMETER;
     ViewProcess = ProcessHandle;
     ViewProtect = Win32Protect;
+    ViewZeroBits = ZeroBits;
     *BaseAddress = USER_VIEW;
     return STATUS_SUCCESS;
 }
@@ -120,6 +148,13 @@ int main(void)
     HOST_CHECK_MSG(Map(PROCESS, VIDEO_MEMORY_SPACE_P6CACHE) == NO_ERROR && ViewProtect == (PAGE_READWRITE | PAGE_WRITECOMBINE),
                    "a mapping in a process can be write-combined");
     Unmap(USER_VIEW, PROCESS);
+
+    HOST_CHECK_MSG(ViewZeroBits == 0, "a mapping in a native process may be anywhere");
+    Wow64 = TRUE;
+    HOST_CHECK_MSG(Map(PROCESS, 0) == NO_ERROR && ViewZeroBits == 0x7fffffff && References == 0,
+                   "a mapping in a 32-bit process is where it can reach it");
+    Unmap(USER_VIEW, PROCESS);
+    Wow64 = FALSE;
 
     FailUser = TRUE;
     HOST_CHECK_MSG(Map(PROCESS, 0) == ERROR_NOT_ENOUGH_MEMORY, "a failed mapping in a process is an error");
