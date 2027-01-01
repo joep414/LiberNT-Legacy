@@ -129,18 +129,10 @@ static HRESULT SetFolderIcons(IShellFolder *Folder, PCUITEMID_CHILD Item, IDefau
 static HRESULT SetFileIcon(IShellFolder *Folder, PCUITEMID_CHILD Item, IDefaultExtractIconInit *Init)
 {
     WCHAR Name[MAX_PATH], File[MAX_PATH];
-    DWORD Size = sizeof(File);
-    HKEY Key = FsItemName(Item, Name) ? FsOpenTypeKey(Name, L"DefaultIcon") : NULL;
-    LSTATUS Status = ERROR_FILE_NOT_FOUND;
     PCWSTR Source = swShell32Name;
     int Index = 0;
 
-    if (Key)
-    {
-        Status = RegGetValueW(Key, NULL, NULL, RRF_RT_REG_SZ, NULL, File, &Size);
-        RegCloseKey(Key);
-    }
-    if (!Status)
+    if (FsItemName(Item, Name) && FsTypeValue(Name, L"DefaultIcon", File, _countof(File)) == S_OK)
     {
         Index = PathParseIconLocationW(File);
         if (wcscmp(File, L"%1") != 0)

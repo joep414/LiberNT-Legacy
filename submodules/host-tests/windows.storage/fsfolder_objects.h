@@ -495,6 +495,13 @@ HRESULT SHELL32_AssocGetFileDescription(PCWSTR Name, PWSTR Buffer, UINT Count)
 {
     return StringCchPrintfW(Buffer, Count, L"%.60s type", PathFindExtensionW(Name));
 }
+
+/* Nothing is kept, so every test sees the registry as it is */
+HRESULT SHELL_GetFileTypeString(PCWSTR Extension, PCWSTR Name, FILE_TYPE_READER Reader, PWSTR Buffer, UINT Length)
+{
+    return Reader(Extension, Name, Buffer, Length);
+}
+
 HMENU WINAPI CreatePopupMenu(void)
 {
     if (MenusFail)

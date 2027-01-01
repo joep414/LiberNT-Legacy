@@ -46,55 +46,98 @@ HRESULT FsItemPath(PCWSTR Directory, PCUIDLIST_RELATIVE Item, PWSTR Path)
     return hr;
 }
 
-static HKEY OpenBelow(HKEY Parent, PCWSTR Name, PCWSTR SubKey)
+static LSTATUS OpenBelow(HKEY Parent, PCWSTR Name, PCWSTR SubKey, HKEY *Key)
 {
-    HKEY Class, Key;
+    HKEY Class;
     LSTATUS Status;
 
-    if (!*Name || RegOpenKeyExW(Parent, Name, 0, KEY_READ, &Class))
-        return NULL;
-    Status = RegOpenKeyExW(Class, SubKey, 0, KEY_READ, &Key);
+    if (!*Name)
+        return ERROR_FILE_NOT_FOUND;
+    Status = RegOpenKeyExW(Parent, Name, 0, KEY_READ, &Class);
+    if (Status)
+        return Status;
+    Status = RegOpenKeyExW(Class, SubKey, 0, KEY_READ, Key);
     RegCloseKey(Class);
-    return Status ? NULL : Key;
+    return Status;
+}
+
+/* A missing key is an answer that can be kept, any other error is not */
+static LSTATUS WorseError(LSTATUS First, LSTATUS Second)
+{
+    return First == ERROR_FILE_NOT_FOUND ? Second : First;
 }
 
 /* Each part is opened by itself: a file name, a class and a perceived type can all be as long as a key name */
-HKEY FsOpenTypeKey(PCWSTR Name, PCWSTR SubKey)
+static LSTATUS OpenTypeKey(PCWSTR Extension, PCWSTR SubKey, HKEY *Key)
 {
-    PCWSTR Extension = PathFindExtensionW(Name);
     WCHAR Class[MAX_PATH];
     DWORD Size = sizeof(Class);
-    HKEY Systems, Key;
+    LSTATUS Status, Failure;
+    HKEY Systems;
 
-    if (!*Extension)
-        return NULL;
-    Key = OpenBelow(HKEY_CLASSES_ROOT, Extension, SubKey);
-    if (!Key && !RegGetValueW(HKEY_CLASSES_ROOT, Extension, NULL, RRF_RT_REG_SZ, NULL, Class, &Size))
-        Key = OpenBelow(HKEY_CLASSES_ROOT, Class, SubKey);
-    if (Key || RegOpenKeyExW(HKEY_CLASSES_ROOT, L"SystemFileAssociations", 0, KEY_READ, &Systems))
-        return Key;
+    Failure = OpenBelow(HKEY_CLASSES_ROOT, Extension, SubKey, Key);
+    if (!Failure)
+        return ERROR_SUCCESS;
 
-    Key = OpenBelow(Systems, Extension, SubKey);
-    Size = sizeof(Class);
-    if (!Key && !RegGetValueW(HKEY_CLASSES_ROOT, Extension, L"PerceivedType", RRF_RT_REG_SZ, NULL, Class, &Size))
-        Key = OpenBelow(Systems, Class, SubKey);
+    Status = RegGetValueW(HKEY_CLASSES_ROOT, Extension, NULL, RRF_RT_REG_SZ, NULL, Class, &Size);
+    if (!Status)
+        Status = OpenBelow(HKEY_CLASSES_ROOT, Class, SubKey, Key);
+    if (!Status)
+        return ERROR_SUCCESS;
+    Failure = WorseError(Failure, Status);
+
+    Status = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"SystemFileAssociations", 0, KEY_READ, &Systems);
+    if (Status)
+        return WorseError(Failure, Status);
+
+    Status = OpenBelow(Systems, Extension, SubKey, Key);
+    if (Status)
+    {
+        Failure = WorseError(Failure, Status);
+        Size = sizeof(Class);
+        Status = RegGetValueW(HKEY_CLASSES_ROOT, Extension, L"PerceivedType", RRF_RT_REG_SZ, NULL, Class, &Size);
+        if (!Status)
+            Status = OpenBelow(Systems, Class, SubKey, Key);
+    }
     RegCloseKey(Systems);
-    return Key;
+    return Status ? WorseError(Failure, Status) : ERROR_SUCCESS;
+}
+
+static HRESULT CacheableResult(LSTATUS Status)
+{
+    if (!Status)
+        return S_OK;
+    return Status == ERROR_FILE_NOT_FOUND ? S_FALSE : HRESULT_FROM_WIN32(Status);
+}
+
+static HRESULT CALLBACK ReadTypeValue(PCWSTR Extension, PCWSTR SubKey, PWSTR Text, UINT Length)
+{
+    DWORD Size = Length * sizeof(WCHAR);
+    HKEY Key;
+    LSTATUS Status = OpenTypeKey(Extension, SubKey, &Key);
+
+    if (!Status)
+    {
+        Status = RegGetValueW(Key, NULL, NULL, RRF_RT_REG_SZ, NULL, Text, &Size);
+        RegCloseKey(Key);
+    }
+    return CacheableResult(Status);
+}
+
+/* S_OK only for a type that has the key with a default value */
+HRESULT FsTypeValue(PCWSTR Name, PCWSTR SubKey, PWSTR Text, UINT Length)
+{
+    PCWSTR Extension = PathFindExtensionW(Name);
+
+    return *Extension ? SHELL_GetFileTypeString(Extension, SubKey, ReadTypeValue, Text, Length) : S_FALSE;
 }
 
 /* S_FALSE for a type that names no class */
 HRESULT FsTypeClass(PCWSTR Name, PCWSTR SubKey, CLSID *Class)
 {
     WCHAR Text[CHARS_IN_GUID];
-    DWORD Size = sizeof(Text);
-    HKEY Key = FsOpenTypeKey(Name, SubKey);
-    LSTATUS Status;
 
-    if (!Key)
-        return S_FALSE;
-    Status = RegGetValueW(Key, NULL, NULL, RRF_RT_REG_SZ, NULL, Text, &Size);
-    RegCloseKey(Key);
-    if (Status)
+    if (FsTypeValue(Name, SubKey, Text, _countof(Text)) != S_OK)
         return S_FALSE;
     if (!RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked",
                       Text, RRF_RT_REG_SZ, NULL, NULL, NULL))
@@ -155,18 +198,32 @@ HRESULT FsDirectoryClass(PCWSTR Directory, PCWSTR Entry, CLSID *Class)
     return CLSIDFromString(Text, Class);
 }
 
-BOOL SHELL_FS_HideExtension(LPCWSTR pwszPath)
+static HRESULT CALLBACK ReadNeverShowExt(PCWSTR Extension, PCWSTR ValueName, PWSTR Text, UINT Length)
 {
     WCHAR Class[MAX_PATH];
     DWORD Size = sizeof(Class);
+    LSTATUS Status = RegGetValueW(HKEY_CLASSES_ROOT, Extension, NULL, RRF_RT_REG_SZ, NULL, Class, &Size);
+
+    UNREFERENCED_PARAMETER(Length);
+    *Text = UNICODE_NULL;
+    if (!Status && !*Class)
+        Status = ERROR_FILE_NOT_FOUND;
+    if (!Status)
+        Status = RegGetValueW(HKEY_CLASSES_ROOT, Class, ValueName, RRF_RT_ANY, NULL, NULL, NULL);
+    return CacheableResult(Status);
+}
+
+BOOL SHELL_FS_HideExtension(LPCWSTR pwszPath)
+{
     PCWSTR Extension;
+    WCHAR Unused[1];
 
     /* TODO: a class with AlwaysShowExt shows its extension even when the others are hidden */
     if (!SHELL_GetSetting(SSF_SHOWEXTENSIONS, fShowExtensions))
         return TRUE;
     Extension = PathFindExtensionW(pwszPath);
-    return *Extension && !RegGetValueW(HKEY_CLASSES_ROOT, Extension, NULL, RRF_RT_REG_SZ, NULL, Class, &Size) && *Class &&
-           !RegGetValueW(HKEY_CLASSES_ROOT, Class, L"NeverShowExt", RRF_RT_ANY, NULL, NULL, NULL);
+    return *Extension &&
+           SHELL_GetFileTypeString(Extension, L"NeverShowExt", ReadNeverShowExt, Unused, _countof(Unused)) == S_OK;
 }
 
 void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)

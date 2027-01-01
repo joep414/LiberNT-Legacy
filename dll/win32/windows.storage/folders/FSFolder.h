@@ -15,7 +15,7 @@ BOOL FsItemName(PCUIDLIST_RELATIVE Item, PWSTR Name);
 HRESULT FsJoinPath(PCWSTR Directory, PCWSTR Name, PWSTR Path);
 HRESULT FsItemPath(PCWSTR Directory, PCUIDLIST_RELATIVE Item, PWSTR Path);
 
-HKEY FsOpenTypeKey(PCWSTR Name, PCWSTR SubKey);
+HRESULT FsTypeValue(PCWSTR Name, PCWSTR SubKey, PWSTR Text, UINT Length);
 HRESULT FsTypeClass(PCWSTR Name, PCWSTR SubKey, CLSID *Class);
 HRESULT FsItemClass(PCUIDLIST_RELATIVE Item, CLSID *Class);
 BOOL FsTypeIsFolder(PCWSTR Name, SFGAOF *Attributes);
