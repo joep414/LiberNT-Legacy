@@ -10,3 +10,4 @@ host_c_test(NAME videoprt.vbe_miniport SOURCE t_vbe_miniport.c COMPONENT videopr
 host_c_test(NAME videoprt.vga_miniport SOURCE t_vga_miniport.c COMPONENT videoprt)
 host_c_test(NAME videoprt.int10 SOURCE t_int10.c COMPONENT videoprt)
 host_c_test(NAME videoprt.rom_image SOURCE t_rom_image.c COMPONENT videoprt)
+host_c_test(NAME videoprt.access_range_slot SOURCE t_access_range_slot.c COMPONENT videoprt)

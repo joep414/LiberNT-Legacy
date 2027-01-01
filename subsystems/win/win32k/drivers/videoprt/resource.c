@@ -852,7 +852,7 @@ VideoPortGetAccessRanges(
                       DeviceExtension->MiniportAccessRanges,
                       DeviceExtension->MiniportAccessRangeCount * sizeof(VIDEO_ACCESS_RANGE));
         if (Slot)
-            *Slot = 0;
+            *Slot = DeviceExtension->SystemIoSlotNumber;
 
         return NO_ERROR;
     }
@@ -1026,7 +1026,7 @@ VideoPortGetAccessRanges(
         return ERROR_NOT_ENOUGH_MEMORY;
 
     /* Return the slot number if the caller wants it */
-    if (Slot != NULL) *Slot = DeviceExtension->SystemIoBusNumber;
+    if (Slot != NULL) *Slot = DeviceExtension->SystemIoSlotNumber;
 
     if (AllocatedResources->Count != 1)
     {
