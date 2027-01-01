@@ -30,6 +30,9 @@
 #define USB2_COMPLETE_SPLITS 3
 #define USB2_COMPLETE_SPLIT_DISTANCE 2
 
+/* Data that comes in later than this has its complete splits in the next frame */
+#define USB2_TT_ISOCHRONOUS_IN_LIMIT ((USB2_MICROFRAMES - USB2_COMPLETE_SPLIT_DISTANCE) * USB2_TT_MICROFRAME_BYTES)
+
 /* Token, handshake and the gaps between the packets of a split transaction, in bytes at high speed */
 #define USB2_START_SPLIT_OUT 58
 #define USB2_START_SPLIT_IN 39
@@ -52,13 +55,35 @@ USB2_IsHighSpeed(
     return TtEndpoint->Endpoint->EndpointProperties.DeviceSpeed == UsbHighSpeed;
 }
 
-/* A frame has the endpoints with the longest period first, the others would leave gaps in some of their frames */
+static
+BOOLEAN
+USB2_IsIsochronous(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    return TtEndpoint->Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS;
+}
+
+static
+BOOLEAN
+USB2_IsOut(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    return TtEndpoint->Endpoint->EndpointProperties.Direction == USBPORT_TRANSFER_DIRECTION_OUT;
+}
+
+/*
+ * A frame has the isochronous endpoints first, they are in every frame. Then come those with the longest period, the
+ * others would leave gaps in some of their frames.
+ */
 static
 BOOLEAN
 USB2_IsBehind(
     _In_ PUSB2_TT_ENDPOINT TtEndpoint,
     _In_ PUSB2_TT_ENDPOINT Other)
 {
+    if (USB2_IsIsochronous(TtEndpoint) != USB2_IsIsochronous(Other))
+        return USB2_IsIsochronous(Other);
+
     if (TtEndpoint->Place.Period != Other->Place.Period)
         return TtEndpoint->Place.Period < Other->Place.Period;
 
@@ -93,6 +118,7 @@ USB2_LayOutFrames(
 {
     PUSB2_TT_ENDPOINT TtEndpoint = NULL;
     ULONG End[USB2_FRAMES];
+    ULONG Limit;
     ULONG Start;
     ULONG Frame;
 
@@ -105,16 +131,56 @@ USB2_LayOutFrames(
         for (Frame = TtEndpoint->Place.Frame; Frame < USB2_FRAMES; Frame += TtEndpoint->Place.Period)
             Start = max(Start, End[Frame]);
 
-        if (Start + TtEndpoint->BusTime > USB2_TT_FRAME_LIMIT)
+        /* The splits of an isochronous transaction are all in one frame */
+        Limit = USB2_TT_FRAME_LIMIT;
+        if (USB2_IsIsochronous(TtEndpoint) && !USB2_IsOut(TtEndpoint))
+            Limit = USB2_TT_ISOCHRONOUS_IN_LIMIT;
+
+        if (Start + TtEndpoint->BusTime > Limit)
             return FALSE;
 
         for (Frame = TtEndpoint->Place.Frame; Frame < USB2_FRAMES; Frame += TtEndpoint->Place.Period)
             End[Frame] = Start + TtEndpoint->BusTime;
 
         TtEndpoint->Place.Microframe = (UCHAR)(Start / USB2_TT_MICROFRAME_BYTES);
+        TtEndpoint->Place.LastMicroframe = (UCHAR)((Start + TtEndpoint->BusTime - 1) / USB2_TT_MICROFRAME_BYTES);
     }
 
     return TRUE;
+}
+
+/*
+ * USB 2.0, 11.18.4: an isochronous transaction has a start split for every 188 bytes that go out. Nothing answers them.
+ * Coming in, it has one, and a complete split for every microframe in which data can arrive, and for the two after that.
+ */
+static
+ULONG
+USB2_GetStartSplits(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    ULONG Size = TtEndpoint->Endpoint->EndpointProperties.TotalMaxPacketSize;
+
+    if (!USB2_IsIsochronous(TtEndpoint) || !USB2_IsOut(TtEndpoint) || !Size)
+        return 1;
+
+    return (Size + USB2_TT_MICROFRAME_BYTES - 1) / USB2_TT_MICROFRAME_BYTES;
+}
+
+static
+ULONG
+USB2_GetCompleteSplits(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    ULONG Microframe = TtEndpoint->Place.Microframe;
+
+    if (!USB2_IsIsochronous(TtEndpoint))
+        return USB2_COMPLETE_SPLITS;
+
+    if (USB2_IsOut(TtEndpoint))
+        return 0;
+
+    return min(TtEndpoint->Place.LastMicroframe - Microframe + USB2_COMPLETE_SPLITS,
+               USB2_MICROFRAMES - USB2_COMPLETE_SPLIT_DISTANCE - Microframe);
 }
 
 static
@@ -125,22 +191,29 @@ USB2_AddSplits(
     _In_ ULONG Frame)
 {
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &TtEndpoint->Endpoint->EndpointProperties;
-    BOOLEAN IsOut = Properties->Direction == USBPORT_TRANSFER_DIRECTION_OUT;
-    ULONG Data = min(USB2_AddStuffedBits(Properties->TotalMaxPacketSize), USB2_TT_MICROFRAME_BYTES);
-    ULONG CompleteSplits = USB2_COMPLETE_SPLITS;
+    BOOLEAN IsOut = USB2_IsOut(TtEndpoint);
+    ULONG Data = USB2_AddStuffedBits(Properties->TotalMaxPacketSize);
+    ULONG CompleteSplits = USB2_GetCompleteSplits(TtEndpoint);
+    ULONG StartSplits = USB2_GetStartSplits(TtEndpoint);
     ULONG Microframe;
     ULONG Index;
+    ULONG i;
 
     /* USB 2.0, 11.18.4: a transaction in the last microframe that can have one needs one less */
-    if (TtEndpoint->Place.Microframe == 6)
+    if (TtEndpoint->Place.Microframe == 6 && CompleteSplits)
         CompleteSplits--;
 
     /* The frames of the bus start one microframe later than those of the controller */
     Microframe = Frame * USB2_MICROFRAMES + TtEndpoint->Place.Microframe + USB2_SCHEDULE_LENGTH - 1;
 
-    Index = Microframe % USB2_SCHEDULE_LENGTH;
-    Tt->StartSplits[Index]++;
-    Tt->SplitTime[Index] += USB2_CONTROLLER_DELAY + (IsOut ? USB2_START_SPLIT_OUT + Data : USB2_START_SPLIT_IN);
+    for (i = 0; i < StartSplits; i++)
+    {
+        Index = (Microframe + i) % USB2_SCHEDULE_LENGTH;
+        Tt->StartSplits[Index]++;
+        Tt->SplitTime[Index] += USB2_CONTROLLER_DELAY + (IsOut ? USB2_START_SPLIT_OUT : USB2_START_SPLIT_IN);
+        if (IsOut)
+            Tt->SplitTime[Index] += (USHORT)min(Data - i * USB2_TT_MICROFRAME_BYTES, USB2_TT_MICROFRAME_BYTES);
+    }
 
     Microframe += USB2_COMPLETE_SPLIT_DISTANCE;
     for (; CompleteSplits; CompleteSplits--, Microframe++)
@@ -148,7 +221,7 @@ USB2_AddSplits(
         Index = Microframe % USB2_SCHEDULE_LENGTH;
         Tt->SplitTime[Index] += USB2_CONTROLLER_DELAY + (IsOut ? USB2_COMPLETE_SPLIT_OUT : USB2_COMPLETE_SPLIT_IN);
         if (!IsOut)
-            Tt->ReplyTime[Index] += (USHORT)Data;
+            Tt->ReplyTime[Index] += (USHORT)min(Data, USB2_TT_MICROFRAME_BYTES);
     }
 }
 
@@ -302,10 +375,6 @@ USB2_AddToTt(
 {
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &NewEndpoint->Endpoint->EndpointProperties;
 
-    /* TODO: isochronous endpoints of full speed devices */
-    if (Properties->TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-        return FALSE;
-
     NewEndpoint->BusTime = Properties->TotalMaxPacketSize + (USHORT)USBPORT_GetOverhead(Properties);
     if (Properties->DeviceSpeed == UsbLowSpeed)
     {
@@ -388,23 +457,40 @@ USB2_UpdateBandwidth(
 }
 
 static
+UCHAR
+USB2_GetStartMask(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    ULONG StartSplits = USB2_IsHighSpeed(TtEndpoint) ? 1 : USB2_GetStartSplits(TtEndpoint);
+
+    return (UCHAR)(((1 << StartSplits) - 1) << TtEndpoint->Place.Microframe);
+}
+
+static
+UCHAR
+USB2_GetCompleteMask(
+    _In_ PUSB2_TT_ENDPOINT TtEndpoint)
+{
+    ULONG CompleteMask;
+
+    if (USB2_IsHighSpeed(TtEndpoint))
+        return 0;
+
+    CompleteMask = ((1 << USB2_GetCompleteSplits(TtEndpoint)) - 1) << (TtEndpoint->Place.Microframe + USB2_COMPLETE_SPLIT_DISTANCE);
+    return (UCHAR)(CompleteMask | CompleteMask >> USB2_MICROFRAMES);
+}
+
+static
 VOID
 USB2_SetProperties(
     _In_ PUSB2_TT_ENDPOINT TtEndpoint)
 {
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &TtEndpoint->Endpoint->EndpointProperties;
-    ULONG CompleteMask = 0;
-
-    if (!USB2_IsHighSpeed(TtEndpoint))
-    {
-        CompleteMask = ((1 << USB2_COMPLETE_SPLITS) - 1) << (TtEndpoint->Place.Microframe + USB2_COMPLETE_SPLIT_DISTANCE);
-        CompleteMask |= CompleteMask >> USB2_MICROFRAMES;
-    }
 
     Properties->Period = TtEndpoint->Place.Period;
     Properties->ScheduleOffset = TtEndpoint->Place.Frame;
-    Properties->InterruptScheduleMask = (UCHAR)(1 << TtEndpoint->Place.Microframe);
-    Properties->SplitCompletionMask = (UCHAR)CompleteMask;
+    Properties->InterruptScheduleMask = USB2_GetStartMask(TtEndpoint);
+    Properties->SplitCompletionMask = USB2_GetCompleteMask(TtEndpoint);
     Properties->UsbBandwidth = TtEndpoint->BusTime * 8;
 }
 
@@ -418,6 +504,7 @@ USB2_MoveEndpoints(
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
     PUSB2_TT_ENDPOINT TtEndpoint;
     PUSBPORT_ENDPOINT Endpoint;
+    BOOLEAN IsInSameMicroframes;
     BOOLEAN IsInSameFrames;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
@@ -431,11 +518,11 @@ USB2_MoveEndpoints(
         IsInSameFrames = Properties->Period == TtEndpoint->Place.Period &&
                          Properties->ScheduleOffset == TtEndpoint->Place.Frame;
 
-        if (IsInSameFrames == IsToOtherFrames ||
-            (IsInSameFrames && Properties->InterruptScheduleMask == 1 << TtEndpoint->Place.Microframe))
-        {
+        IsInSameMicroframes = Properties->InterruptScheduleMask == USB2_GetStartMask(TtEndpoint) &&
+                              Properties->SplitCompletionMask == USB2_GetCompleteMask(TtEndpoint);
+
+        if (IsInSameFrames == IsToOtherFrames || (IsInSameFrames && IsInSameMicroframes))
             continue;
-        }
 
         KeAcquireSpinLock(&Endpoint->EndpointLock, &Endpoint->LockIrql);
         USB2_SetProperties(TtEndpoint);

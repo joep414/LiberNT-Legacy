@@ -16,10 +16,11 @@
 
 typedef struct _USB2_PLACE
 {
-    ULONG Turn;       /* of two endpoints with the same period the one with the lower turn goes first */
-    UCHAR Period;     /* in frames, at high speed in microframes */
-    UCHAR Frame;      /* the first one */
-    UCHAR Microframe; /* of the transaction, or of its start split */
+    ULONG Turn;           /* of two endpoints with the same period the one with the lower turn goes first */
+    UCHAR Period;         /* in frames, at high speed in microframes */
+    UCHAR Frame;          /* the first one */
+    UCHAR Microframe;     /* of the transaction, or of its first start split */
+    UCHAR LastMicroframe; /* in which the transaction ends, not at high speed */
 } USB2_PLACE;
 
 typedef struct _USB2_TT_ENDPOINT

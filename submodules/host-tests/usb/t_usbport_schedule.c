@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Where the interrupt pipes of a USB 2.0 bus get their bus time, and what the miniport hears of it
+ * PURPOSE:     Where the periodic pipes of a USB 2.0 bus get their bus time, and what the miniport hears of it
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -64,7 +64,7 @@ static VOID Prepare(ULONG Flags)
     }
 }
 
-static BOOLEAN OpenPipe(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize, UCHAR Interval)
+static BOOLEAN OpenPipeOf(ULONG Type, PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize, UCHAR Interval)
 {
     OPEN_PIPE *New = &Open[OpenCount];
     USBD_STATUS Status = USBD_STATUS_SUCCESS;
@@ -73,7 +73,7 @@ static BOOLEAN OpenPipe(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize
         HostFail("too many pipes");
     New->Device = Device;
     New->Pipe = malloc(sizeof(*New->Pipe));
-    InitPipe(New->Pipe, USB_ENDPOINT_TYPE_INTERRUPT, Address, PacketSize, Interval);
+    InitPipe(New->Pipe, Type, Address, PacketSize, Interval);
     if (!NT_SUCCESS(USBPORT_OpenPipe(&Fdo, Device, New->Pipe, &Status)))
     {
         free(New->Pipe);
@@ -83,6 +83,16 @@ static BOOLEAN OpenPipe(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize
     New->Told = New->Pipe->Endpoint->EndpointProperties;
     OpenCount++;
     return TRUE;
+}
+
+static BOOLEAN OpenPipe(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize, UCHAR Interval)
+{
+    return OpenPipeOf(USB_ENDPOINT_TYPE_INTERRUPT, Device, Address, PacketSize, Interval);
+}
+
+static BOOLEAN OpenIso(PUSBPORT_DEVICE Device, UCHAR Address, USHORT PacketSize)
+{
+    return OpenPipeOf(USB_ENDPOINT_TYPE_ISOCHRONOUS, Device, Address, PacketSize, 1);
 }
 
 /* The last pipe gets the number of the closed one */
@@ -108,12 +118,31 @@ static VOID CloseAll(const char *Name)
                    (unsigned)Extension->Bandwidth[i % 32], (unsigned)FreeTime[i % 32]);
 }
 
+/*
+ * An isochronous pipe has all of its splits in one frame: 188 bytes at most with a start split, or complete splits from the
+ * second microframe after the start split on, at least one for every microframe that the data takes
+ */
+static BOOLEAN IsIsoPlace(PUSBPORT_ENDPOINT_PROPERTIES Properties, ULONG Start)
+{
+    ULONG Count = Properties->TotalMaxPacketSize ? (Properties->TotalMaxPacketSize + 187) / 188 : 1, Complete;
+
+    if (Properties->Period != 1 || Properties->ScheduleOffset)
+        return FALSE;
+    if (Properties->Direction == USBPORT_TRANSFER_DIRECTION_OUT)
+        return Start + Count <= 8 && Properties->InterruptScheduleMask == ((1 << Count) - 1) << Start && !Properties->SplitCompletionMask;
+    for (Complete = 0; Start + 2 + Complete < 8 && (Properties->SplitCompletionMask & (1 << (Start + 2 + Complete))); Complete++)
+        ;
+    return Properties->InterruptScheduleMask == 1 << Start && Properties->SplitCompletionMask == ((1 << Complete) - 1) << (Start + 2) &&
+           Complete >= Count;
+}
+
 /* USB 2.0, 11.18: what every schedule has to keep to. The bus times come from the sizes of the pipes. */
 static VOID CheckSchedule(const char *Name)
 {
     static ULONG HighTime[256], FrameTime[TRANSLATORS][32], StartSplits[TRANSLATORS][256];
     PUSBPORT_ENDPOINT_PROPERTIES Properties;
-    ULONG i, j, Tt, Time, Start, Mask, Wrong = 0, Untold = 0, Lost = 0;
+    ULONG i, j, k, Tt, Time, Start, Mask, Wrong = 0, Untold = 0, Lost = 0;
+    BOOLEAN IsIso;
 
     memset(HighTime, 0, sizeof(HighTime));
     memset(FrameTime, 0, sizeof(FrameTime));
@@ -124,8 +153,11 @@ static VOID CheckSchedule(const char *Name)
         Untold += Properties->Period != Open[i].Told.Period || Properties->ScheduleOffset != Open[i].Told.ScheduleOffset ||
                   Properties->InterruptScheduleMask != Open[i].Told.InterruptScheduleMask ||
                   Properties->SplitCompletionMask != Open[i].Told.SplitCompletionMask;
-        for (Start = 0; Start < 8 && Properties->InterruptScheduleMask != 1 << Start; Start++)
+        IsIso = Properties->TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS;
+        for (Start = 0; Start < 8 && !(Properties->InterruptScheduleMask & (1 << Start)); Start++)
             ;
+        if (!IsIso && Start < 8 && Properties->InterruptScheduleMask != 1 << Start)
+            Start = 8;
         if (Start == 8 || !Properties->Period || (Properties->Period & (Properties->Period - 1)))
         {
             Wrong++;
@@ -146,14 +178,23 @@ static VOID CheckSchedule(const char *Name)
         Time = Properties->TotalMaxPacketSize + 14;
         if (Open[i].Device->DeviceSpeed == UsbLowSpeed)
             Time = Properties->TotalMaxPacketSize * 8 + 118;
-        Wrong += Properties->SplitCompletionMask != Mask || Properties->ScheduleOffset >= Properties->Period || Properties->UsbBandwidth != Time * 8;
+        if (IsIso)
+        {
+            Time = Properties->TotalMaxPacketSize + 10;
+            Wrong += !IsIsoPlace(Properties, Start) || Properties->UsbBandwidth != Time * 8;
+        }
+        else
+        {
+            Wrong += Properties->SplitCompletionMask != Mask || Properties->ScheduleOffset >= Properties->Period || Properties->UsbBandwidth != Time * 8;
+        }
         Lost += Start > 3 && Properties->Period != 1;
         for (Tt = 0; Tt < TRANSLATORS - 1 && Open[i].Device != Slow[Tt] && Open[i].Device != Slower[Tt]; Tt++)
             ;
         for (j = Properties->ScheduleOffset; j < 32; j += Properties->Period)
         {
             FrameTime[Tt][j] += Time;
-            StartSplits[Tt][j * 8 + Start]++;
+            for (k = 0; k < 8; k++)
+                StartSplits[Tt][j * 8 + k] += (Properties->InterruptScheduleMask >> k) & 1;
         }
     }
     HOST_CHECK_MSG(!Wrong, "%s: %u of %u pipes have a place that does not exist", Name, (unsigned)Wrong, (unsigned)OpenCount);
@@ -307,6 +348,94 @@ static VOID TestLatePlaces(VOID)
     CloseAll("late pipes");
 }
 
+/* A headset: volume buttons, speakers and a microphone behind one translator */
+static VOID TestHeadset(VOID)
+{
+    Prepare(0);
+    HOST_CHECK(OpenPipe(Slow[0], 0x81, 8, 8));
+    CheckPlace(0, 8, 0, 0x01, 0x1C, "buttons");
+
+    HOST_CHECK_MSG(OpenIso(Slow[0], 0x02, 192), "there is no room for the speakers");
+    CheckPlace(1, 1, 0, 0x03, 0, "speakers");
+    CheckPlace(0, 8, 0, 0x02, 0x38, "buttons behind the speakers");
+    HOST_CHECK_MSG(Moves == 1, "%u pipes have moved, not 1", (unsigned)Moves);
+
+    HOST_CHECK_MSG(OpenIso(Slow[0], 0x83, 96), "there is no room for the microphone");
+    CheckPlace(2, 1, 0, 0x02, 0x38, "microphone");
+    CheckPlace(1, 1, 0, 0x03, 0, "speakers with the microphone");
+    CheckPlace(0, 8, 0, 0x02, 0x38, "buttons behind the microphone");
+    CheckSchedule("a headset");
+
+    /* The microphone moves up and gets the number of the speakers */
+    ClosePipe(1);
+    CheckPlace(1, 1, 0, 0x01, 0x1C, "microphone alone");
+    CheckPlace(0, 8, 0, 0x01, 0x1C, "buttons behind the microphone alone");
+    CheckSchedule("a microphone");
+    CloseAll("a headset");
+}
+
+static VOID TestIsoSizes(VOID)
+{
+    ULONG Size, Count, Last;
+
+    for (Size = 1; Size <= 1023; Size += Size % 188 == 187 || Size % 188 == 0 || Size >= 1006 ? 1 : min(17, 187 - Size % 188))
+    {
+        BlockCount = 0;
+        Prepare(0);
+        Count = (Size + 187) / 188;
+        HOST_CHECK_MSG(OpenIso(Slow[0], 0x01, (USHORT)Size), "%u bytes out are refused", (unsigned)Size);
+        CheckPlace(0, 1, 0, (1 << Count) - 1, 0, "isochronous out");
+        CheckSchedule("isochronous out");
+        CloseAll("isochronous out");
+
+        /* Complete splits until two microframes after the last data, but not in the next frame */
+        Last = (FRAME_START + Size + 9) / 188;
+        Count = min(Last + 3, 6);
+        HOST_CHECK_MSG(OpenIso(Slow[0], 0x81, (USHORT)Size), "%u bytes in are refused", (unsigned)Size);
+        CheckPlace(0, 1, 0, 0x01, ((1 << Count) - 1) << 2, "isochronous in");
+        CheckSchedule("isochronous in");
+        CloseAll("isochronous in");
+    }
+}
+
+static VOID TestIsoLimit(VOID)
+{
+    Prepare(0);
+    HOST_CHECK(OpenIso(Slow[0], 0x01, 1023));
+    HOST_CHECK_MSG(!OpenIso(Slow[0], 0x02, 1023), "two pipes of 1023 bytes are in one frame");
+    HOST_CHECK_MSG(OpenIso(Slow[1], 0x02, 1023), "another translator has no room");
+    CheckSchedule("large isochronous pipes");
+    CloseAll("large isochronous pipes");
+
+    /* What comes in has to end earlier than what goes out: the complete splits are in the same frame */
+    HOST_CHECK(OpenIso(Slow[0], 0x01, 100));
+    HOST_CHECK_MSG(!OpenIso(Slow[0], 0x82, 980), "data comes in after the last complete split of the frame");
+    HOST_CHECK(OpenIso(Slow[0], 0x82, 970));
+    CheckPlace(1, 1, 0, 0x01, 0xFC, "a pipe that ends with the last complete split");
+    ClosePipe(1);
+    HOST_CHECK(OpenIso(Slow[0], 0x02, 980));
+    CheckPlace(1, 1, 0, 0x3F, 0, "a pipe that ends with the frame");
+    CheckSchedule("full frames");
+    CloseAll("full frames");
+
+    /* The pipes that are there stay where they are when there is no room in front of them */
+    while (OpenPipe(Slow[0], 0x81, 64, 1))
+        ;
+    Moves = 0;
+    HOST_CHECK_MSG(!OpenIso(Slow[0], 0x02, 192), "a full frame has room for an isochronous pipe");
+    HOST_CHECK_MSG(!Moves, "%u pipes have moved for a pipe that is refused", (unsigned)Moves);
+    CheckSchedule("a refused isochronous pipe");
+    CloseAll("a refused isochronous pipe");
+
+    /* Behind a large pipe the interrupt pipe has its complete splits in the next frame */
+    HOST_CHECK(OpenPipe(Slow[0], 0x81, 8, 8));
+    HOST_CHECK(OpenIso(Slow[0], 0x82, 800));
+    CheckPlace(0, 1, 0, 0x10, 0xC1, "a pipe behind a large one");
+    HOST_CHECK(Moves == 1);
+    CheckSchedule("a large pipe in front");
+    CloseAll("a large pipe in front");
+}
+
 static VOID TestBusTime(VOID)
 {
     ULONG i;
@@ -350,7 +479,7 @@ static ULONG Random(ULONG Limit)
     return (Seed >> 16) % Limit;
 }
 
-static VOID TestRandom(ULONG Flags, ULONG Rounds, const char *Name)
+static VOID TestRandom(ULONG Flags, ULONG Rounds, BOOLEAN HasIso, const char *Name)
 {
     static USBPORT_ENDPOINT_PROPERTIES Before[MAX_OPEN];
     PUSBPORT_DEVICE Device;
@@ -375,6 +504,15 @@ static VOID TestRandom(ULONG Flags, ULONG Rounds, const char *Name)
             Device = Flags || Random(2) ? Slow[Flags ? 0 : Random(1 + Round % 2)] : Slower[Random(1 + Round % 2)];
             if (!Random(6))
                 Device = HighSpeed;
+            if (HasIso && Device->DeviceSpeed == UsbFullSpeed && !Random(3))
+            {
+                if (OpenIso(Device, Random(2) ? 0x81 : 0x02, 1 + Random(Random(4) ? 200 : 1023)))
+                    continue;
+                Refused++;
+                for (i = 0; i < OpenCount; i++)
+                    Changed += memcmp(&Before[i], PROPERTIES(i), sizeof(Before[i])) != 0;
+                continue;
+            }
             if (!OpenPipe(Device, Random(3) ? 0x81 : 0x02, Device->DeviceSpeed == UsbLowSpeed ? 1 + Random(8) : 1 + Random(64),
                           Device == HighSpeed ? 1 + Random(6) : 1 << Random(1 + Round % 6)))
             {
@@ -392,18 +530,25 @@ static VOID TestRandom(ULONG Flags, ULONG Rounds, const char *Name)
 
 static VOID TestMany(VOID)
 {
-    TestRandom(0, 40, "many pipes");
+    TestRandom(0, 40, FALSE, "many pipes");
+}
+
+static VOID TestManyIso(VOID)
+{
+    TestRandom(0, 40, TRUE, "many isochronous pipes");
+    TestRandom(USB_MINIPORT_FLAGS_USB2_DIRECT_FSLS, 20, TRUE, "isochronous pipes without translators");
 }
 
 /* A controller that has full speed ports of its own */
 static VOID TestDirect(VOID)
 {
-    TestRandom(USB_MINIPORT_FLAGS_USB2_DIRECT_FSLS, 20, "a controller without translators");
+    TestRandom(USB_MINIPORT_FLAGS_USB2_DIRECT_FSLS, 20, FALSE, "a controller without translators");
 }
 
 static VOID (*const Tests[])(VOID) =
 {
-    TestHighSpeedPlaces, TestHighSpeedLimit, TestFullSpeedPlaces, TestLowSpeedPlaces, TestLatePlaces, TestBusTime, TestNoMemory, TestMany, TestDirect
+    TestHighSpeedPlaces, TestHighSpeedLimit, TestFullSpeedPlaces, TestLowSpeedPlaces, TestLatePlaces, TestHeadset, TestIsoSizes, TestIsoLimit,
+    TestBusTime, TestNoMemory, TestMany, TestManyIso, TestDirect
 };
 
 /* With a number only that test runs */
