@@ -1559,6 +1559,8 @@ void ddraw_surface_hal_sync_front(struct ddraw_surface *primary)
         primary->surface_desc.lPitch = primary->hal->pitch;
         SetRectEmpty(&member->hal->cached);
         SetRectEmpty(&primary->hal->cached);
+        ddraw_hal_surface_attach(member->hal, member->wined3d_texture);
+        ddraw_hal_surface_attach(primary->hal, primary->wined3d_texture);
         if (hal->handle == hal->hal->gdi)
             primary->ddraw->gdi_surface = primary->wined3d_texture;
         return;
@@ -1857,6 +1859,7 @@ static HRESULT ddraw_surface_hal_blt(struct ddraw_surface *dst_surface, const RE
     const DDPIXELFORMAT *dst_format = &dst_surface->surface_desc.ddpfPixelFormat, *src_format;
     BOOL wait = !(flags & DDBLT_DONOTWAIT);
     const DWORD *colour_key = NULL;
+    BOOL shared;
     RECT whole;
     HRESULT hr;
 
@@ -1864,7 +1867,7 @@ static HRESULT ddraw_surface_hal_blt(struct ddraw_surface *dst_surface, const RE
         return DDERR_SURFACELOST;
     if (!ddraw_surface_hal_rect_valid(dst_surface, dst_rect))
         return DDERR_INVALIDRECT;
-    if (flags & DDBLT_COLORFILL)
+    if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL))
         return ddraw_hal_surface_fill(dst_surface->hal, dst_rect, fill_colour, wait);
     if (!src_surface)
         return DDERR_INVALIDPARAMS;
@@ -1901,18 +1904,25 @@ static HRESULT ddraw_surface_hal_blt(struct ddraw_surface *dst_surface, const RE
         }
     }
 
+    shared = (dst_surface->hal ? dst_surface->hal : src_surface->hal)->texture != NULL;
     whole = *src_rect;
     if (!(src_surface->surface_desc.ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)))
         SetRect(&whole, 0, 0, src_surface->surface_desc.dwWidth, src_surface->surface_desc.dwHeight);
-    if (FAILED(hr = ddraw_surface_hal_download(src_surface, &whole)))
+    if (!shared && FAILED(hr = ddraw_surface_hal_download(src_surface, &whole)))
         return hr;
-    if ((flags & key_flags) && FAILED(hr = ddraw_surface_hal_download(dst_surface, dst_rect)))
+    if (!shared && (flags & key_flags) && FAILED(hr = ddraw_surface_hal_download(dst_surface, dst_rect)))
         return hr;
     if (FAILED(hr = wined3d_device_context_blt(dst_surface->ddraw->immediate_context,
             ddraw_surface_get_any_texture(dst_surface, DDRAW_SURFACE_RW), dst_surface->sub_resource_idx, dst_rect,
             ddraw_surface_get_any_texture(src_surface, DDRAW_SURFACE_READ), src_surface->sub_resource_idx, src_rect,
             (flags & ~DDBLT_ASYNC) | WINED3D_BLT_SYNCHRONOUS, fx, filter)))
         return hr;
+    if (shared)
+    {
+        if (dst_surface->hal)
+            ddraw_hal_surface_sync(dst_surface->hal, FALSE);
+        return DD_OK;
+    }
     return dst_surface->hal ? ddraw_surface_hal_upload(dst_surface, dst_rect, dst_surface, dst_rect, NULL) : DD_OK;
 }
 
@@ -6850,7 +6860,7 @@ static unsigned int ddraw_surface_sysmem_pitch(struct ddraw *ddraw, const DDSURF
 }
 
 static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *ddraw,
-        unsigned int layers, unsigned int levels, bool sysmem_fallback, bool reserve_memory)
+        unsigned int layers, unsigned int levels, bool sysmem_fallback, bool reserve_memory, bool driver_surface)
 {
     struct wined3d_device *wined3d_device = ddraw->wined3d_device;
     const DDSURFACEDESC2 *desc = &texture->surface_desc;
@@ -6870,6 +6880,8 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
         system_desc.ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
     }
     wined3d_resource_desc_from_ddraw(ddraw, &wined3d_desc, &system_desc, texture->version);
+    if (driver_surface)
+        wined3d_desc.usage &= ~WINED3DUSAGE_VIDMEM_ACCOUNTING;
 
     if (wined3d_desc.format == WINED3DFMT_UNKNOWN)
     {
@@ -7146,6 +7158,7 @@ static void ddraw_surface_attach_hal(struct ddraw_surface *surface, struct ddraw
 {
     surface->hal = *hal;
     surface->surface_desc.lPitch = surface->hal->pitch;
+    ddraw_hal_surface_attach(surface->hal, surface->wined3d_texture);
     *hal = NULL;
 }
 
@@ -7161,7 +7174,7 @@ static void ddraw_hal_surfaces_release(struct ddraw_hal_surface **surfaces, unsi
     free(surfaces);
 }
 
-static HRESULT ddraw_surface_create_hal(struct ddraw *ddraw, const DDSURFACEDESC2 *desc,
+static HRESULT ddraw_surface_create_hal(struct ddraw *ddraw, const DDSURFACEDESC2 *desc, unsigned int version,
         struct ddraw_hal_surface ***surfaces, unsigned int *count)
 {
     DWORD caps = desc->ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY;
@@ -7174,17 +7187,26 @@ static HRESULT ddraw_surface_create_hal(struct ddraw *ddraw, const DDSURFACEDESC
             || !ddraw_hal_refresh(ddraw->hal) || !ddraw_hal_supports(ddraw->hal, &desc->ddpfPixelFormat,
             caps, desc->ddsCaps.dwCaps2, desc->dwWidth, desc->dwHeight))
         return DDERR_NODIRECTDRAWHW;
+    if (is_render_target(ddraw, caps, version))
+        caps |= ddraw->hal->surface_caps & DDSCAPS_3DDEVICE;
     if ((desc->ddpfPixelFormat.dwFlags & DDPF_PALETTEINDEXED8) && !ddraw_can_realize_palette())
         return DDERR_NODIRECTDRAWHW;
     *count = backbuffer_count + 1;
     if (!(*surfaces = calloc(*count, sizeof(**surfaces))))
         return E_OUTOFMEMORY;
-    if (FAILED(hr = ddraw_hal_create_surfaces(ddraw->hal, caps, desc->dwWidth, desc->dwHeight, *count, *surfaces)))
+    if (FAILED(hr = ddraw_hal_create_surfaces(ddraw->hal, &desc->ddpfPixelFormat, caps,
+            desc->dwWidth, desc->dwHeight, *count, *surfaces)))
     {
         free(*surfaces);
         *surfaces = NULL;
     }
     return hr;
+}
+
+static void ddraw_surface_use_system_memory(DDSURFACEDESC2 *desc)
+{
+    desc->ddsCaps.dwCaps &= ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    desc->ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
 }
 
 HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_desc,
@@ -7196,7 +7218,7 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
     struct ddraw_surface *root, **attach;
     struct wined3d_display_mode mode;
     struct ddraw_texture *texture;
-    BOOL sysmem_fallback = FALSE;
+    BOOL sysmem_fallback = FALSE, any_memory;
     unsigned int layers = 1;
     DDSURFACEDESC2 *desc;
     bool reserve_memory;
@@ -7480,7 +7502,8 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
         levels = 1;
     }
 
-    if (!(desc->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)))
+    any_memory = !(desc->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY));
+    if (any_memory)
     {
         if (!(desc->ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
         {
@@ -7610,16 +7633,23 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
         return DDERR_NOCOLORKEYHW;
     }
 
-    if ((ddraw->flags & DDRAW_NO3D) && (sysmem_fallback || (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY)))
+    if (((ddraw->flags & DDRAW_NO3D) || ddraw->hal)
+            && (sysmem_fallback || (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY)))
     {
-        hr = ddraw_surface_create_hal(ddraw, desc, &hal_surfaces, &hal_count);
+        hr = ddraw_surface_create_hal(ddraw, desc, version, &hal_surfaces, &hal_count);
         if (SUCCEEDED(hr))
         {
             desc->ddsCaps.dwCaps &= ~DDSCAPS_SYSTEMMEMORY;
             desc->ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
             sysmem_fallback = FALSE;
         }
-        else if (!sysmem_fallback)
+        else if (hr == DDERR_OUTOFVIDEOMEMORY && any_memory && !(ddraw->flags & DDRAW_NO3D)
+                && !(desc->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)))
+        {
+            ddraw_surface_use_system_memory(desc);
+            sysmem_fallback = TRUE;
+        }
+        else if (!sysmem_fallback && ((ddraw->flags & DDRAW_NO3D) || hr != DDERR_NODIRECTDRAWHW))
         {
             WARN("Failed to create a video memory surface without 3D support, hr %#lx.\n", hr);
             free(texture);
@@ -7634,7 +7664,15 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
             && desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY
             && wined3d_display_mode_format.dwRGBBitCount <= 16;
 
-    if (FAILED(hr = ddraw_texture_init(texture, ddraw, layers, levels, sysmem_fallback, reserve_memory)))
+    hr = ddraw_texture_init(texture, ddraw, layers, levels, sysmem_fallback, reserve_memory, hal_surfaces != NULL);
+    if (hr == WINED3DERR_OUTOFVIDEOMEMORY && any_memory && ddraw->hal && !(ddraw->flags & DDRAW_NO3D)
+            && (desc->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+    {
+        ddraw_surface_use_system_memory(desc);
+        sysmem_fallback = TRUE;
+        hr = ddraw_texture_init(texture, ddraw, layers, levels, TRUE, FALSE, false);
+    }
+    if (FAILED(hr))
     {
         WARN("Failed to create wined3d texture, hr %#lx.\n", hr);
         ddraw_hal_surfaces_release(hal_surfaces, hal_count);
@@ -7675,7 +7713,8 @@ HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_
                 desc->ddsCaps.dwCaps |= DDSCAPS_BACKBUFFER;
             desc->dwBackBufferCount = 0;
 
-            if (FAILED(hr = ddraw_texture_init(texture, ddraw, 1, 1, sysmem_fallback, reserve_memory)))
+            if (FAILED(hr = ddraw_texture_init(texture, ddraw, 1, 1, sysmem_fallback, reserve_memory,
+                    hal_surfaces != NULL)))
             {
                 free(texture);
                 hr = hr_ddraw_from_wined3d(hr);

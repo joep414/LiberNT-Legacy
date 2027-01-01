@@ -23,10 +23,12 @@
 
 #include "hal.h"
 
-#define HAL_CAPS (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY \
+#define HAL_CAPS (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTDEPTHFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY \
         | DDCAPS_COLORKEYHWASSIST | DDCAPS_READSCANLINE)
+#define HAL_3D_SURFACE_CAPS (DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER)
 #define HAL_SURFACE_CAPS (DDSCAPS_BACKBUFFER | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER \
-        | DDSCAPS_LOCALVIDMEM | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_PRIMARYSURFACE | DDSCAPS_VIDEOMEMORY)
+        | DDSCAPS_LOCALVIDMEM | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_PRIMARYSURFACE | DDSCAPS_VIDEOMEMORY \
+        | HAL_3D_SURFACE_CAPS)
 #define HAL_FLIP_FLAGS (DDFLIP_NOVSYNC | DDFLIP_INTERVAL2 | DDFLIP_INTERVAL3 | DDFLIP_INTERVAL4 | DDFLIP_WAIT)
 
 static BOOL hal_is_indexed(const DDPIXELFORMAT *format)
@@ -65,6 +67,20 @@ static void hal_surface_set_cached(struct ddraw_hal_surface *surface, const RECT
         surface->cached = *rect;
 }
 
+void ddraw_hal_surface_attach(struct ddraw_hal_surface *surface, struct wined3d_texture *texture)
+{
+    if (!surface->chain)
+        return;
+    surface->texture = texture;
+    wined3d_xddm_texture_attach(texture, surface->chain, surface->index);
+}
+
+void ddraw_hal_surface_sync(struct ddraw_hal_surface *surface, BOOL write)
+{
+    if (surface->texture)
+        wined3d_xddm_texture_sync(surface->texture, write);
+}
+
 static BOOL hal_query(struct ddraw_hal *hal)
 {
     DWORD callback_flags[3], heap_count, fourcc_count;
@@ -77,6 +93,7 @@ static BOOL hal_query(struct ddraw_hal *hal)
         return FALSE;
 
     hal->caps = info.ddCaps.dwCaps & HAL_CAPS;
+    hal->caps2 = hal->shared ? info.ddCaps.dwCaps2 & DDCAPS2_NONLOCALVIDMEM : 0;
     hal->colour_key_caps = info.ddCaps.dwCKeyCaps & DDCKEYCAPS_SRCBLT;
     hal->fx_caps = info.ddCaps.dwFXCaps & (DDFXCAPS_BLTSTRETCHX | DDFXCAPS_BLTSTRETCHY
             | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY);
@@ -88,18 +105,20 @@ static BOOL hal_query(struct ddraw_hal *hal)
     return TRUE;
 }
 
-struct ddraw_hal *ddraw_hal_create(HDC dc)
+struct ddraw_hal *ddraw_hal_create(HDC dc, struct wined3d_device *device)
 {
     struct ddraw_hal *hal;
-    BOOL wow64;
 
-    /* TODO: the DirectDraw services have no WoW64 thunks */
-    if (!IsWow64Process(GetCurrentProcess(), &wow64) || wow64)
-        return NULL;
     if (!(hal = calloc(1, sizeof(*hal))))
         return NULL;
     hal->refcount = 1;
-    if (!(hal->object = NtGdiDdCreateDirectDrawObject(dc)))
+    if (device && (hal->shared = wined3d_xddm_device_acquire(device)))
+    {
+        hal->device = device;
+        hal->object = wined3d_xddm_device_object(hal->shared);
+        wined3d_xddm_device_refresh(hal->shared, &hal->mode);
+    }
+    else if (!(hal->object = NtGdiDdCreateDirectDrawObject(dc)))
     {
         free(hal);
         return NULL;
@@ -119,15 +138,31 @@ void ddraw_hal_decref(struct ddraw_hal *hal)
     assert(refcount >= 0);
     if (refcount)
         return;
-    NtGdiDdDeleteDirectDrawObject(hal->object);
+    if (hal->shared)
+        wined3d_xddm_device_release(hal->shared);
+    else
+        NtGdiDdDeleteDirectDrawObject(hal->object);
     free(hal);
 }
 
 BOOL ddraw_hal_refresh(struct ddraw_hal *hal)
 {
-    BOOL new_mode = FALSE;
+    BOOL new_mode = FALSE, result;
+    DWORD mode;
 
-    if (!NtGdiDdReenableDirectDrawObject(hal->object, &new_mode))
+    if (hal->shared)
+    {
+        if ((result = wined3d_xddm_device_refresh(hal->shared, &mode)))
+        {
+            new_mode = mode != hal->mode;
+            hal->mode = mode;
+        }
+    }
+    else
+    {
+        result = NtGdiDdReenableDirectDrawObject(hal->object, &new_mode);
+    }
+    if (!result)
     {
         hal->usable = FALSE;
         return FALSE;
@@ -149,9 +184,15 @@ BOOL ddraw_hal_refresh(struct ddraw_hal *hal)
 BOOL ddraw_hal_supports(const struct ddraw_hal *hal, const DDPIXELFORMAT *format,
         DWORD caps, DWORD caps2, DWORD width, DWORD height)
 {
-    if (!hal->usable || caps2 || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER
-            | DDSCAPS_OVERLAY | DDSCAPS_3DDEVICE | DDSCAPS_MIPMAP | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_OWNDC)))
+    if (!hal->usable || caps2 || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_OVERLAY
+            | DDSCAPS_MIPMAP | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_OWNDC)))
         return FALSE;
+    if (caps & HAL_3D_SURFACE_CAPS & ~hal->surface_caps)
+        return FALSE;
+    if (caps & DDSCAPS_ZBUFFER)
+        return !(caps & (DDSCAPS_3DDEVICE | DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP))
+                && (format->dwFlags & DDPF_ZBUFFER) && (format->dwZBufferBitDepth == 16
+                || format->dwZBufferBitDepth == 24 || format->dwZBufferBitDepth == 32);
     if (!hal_is_indexed(format) && (format->dwFlags != DDPF_RGB || (format->dwRGBBitCount != 16
             && format->dwRGBBitCount != 24 && format->dwRGBBitCount != 32)))
         return FALSE;
@@ -205,6 +246,12 @@ void ddraw_hal_show_gdi(struct ddraw_hal *hal)
 
     if (!gdi || visible == gdi)
         return;
+    if (hal->shared)
+    {
+        wined3d_xddm_device_show_desktop(hal->shared);
+        hal->visible = gdi;
+        return;
+    }
     if (hal_flip(hal, visible, gdi, 0, TRUE) == DD_OK)
         hal->visible = gdi;
 }
@@ -250,6 +297,36 @@ BOOL ddraw_hal_scan_line(struct ddraw_hal *hal, DWORD *line, HRESULT *result)
     return TRUE;
 }
 
+static HRESULT hal_place_chain(struct ddraw_hal *hal, struct ddraw_hal_surface **surfaces, unsigned int count)
+{
+    struct xddm_storage *chain = surfaces[0]->chain;
+    unsigned int i;
+    HRESULT hr;
+
+    if (chain)
+        hr = wined3d_xddm_chain_restore(chain);
+    else
+        hr = wined3d_xddm_chain_create(hal->device, &surfaces[0]->format, surfaces[0]->caps, surfaces[0]->width,
+                surfaces[0]->height, count, &chain);
+    if (hr != DD_OK)
+        return hr;
+    for (i = 0; i < count; ++i)
+    {
+        if (!surfaces[i]->chain)
+        {
+            surfaces[i]->chain = chain;
+            surfaces[i]->index = i;
+            if (i)
+                wined3d_xddm_chain_incref(chain);
+        }
+        assert(surfaces[i]->chain == chain);
+        surfaces[i]->handle = wined3d_xddm_chain_surface(chain, surfaces[i]->index, &surfaces[i]->pitch);
+        if (surfaces[i]->caps & DDSCAPS_PRIMARYSURFACE)
+            hal->gdi = hal->visible = surfaces[i]->handle;
+    }
+    return DD_OK;
+}
+
 static HRESULT hal_place_surfaces(struct ddraw_hal *hal, struct ddraw_hal_surface **surfaces, unsigned int count)
 {
     HANDLE *old_handles, *new_handles;
@@ -261,6 +338,8 @@ static HRESULT hal_place_surfaces(struct ddraw_hal *hal, struct ddraw_hal_surfac
     unsigned int i;
     HRESULT hr;
 
+    if (hal->shared)
+        return hal_place_chain(hal, surfaces, count);
     old_handles = calloc(count, sizeof(*old_handles));
     new_handles = calloc(count, sizeof(*new_handles));
     global = calloc(count, sizeof(*global));
@@ -308,8 +387,9 @@ static HRESULT hal_place_surfaces(struct ddraw_hal *hal, struct ddraw_hal_surfac
         if (surfaces[i]->caps & DDSCAPS_PRIMARYSURFACE)
             hal->gdi = hal->visible = surfaces[i]->handle;
     }
-    for (i = 0; count > 1 && i < count; ++i)
-        NtGdiDdAttachSurface(surfaces[i]->handle, surfaces[(i + 1) % count]->handle);
+    /* Drivers follow the chain until it ends, so the last buffer is not attached to the first. */
+    for (i = 1; i < count; ++i)
+        NtGdiDdAttachSurface(surfaces[i - 1]->handle, surfaces[i]->handle);
 
 done:
     free(more);
@@ -320,8 +400,8 @@ done:
     return hr;
 }
 
-HRESULT ddraw_hal_create_surfaces(struct ddraw_hal *hal, DWORD caps, DWORD width, DWORD height,
-        unsigned int count, struct ddraw_hal_surface **surfaces)
+HRESULT ddraw_hal_create_surfaces(struct ddraw_hal *hal, const DDPIXELFORMAT *format, DWORD caps,
+        DWORD width, DWORD height, unsigned int count, struct ddraw_hal_surface **surfaces)
 {
     unsigned int i;
     HRESULT hr;
@@ -342,7 +422,7 @@ HRESULT ddraw_hal_create_surfaces(struct ddraw_hal *hal, DWORD caps, DWORD width
         surfaces[i]->hal = hal;
         surfaces[i]->width = width;
         surfaces[i]->height = height;
-        surfaces[i]->format = hal->format;
+        surfaces[i]->format = *format;
         surfaces[i]->caps = (caps & HAL_SURFACE_CAPS) | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
         if (i)
         {
@@ -373,7 +453,7 @@ HRESULT ddraw_hal_restore_surfaces(struct ddraw_hal_surface **surfaces, unsigned
         return DDERR_WRONGMODE;
     for (i = 0; i < count; ++i)
     {
-        if (!ddraw_hal_same_format(&surfaces[i]->format, &hal->format))
+        if (!(surfaces[i]->caps & DDSCAPS_ZBUFFER) && !ddraw_hal_same_format(&surfaces[i]->format, &hal->format))
             return DDERR_WRONGMODE;
         if ((surfaces[i]->caps & DDSCAPS_PRIMARYSURFACE)
                 && (surfaces[i]->width != hal->width || surfaces[i]->height != hal->height))
@@ -398,7 +478,10 @@ void ddraw_hal_surface_destroy(struct ddraw_hal_surface *surface)
             hal->gdi = hal->visible = NULL;
         else if (surface->handle == hal->visible)
             hal->visible = hal->gdi;
-        NtGdiDdDeleteSurfaceObject(surface->handle);
+        if (surface->chain)
+            wined3d_xddm_chain_decref(surface->chain);
+        else
+            NtGdiDdDeleteSurfaceObject(surface->handle);
     }
     free(surface);
     ddraw_hal_decref(hal);
@@ -432,6 +515,7 @@ static HRESULT hal_lock(struct ddraw_hal_surface *surface, const RECT *rect, DWO
     *data = NULL;
     if (surface->locked)
         return DDERR_SURFACEBUSY;
+    ddraw_hal_surface_sync(surface, !(flags & DDLOCK_READONLY));
     for (;;)
     {
         memset(&lock, 0, sizeof(lock));
@@ -532,22 +616,24 @@ static void hal_fill_memory(BYTE *memory, LONG pitch, LONG width, LONG height, u
 
 HRESULT ddraw_hal_surface_fill(struct ddraw_hal_surface *surface, const RECT *rect, DWORD colour, BOOL wait)
 {
+    BOOL depth = !!(surface->caps & DDSCAPS_ZBUFFER);
     DD_BLTDATA data;
     void *memory;
     HRESULT hr;
 
     if (surface->locked)
         return DDERR_SURFACEBUSY;
-    if (surface->hal->caps & DDCAPS_BLTCOLORFILL)
+    if (surface->hal->caps & (depth ? DDCAPS_BLTDEPTHFILL : DDCAPS_BLTCOLORFILL))
     {
         memset(&data, 0, sizeof(data));
         data.rDest.left = data.rOrigDest.left = rect->left;
         data.rDest.top = data.rOrigDest.top = rect->top;
         data.rDest.right = data.rOrigDest.right = rect->right;
         data.rDest.bottom = data.rOrigDest.bottom = rect->bottom;
-        data.dwFlags = DDBLT_COLORFILL;
+        data.dwFlags = depth ? DDBLT_DEPTHFILL : DDBLT_COLORFILL;
         data.bltFX.dwSize = sizeof(data.bltFX);
         data.bltFX.dwFillColor = colour;
+        ddraw_hal_surface_sync(surface, TRUE);
         hr = hal_blt(surface, NULL, &data, wait);
         if (hr == DD_OK)
             hal_surface_invalidate(surface, rect);
@@ -609,6 +695,8 @@ HRESULT ddraw_hal_surface_copy(struct ddraw_hal_surface *dst, const RECT *dst_re
         data.bltFX.ddckSrcColorkey.dwColorSpaceLowValue = *colour_key;
         data.bltFX.ddckSrcColorkey.dwColorSpaceHighValue = *colour_key;
     }
+    ddraw_hal_surface_sync(src, FALSE);
+    ddraw_hal_surface_sync(dst, TRUE);
     hr = hal_blt(dst, src, &data, wait);
     if (hr == DD_OK)
         hal_surface_invalidate(dst, dst_rect);
@@ -623,9 +711,20 @@ HRESULT ddraw_hal_surface_flip(struct ddraw_hal_surface *current, struct ddraw_h
 
     if (current->locked || target->locked)
         return DDERR_SURFACEBUSY;
-    if (target->hal != hal)
+    if (target->hal != hal || target->chain != current->chain)
         return DDERR_UNSUPPORTED;
-    if ((hr = hal_flip(hal, current->handle, target->handle, flags, wait)) == DD_OK)
+    if (current->chain)
+    {
+        ddraw_hal_surface_sync(current, FALSE);
+        ddraw_hal_surface_sync(target, FALSE);
+        hr = wined3d_xddm_chain_flip(target->chain, target->index,
+                (flags & HAL_FLIP_FLAGS) | (wait ? 0 : DDFLIP_DONOTWAIT));
+    }
+    else
+    {
+        hr = hal_flip(hal, current->handle, target->handle, flags, wait);
+    }
+    if (hr == DD_OK)
         hal->visible = target->handle;
     return hr;
 }
@@ -639,6 +738,8 @@ HRESULT ddraw_hal_surface_get_dc(struct ddraw_hal_surface *surface, HDC *dc)
     *dc = NULL;
     if (surface->dc)
         return DDERR_DCALREADYCREATED;
+    if (surface->caps & DDSCAPS_ZBUFFER)
+        return DDERR_CANTCREATEDC;
     memset(&desc, 0, sizeof(desc));
     if (surface->format.dwRGBBitCount == 32)
         desc.Format = D3DDDIFMT_X8R8G8B8;

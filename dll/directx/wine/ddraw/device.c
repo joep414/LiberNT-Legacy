@@ -1583,6 +1583,8 @@ static HRESULT d3d_device7_EndScene(IDirect3DDevice7 *iface)
 
     wined3d_mutex_lock();
     hr = wined3d_device_end_scene(device->wined3d_device);
+    if (SUCCEEDED(hr) && device->ddraw->hal && device->ddraw->hal->shared)
+        wined3d_device_context_flush(device->immediate_context);
     wined3d_mutex_unlock();
 
     if(hr == WINED3D_OK) return D3D_OK;

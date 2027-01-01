@@ -7,6 +7,9 @@
 
 #include <win32k.h>
 #include "subsystems/win/win32k/gdi/ntgdi/ddraw.c"
+#define DbgDefaultChannel DbgDefaultChannel3d
+#include "subsystems/win/win32k/gdi/ntgdi/ddraw3d.c"
+#undef DbgDefaultChannel
 #define DbgDefaultChannel DbgDefaultChannelDdobj
 #include "subsystems/win/win32k/gdi/eng/ddobj.c"
 #undef DbgDefaultChannel
@@ -16,6 +19,14 @@
 #include <hostrt.h>
 
 const GUID GUID_MiscellaneousCallbacks = { 0xefd60cc0, 0x49e7, 0x11d0, { 0x88, 0x9d, 0x00, 0xaa, 0x00, 0xbb, 0xb7, 0x6a } };
+const GUID GUID_Miscellaneous2Callbacks = { 0x406b2f00, 0x3e5a, 0x11d1, { 0xb6, 0x40, 0x00, 0xaa, 0x00, 0xa1, 0xf9, 0x6a } };
+const GUID GUID_UpdateNonLocalHeap = { 0x42e02f17, 0x7b41, 0x11d2, { 0x8b, 0xff, 0x00, 0xa0, 0xc9, 0x83, 0xea, 0xf6 } };
+const GUID GUID_D3DCallbacks2 = { 0x0ba584e1, 0x70b6, 0x11d0, { 0x88, 0x9d, 0x00, 0xaa, 0x00, 0xbb, 0xb7, 0x6a } };
+const GUID GUID_D3DCallbacks3 = { 0xddf41230, 0xec0a, 0x11d0, { 0xa9, 0xb6, 0x00, 0xaa, 0x00, 0xc0, 0x99, 0x3e } };
+const GUID GUID_D3DExtendedCaps = { 0x7de41f80, 0x9d93, 0x11d0, { 0x89, 0xab, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29 } };
+const GUID GUID_ZPixelFormats = { 0x93869880, 0x36cf, 0x11d1, { 0x9b, 0x1b, 0x00, 0xaa, 0x00, 0xbb, 0xb8, 0xae } };
+const GUID GUID_D3DParseUnknownCommandCallback = { 0x2e04ffa0, 0x98e4, 0x11d1, { 0x8c, 0xe1, 0x00, 0xa0, 0xc9, 0x06, 0x29, 0xa8 } };
+const GUID GUID_DDStereoMode = { 0xf828169c, 0xa8e8, 0x11d2, { 0xa1, 0xf2, 0x00, 0xa0, 0xc9, 0x83, 0xea, 0xf6 } };
 const GUID GUID_NTCallbacks = { 0x6fe9ecde, 0xdf89, 0x11d1, { 0x9d, 0xb0, 0x00, 0x60, 0x08, 0x27, 0x71, 0xba } };
 const GUID GUID_NonLocalVidMemCaps = { 0x86c4fa80, 0x8d84, 0x11d0, { 0x94, 0xe8, 0x00, 0xc0, 0x4f, 0xc3, 0x41, 0x37 } };
 const GUID GUID_DDMoreCaps = { 0x880baf30, 0xb030, 0x11d0, { 0x8e, 0xa7, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
@@ -109,6 +120,21 @@ NTSTATUS NTAPI ZwFreeVirtualMemory(HANDLE ProcessHandle, PVOID *BaseAddress, PSI
     return STATUS_SUCCESS;
 }
 
+static LONG cSecured;
+
+HANDLE APIENTRY EngSecureMem(PVOID Address, ULONG Length)
+{
+    HOST_CHECK(Address != NULL && Length != 0);
+    cSecured++;
+    return (HANDLE)&cSecured;
+}
+
+VOID APIENTRY EngUnsecureMem(HANDLE hSecure)
+{
+    HOST_CHECK(hSecure == (HANDLE)&cSecured && cSecured > 0);
+    cSecured--;
+}
+
 NTSTATUS NTAPI ZwUnmapViewOfSection(HANDLE ProcessHandle, PVOID BaseAddress)
 {
     HOST_CHECK(BaseAddress != NULL);
@@ -167,7 +193,7 @@ ULONG DEVBMP_cConvertAllToDib(PPDEVOBJ ppdev)
 }
 
 static BYTE VideoMemory[(600 + HEAP_LINES) * PITCH] __attribute__((aligned(4096)));
-static DWORD dwTestCaps, dwTestFxCaps, dwTestBits, cBusy, bRefuseBlt;
+static DWORD dwTestCaps, dwTestFxCaps, dwTestBits, dwTestSurfaceCaps, cBusy, bRefuseBlt;
 static DDPIXELFORMAT TestFormat(DWORD dwBits)
 {
     DDPIXELFORMAT f = { sizeof(f), DDPF_RGB, 0, {dwBits} };
@@ -205,6 +231,13 @@ static DWORD APIENTRY HalBlt(PDD_BLTDATA p)
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
         {
+            if (p->dwFlags & DDBLT_DEPTHFILL)
+            {
+                PDD_SURFACE_GLOBAL g = p->lpDDDestSurface->lpGbl;
+                HOST_CHECK((p->lpDDDestSurface->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) && !(p->dwFlags & DDBLT_COLORFILL));
+                memcpy(VideoMemory + g->fpVidMem + (p->rDest.top + y) * g->lPitch + (p->rDest.left + x) * 2, &p->bltFX.dwFillDepth, 2);
+                continue;
+            }
             if (p->dwFlags & DDBLT_COLORFILL) { memcpy(pjPixel(p->lpDDDestSurface, p->rDest.left + x, p->rDest.top + y), &p->bltFX.dwFillColor, (dwTestBits + 1) / 8); continue; }
             HOST_CHECK((p->dwFlags & DDBLT_ROP) && p->bltFX.dwROP == SRCCOPY);
             dw = GetPixelAt(pjPixel(p->lpDDSrcSurface, p->rSrc.left + x * (p->rSrc.right - p->rSrc.left) / w,
@@ -241,7 +274,7 @@ static DWORD APIENTRY HalMapMemory(PDD_MAPMEMORYDATA p)
 static DWORD APIENTRY HalCanCreate(PDD_CANCREATESURFACEDATA p)
 {
     DRIVER_DD(p);
-    p->ddRVal = p->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
+    p->ddRVal = p->bIsDifferentPixelFormat && !(p->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_ZBUFFER) ? DDERR_INVALIDPIXELFORMAT : DD_OK;
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -414,6 +447,7 @@ static BOOL APIENTRY HalInfoQuery(DHPDEV dhpdev, DD_HALINFO *ph, DWORD *pcHeaps,
     ph->ddCaps.dwCaps = dwTestCaps;
     ph->ddCaps.dwCKeyCaps = DDCKEYCAPS_SRCBLT;
     ph->ddCaps.dwFXCaps = dwTestFxCaps;
+    ph->ddCaps.ddsCaps.dwCaps = dwTestSurfaceCaps;
     ph->lpD3DGlobalDriverData = (PVOID)0xdeadbeef;
     ph->vmiData.dwDisplayWidth = 800;
     ph->vmiData.dwDisplayHeight = 600;
@@ -630,7 +664,92 @@ static struct ddraw_hal *OpenDepth(DWORD dwBits, DWORD dwCaps, DWORD dwFx)
     cSleeps = cBusy = bRefuseBlt = cGdiFlush = bMemoryDcFails = 0;
     dwTestCaps = dwCaps | DDCAPS_3D | DDCAPS_OVERLAY; dwTestFxCaps = dwFx; dwTestBits = dwBits;
     Start();
-    return ddraw_hal_create((HDC)&Screen);
+    return ddraw_hal_create((HDC)&Screen, NULL);
+}
+struct xddm_storage { LONG cRefs; unsigned int cSurfaces; struct ddraw_hal_surface *Surfaces[8]; };
+static struct ddraw_hal *pOwner;
+static LONG cOwnerRefs, cChains, cChainFlips, cShowDesktop, cChainRestores;
+static DWORD dwOwnerMode;
+static struct { struct wined3d_texture *pTexture; struct xddm_storage *pChain; unsigned int i; } LastAttach[2];
+static struct { struct wined3d_texture *pTexture; BOOL bWrite; } Syncs[8];
+static LONG cSyncs, cAttaches;
+
+struct xddm_device *__cdecl wined3d_xddm_device_acquire(struct wined3d_device *device)
+{
+    if (device != (struct wined3d_device *)0x99) return NULL;
+    cOwnerRefs++;
+    return (struct xddm_device *)pOwner;
+}
+void __cdecl wined3d_xddm_device_release(struct xddm_device *kernel) { HOST_CHECK(kernel == (PVOID)pOwner); cOwnerRefs--; }
+HANDLE __cdecl wined3d_xddm_device_object(const struct xddm_device *kernel) { return ((struct ddraw_hal *)kernel)->object; }
+BOOL __cdecl wined3d_xddm_device_refresh(struct xddm_device *kernel, DWORD *mode)
+{
+    BOOL bNew = FALSE, bOk = NtGdiDdReenableDirectDrawObject(pOwner->object, &bNew);
+    if (bNew) { dwOwnerMode++; pOwner->visible = pOwner->gdi; hal_query(pOwner); }
+    *mode = dwOwnerMode;
+    return bOk;
+}
+void __cdecl wined3d_xddm_device_show_desktop(struct xddm_device *kernel) { cShowDesktop++; ddraw_hal_show_gdi(pOwner); }
+HRESULT __cdecl wined3d_xddm_chain_create(struct wined3d_device *device, const DDPIXELFORMAT *format, DWORD caps,
+        DWORD width, DWORD height, unsigned int count, struct xddm_storage **chain)
+{
+    HRESULT hr;
+    HOST_CHECK(device == (struct wined3d_device *)0x99);
+    *chain = calloc(1, sizeof(**chain));
+    hr = ddraw_hal_create_surfaces(pOwner, format, caps, width, height, count, (*chain)->Surfaces);
+    if (hr != DD_OK) { free(*chain); *chain = NULL; return hr; }
+    (*chain)->cRefs = 1; (*chain)->cSurfaces = count; cChains++;
+    return DD_OK;
+}
+void __cdecl wined3d_xddm_chain_incref(struct xddm_storage *chain) { chain->cRefs++; }
+void __cdecl wined3d_xddm_chain_decref(struct xddm_storage *chain)
+{
+    unsigned int i;
+    HOST_CHECK(chain->cRefs > 0);
+    if (--chain->cRefs) return;
+    for (i = chain->cSurfaces; i--;) ddraw_hal_surface_destroy(chain->Surfaces[i]);
+    free(chain); cChains--;
+}
+HRESULT __cdecl wined3d_xddm_chain_restore(struct xddm_storage *chain) { cChainRestores++; return ddraw_hal_restore_surfaces(chain->Surfaces, chain->cSurfaces); }
+HANDLE __cdecl wined3d_xddm_chain_surface(const struct xddm_storage *chain, unsigned int index, LONG *pitch)
+{
+    HOST_CHECK(index < chain->cSurfaces);
+    *pitch = chain->Surfaces[index]->pitch;
+    return chain->Surfaces[index]->handle;
+}
+HRESULT __cdecl wined3d_xddm_chain_flip(struct xddm_storage *chain, unsigned int index, DWORD flags)
+{
+    unsigned int i;
+    cChainFlips++;
+    for (i = 0; chain->Surfaces[i]->handle != pOwner->visible; i++) ;
+    return ddraw_hal_surface_flip(chain->Surfaces[i], chain->Surfaces[index], flags, !(flags & DDFLIP_DONOTWAIT));
+}
+void __cdecl wined3d_xddm_texture_attach(struct wined3d_texture *texture, struct xddm_storage *chain, unsigned int index)
+{
+    LastAttach[cAttaches % 2].pTexture = texture; LastAttach[cAttaches % 2].pChain = chain; LastAttach[cAttaches++ % 2].i = index;
+}
+void __cdecl wined3d_xddm_texture_sync(struct wined3d_texture *texture, BOOL write)
+{
+    Syncs[cSyncs % 8].pTexture = texture; Syncs[cSyncs++ % 8].bWrite = write;
+}
+static BOOL Synced(LONG c, struct wined3d_texture *a, BOOL aw, struct wined3d_texture *b, BOOL bw)
+{
+    BOOL bOk = cSyncs == c && (c < 1 || (Syncs[0].pTexture == a && Syncs[0].bWrite == aw)) && (c < 2 || (Syncs[1].pTexture == b && Syncs[1].bWrite == bw));
+    cSyncs = 0;
+    return bOk;
+}
+static struct ddraw_hal *OpenShared(DWORD dwCaps, DWORD dwFx)
+{
+    pOwner = OpenDepth(32, dwCaps, dwFx);
+    dwOwnerMode = 5;
+    cChainFlips = cShowDesktop = cChainRestores = cSyncs = cAttaches = 0;
+    return ddraw_hal_create((HDC)&Screen, (struct wined3d_device *)0x99);
+}
+static void CloseShared(struct ddraw_hal *hal)
+{
+    ddraw_hal_decref(hal);
+    HOST_CHECK(!cOwnerRefs && !cChains && pOwner->refcount == 1);
+    ddraw_hal_decref(pOwner);
 }
 static struct ddraw_hal *Open(DWORD dwCaps, DWORD dwFx) { return OpenDepth(32, dwCaps, dwFx); }
 static void ChangeMode(DWORD dwBits)
@@ -651,7 +770,7 @@ static DWORD Pixel(struct ddraw_hal_surface *s, LONG x, LONG y)
 static struct ddraw_hal_surface *Off(struct ddraw_hal *hal, DWORD cx, DWORD cy)
 {
     struct ddraw_hal_surface *s = NULL;
-    ddraw_hal_create_surfaces(hal, DDSCAPS_OFFSCREENPLAIN, cx, cy, 1, &s);
+    ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_OFFSCREENPLAIN, cx, cy, 1, &s);
     return s;
 }
 
@@ -663,13 +782,16 @@ static void TestNoHal(void)
     DDRAW_vDetachDevice(&Pdev);
     Pdev.pfn.GetDirectDrawInfo = NULL;
     DDRAW_vAttachDevice(&Pdev);
-    Expect("a WDDM display gives ddraw no HAL", ddraw_hal_create((HDC)&Screen) == NULL);
+    Expect("a WDDM display gives ddraw no HAL", ddraw_hal_create((HDC)&Screen, NULL) == NULL);
     Finish("a WDDM display keeps its route");
 
     bWow64 = TRUE;
-    Expect("a 32-bit process on a 64-bit system gets no HAL", Open(DDCAPS_BLT, 0) == NULL);
+    hal = Open(DDCAPS_BLT, 0);
+    Expect("a 32-bit process on a 64-bit system gets a HAL", hal && hal->usable && hal->width == 800);
+    if (hal)
+        ddraw_hal_decref(hal);
     bWow64 = FALSE;
-    Finish("a 32-bit process keeps its route");
+    Finish("a 32-bit process releases its HAL");
 
     hal = Open(DDCAPS_BLT, 0);
     Expect("an XDDM display gives ddraw a HAL", hal && hal->usable && hal->width == 800 && hal->height == 600);
@@ -778,7 +900,7 @@ static void TestDepth(DWORD dwBits, D3DDDIFORMAT DcFormat)
     Expect(DEPTH("a DC has the depth of the display"), ddraw_hal_surface_get_dc(a, &dc) == DD_OK && LastDc.Format == DcFormat && LastDc.Pitch == a->pitch &&
            ddraw_hal_surface_release_dc(a) == DD_OK);
     ddraw_hal_surface_destroy(a); ddraw_hal_surface_destroy(b);
-    Expect(DEPTH("a chain flips"), ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 800, 600, 2, c) == DD_OK &&
+    Expect(DEPTH("a chain flips"), ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 800, 600, 2, c) == DD_OK &&
            ddraw_hal_surface_flip(c[0], c[1], 0, TRUE) == DD_OK && hal->visible == c[1]->handle);
     Lose();
     Expect(DEPTH("a chain is restored"), ddraw_hal_restore_surfaces(c, 2) == DD_OK);
@@ -835,7 +957,7 @@ static void TestTransfer(void)
     ddraw_hal_surface_write(a, &part, System, 16, NULL, FALSE);
     Expect("an upload from elsewhere drops the copy", !ddraw_hal_surface_is_cached(a, &part));
 
-    ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &p);
+    ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &p);
     ddraw_hal_surface_read(p, &part, Read, 256);
     Expect("the desktop is never remembered", !ddraw_hal_surface_is_cached(p, &part));
     ddraw_hal_surface_write(p, &part, System, 16, NULL, TRUE);
@@ -850,12 +972,13 @@ static void TestFlipping(void)
     struct ddraw_hal_surface *c[3], *x = NULL;
     HANDLE hOld;
 
-    Expect("a chain is created at once", ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER,
+    Expect("a chain is created at once", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER,
            800, 600, 2, c) == DD_OK && hal->gdi == c[0]->handle && hal->visible == c[0]->handle);
     Expect("only the front is the primary", (c[0]->caps & DDSCAPS_PRIMARYSURFACE) && !(c[1]->caps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER)) &&
            (c[1]->caps & DDSCAPS_BACKBUFFER));
-    Expect("the driver sees the ring", ((PDDSURFOBJ)gpDdHandles[(ULONG_PTR)c[1]->handle & DDHANDLE_INDEX_MASK].pObject)->ddLocal.lpAttachList != NULL);
-    Expect("there is one primary", ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &x) == DDERR_PRIMARYSURFACEALREADYEXISTS && !x);
+    Expect("the driver sees the chain", ((PDDSURFOBJ)gpDdHandles[(ULONG_PTR)c[0]->handle & DDHANDLE_INDEX_MASK].pObject)->ddLocal.lpAttachList != NULL);
+    Expect("the chain ends at the last buffer", ((PDDSURFOBJ)gpDdHandles[(ULONG_PTR)c[1]->handle & DDHANDLE_INDEX_MASK].pObject)->ddLocal.lpAttachList == NULL);
+    Expect("there is one primary", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &x) == DDERR_PRIMARYSURFACEALREADYEXISTS && !x);
     ddraw_hal_set_exclusive(hal, TRUE); ddraw_hal_set_exclusive(hal, TRUE);
     Expect("exclusive mode is entered once", Drv.cExclusive == 1);
     Drv.cStillDrawing = 2;
@@ -885,14 +1008,14 @@ static void TestFlipping(void)
     ddraw_hal_surface_destroy(c[1]);
     Expect("destroying the visible surface shows the desktop", hal->visible == c[0]->handle && !Pdev.pDirectDraw->pVisible);
     ddraw_hal_surface_destroy(c[0]);
-    Expect("the next primary can be created", !hal->gdi && ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &x) == DD_OK);
+    Expect("the next primary can be created", !hal->gdi && ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &x) == DD_OK);
     ddraw_hal_surface_destroy(x);
     ddraw_hal_set_exclusive(hal, FALSE);
     ddraw_hal_decref(hal);
     Finish("flipping leaves nothing behind");
 
     hal = Open(DDCAPS_BLT, 0);
-    Expect("a chain that does not fit is not created", ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, 3, c) ==
+    Expect("a chain that does not fit is not created", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, 3, c) ==
            DDERR_OUTOFVIDEOMEMORY && !c[0] && !c[1] && !c[2] && !hal->gdi && hal->refcount == 1);
     ddraw_hal_decref(hal);
     Finish("a failed chain leaves nothing behind");
@@ -1120,7 +1243,7 @@ static void TestChain(void)
     void *pv;
 
     Context.cBlt = 0; memset(&Ddraw, 0, sizeof(Ddraw)); Ddraw.immediate_context = &Context;
-    ddraw_hal_create_surfaces(hal, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, 2, c);
+    ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, 2, c);
     front = c[0]; back = c[1];
     f = Surface(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, front); b = Surface(DDSCAPS_FLIP, 800, 600, back);
     s = Surface(DDSCAPS_SYSTEMMEMORY, 800, 600, NULL);
@@ -1170,12 +1293,166 @@ static void TestChain(void)
     Finish("chains leave nothing behind");
 }
 
+static void TestRenderSurfaces(void)
+{
+    static const DDPIXELFORMAT Depth16 = { sizeof(DDPIXELFORMAT), DDPF_ZBUFFER, 0, {16}, {0}, {0xffff} };
+    struct ddraw_hal *hal;
+    struct ddraw_hal_surface *t = NULL, *z = NULL, *full = NULL, *none = (PVOID)1;
+    struct ddraw_surface *d;
+    RECT all = R(0, 0, 64, 16), part = R(8, 4, 16, 8);
+    DDPIXELFORMAT f = Depth16;
+    void *pv;
+    HDC dc;
+
+    dwTestSurfaceCaps = DDSCAPS_3DDEVICE;
+    hal = Open(DDCAPS_BLT, 0);
+    Expect("a driver without depth buffers is not asked for one", !ddraw_hal_supports(hal, &Depth16, DDSCAPS_ZBUFFER, 0, 64, 16));
+    ddraw_hal_decref(hal);
+    Finish("a driver without depth buffers leaves nothing behind");
+    dwTestSurfaceCaps = DDSCAPS_ZBUFFER;
+    hal = Open(DDCAPS_BLT, 0);
+    Expect("a driver without render targets is not asked for one", !ddraw_hal_supports(hal, &Rgb32, DDSCAPS_3DDEVICE, 0, 64, 16));
+    ddraw_hal_decref(hal);
+    Finish("a driver without render targets leaves nothing behind");
+
+    dwTestSurfaceCaps = DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;
+    hal = Open(DDCAPS_BLT | DDCAPS_BLTDEPTHFILL, 0);
+    Expect("render targets have the display format", ddraw_hal_supports(hal, &Rgb32, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 0, 64, 16) &&
+           !ddraw_hal_supports(hal, &Depth16, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 0, 64, 16));
+    f.dwZBufferBitDepth = 24;
+    Expect("depth buffers have a depth format of their own", ddraw_hal_supports(hal, &Depth16, DDSCAPS_ZBUFFER, 0, 64, 16) &&
+           ddraw_hal_supports(hal, &f, DDSCAPS_ZBUFFER, 0, 64, 16) && !ddraw_hal_supports(hal, &Rgb32, DDSCAPS_ZBUFFER, 0, 64, 16));
+    f.dwZBufferBitDepth = 15;
+    Expect("a depth that is no whole number of bytes keeps its route", !ddraw_hal_supports(hal, &f, DDSCAPS_ZBUFFER, 0, 64, 16));
+
+    Expect("a render target lives in video memory", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 64, 16, 1, &t) == DD_OK &&
+           (t->caps & DDSCAPS_3DDEVICE) && (t->caps & DDSCAPS_VIDEOMEMORY));
+    Expect("a depth buffer lives in video memory", ddraw_hal_create_surfaces(hal, &Depth16, DDSCAPS_ZBUFFER, 64, 16, 1, &z) == DD_OK &&
+           (z->caps & DDSCAPS_ZBUFFER) && z->format.dwZBufferBitDepth == 16 && z->pitch >= 128);
+    ddraw_hal_surface_lock(t, NULL, 0, &pv);
+    Expect("a depth buffer is locked where the card has it", ddraw_hal_surface_lock(z, NULL, 0, &pv) == DD_OK &&
+           (BYTE *)pv >= VideoMemory + VISIBLE && (BYTE *)pv < VideoMemory + sizeof(VideoMemory));
+    ddraw_hal_surface_unlock(z); ddraw_hal_surface_unlock(t);
+    Expect("a depth buffer has no device context", ddraw_hal_surface_get_dc(z, &dc) == DDERR_CANTCREATEDC && !dc && !z->locked);
+
+    d = Surface(DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY, 64, 16, z);
+    Expect("the driver fills depth", ddraw_surface_blt(d, &all, NULL, NULL, DDBLT_DEPTHFILL, 0xffff, NULL, 0) == DD_OK && Drv.cBlt == 1 && (Drv.dwBltFlags & DDBLT_DEPTHFILL));
+    ddraw_hal_surface_lock(z, NULL, 0, &pv);
+    Expect("depth is filled to the edges", ((WORD *)pv)[0] == 0xffff && ((WORD *)pv)[63] == 0xffff && ((WORD *)pv)[64] == 0);
+    ddraw_hal_surface_unlock(z);
+    hal->caps &= ~DDCAPS_BLTDEPTHFILL;
+    Expect("depth the driver cannot fill is written by the processor", ddraw_surface_blt(d, &part, NULL, NULL, DDBLT_DEPTHFILL, 0x1234, NULL, 0) == DD_OK && Drv.cBlt == 1);
+    ddraw_hal_surface_lock(z, &part, 0, &pv);
+    Expect("only the rectangle is written", ((WORD *)pv)[0] == 0x1234 && ((WORD *)pv)[7] == 0x1234 && ((WORD *)pv)[8] == 0xffff);
+    ddraw_hal_surface_unlock(z);
+
+    Lose();
+    Expect("a depth buffer comes back in its own format", ddraw_hal_restore_surfaces(&z, 1) == DD_OK && z->format.dwZBufferBitDepth == 16 && !ddraw_hal_surface_lost(z));
+    Expect("a render target comes back", ddraw_hal_restore_surfaces(&t, 1) == DD_OK);
+
+    Expect("a depth buffer that does not fit fails", ddraw_hal_create_surfaces(hal, &Depth16, DDSCAPS_ZBUFFER, 64, HEAP_LINES + 1, 1, &none) == DDERR_OUTOFVIDEOMEMORY && !none);
+    ddraw_hal_surface_destroy(t);
+    ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_OFFSCREENPLAIN, 1024, HEAP_LINES - 16, 1, &full);
+    Expect("a render target that does not fit fails", full && ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 1024, 16, 1, &none) == DDERR_OUTOFVIDEOMEMORY && !none);
+    if (full) ddraw_hal_surface_destroy(full);
+    Free(d); ddraw_hal_decref(hal);
+    dwTestSurfaceCaps = 0;
+    Finish("3D surfaces leave nothing behind");
+}
+
+static void TestShared(void)
+{
+    struct ddraw_hal *hal = OpenShared(DDCAPS_BLT | DDCAPS_BLTCOLORFILL, 0);
+    struct ddraw_hal_surface *c[3], *none = NULL;
+    struct ddraw_surface *f, *b, *o, *m;
+    struct wined3d_texture *tf, *tb;
+    struct wined3d_blt_fx fx = {0};
+    RECT all = R(0, 0, 64, 16), half = R(0, 0, 32, 8);
+    HANDLE hOld;
+    DWORD dw = 0;
+    void *pv;
+
+    Expect("the kernel object is the one of wined3d", hal && hal->object == pOwner->object && Drv.cEnable == 1 && hal->usable && hal->width == 800);
+    Context.cBlt = 0; memset(&Ddraw, 0, sizeof(Ddraw)); Ddraw.immediate_context = &Context;
+    Expect("a chain comes from wined3d", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER,
+           800, 600, 2, c) == DD_OK && cChains == 1 && c[0]->handle == pOwner->gdi && hal->gdi == c[0]->handle && hal->visible == hal->gdi && c[0]->pitch > 0 && c[1]->handle);
+    f = Surface(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP, 800, 600, c[0]); b = Surface(DDSCAPS_FLIP, 800, 600, c[1]);
+    o = Surface(DDSCAPS_OFFSCREENPLAIN, 64, 16, Off(hal, 64, 16)); m = Surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, 64, 16, NULL);
+    f->complex_array[0] = b; b->complex_array[0] = f; Ddraw.primary = f; tf = f->wined3d_texture; tb = b->wined3d_texture;
+    ddraw_hal_surface_attach(f->hal, tf);
+    ddraw_hal_surface_attach(b->hal, tb);
+    Expect("3D draws on the same surfaces", cAttaches == 2 && LastAttach[0].pTexture == tf && LastAttach[0].i == 0 && LastAttach[1].pTexture == tb &&
+           LastAttach[1].i == 1 && LastAttach[0].pChain == LastAttach[1].pChain);
+    ddraw_hal_surface_attach(o->hal, o->wined3d_texture);
+    cSyncs = 0;
+
+    ddraw_hal_surface_fill(b->hal, &all, 0x42, TRUE);
+    Expect("a fill waits for 3D and replaces its copy", Synced(1, tb, TRUE, NULL, 0));
+    Expect("a copy waits for both surfaces", ddraw_hal_surface_copy(o->hal, &all, b->hal, &all, NULL, TRUE) == DD_OK && Synced(2, b->wined3d_texture, FALSE, o->wined3d_texture, TRUE));
+    ddraw_hal_surface_lock(b->hal, NULL, DDLOCK_READONLY, &pv); ddraw_hal_surface_unlock(b->hal);
+    Expect("a read lock keeps the copy", Synced(1, tb, FALSE, NULL, 0));
+    ddraw_hal_surface_lock(b->hal, NULL, 0, &pv); ddraw_hal_surface_unlock(b->hal);
+    Expect("a write lock drops the copy", Synced(1, tb, TRUE, NULL, 0));
+    ddraw_hal_surface_write(b->hal, &half, m->wined3d_texture->Bits, 64 * 4, NULL, FALSE);
+    Expect("an upload drops the copy", Synced(1, tb, TRUE, NULL, 0));
+    ddraw_hal_surface_read(b->hal, &half, m->wined3d_texture->Bits, 64 * 4);
+    Expect("a download keeps the copy", Synced(1, tb, FALSE, NULL, 0));
+
+    fx.fx = DDBLTFX_MIRRORLEFTRIGHT;
+    Expect("wined3d draws what the driver cannot, without copies in between", ddraw_surface_blt(o, &all, b, &all, DDBLT_DDFX, 0, &fx, 0) == DD_OK && Context.cBlt == 1 &&
+           Synced(1, o->wined3d_texture, FALSE, NULL, 0) && !ddraw_hal_surface_is_cached(b->hal, &all));
+    Expect("video to system goes through wined3d", ddraw_surface_blt(m, &all, b, &all, DDBLT_WAIT, 0, NULL, 0) == DD_OK && Context.cBlt == 2 && cSyncs == 0);
+    Expect("system to video is still uploaded at once", ddraw_surface_blt(o, &all, m, &all, DDBLT_WAIT, 0, NULL, 0) == DD_OK && Context.cBlt == 2);
+    cSyncs = 0;
+
+    ddraw_hal_set_exclusive(hal, TRUE);
+    Expect("wined3d flips", ddraw_hal_surface_flip(c[0], c[1], 0, TRUE) == DD_OK && cChainFlips == 1 && hal->visible == c[1]->handle && Synced(2, tf, FALSE, tb, FALSE));
+    Drv.cStillDrawing = 1;
+    Expect("a flip can refuse to wait", ddraw_hal_surface_flip(c[1], c[0], 0, FALSE) == DDERR_WASSTILLDRAWING && hal->visible == c[1]->handle);
+    Drv.cStillDrawing = 0;
+    Expect("another surface is no flip target", ddraw_hal_surface_flip(c[1], o->hal, 0, TRUE) == DDERR_UNSUPPORTED);
+    cAttaches = 0;
+    ddraw_surface_hal_sync_front(f);
+    Expect("textures follow the exchanged buffers", f->hal == c[1] && b->hal == c[0] && cAttaches == 2 && f->hal->texture == tf && b->hal->texture == tb &&
+           ((LastAttach[0].pTexture == tf && LastAttach[0].i == 1 && LastAttach[1].i == 0) || (LastAttach[0].pTexture == tb && LastAttach[0].i == 0 && LastAttach[1].i == 1)));
+    ddraw_hal_show_gdi(hal);
+    Expect("wined3d shows the desktop", cShowDesktop == 1 && hal->visible == hal->gdi && !Pdev.pDirectDraw->pVisible);
+    ddraw_surface_hal_sync_front(f);
+
+    ddraw_hal_surface_flip(c[0], c[1], 0, TRUE);
+    hOld = c[1]->handle;
+    Lose();
+    wined3d_xddm_device_refresh((struct xddm_device *)pOwner, &dw);
+    Expect("a mode change seen by wined3d is seen here", dw == 6 && ddraw_hal_refresh(hal) && hal->visible == hal->gdi && hal->exclusive && Drv.cExclusive == 1);
+    Expect("wined3d restores the chain", ddraw_hal_surface_lost(c[1]) && ddraw_hal_restore_surfaces(c, 2) == DD_OK && cChainRestores == 1 && c[1]->handle == hOld &&
+           !ddraw_hal_surface_lost(c[0]) && !ddraw_hal_surface_lost(c[1]));
+    ddraw_hal_surface_flip(c[c[1]->handle == hal->visible], c[c[0]->handle == hal->visible], 0, TRUE);
+    Expect("a mode change is handled once", hal->visible != hal->gdi && ddraw_hal_refresh(hal) && hal->visible != hal->gdi);
+    ddraw_hal_show_gdi(hal);
+    Pdev.pDirectDraw->ddHalInfo.ddCaps.dwCaps2 = DDCAPS2_NONLOCALVIDMEM | DDCAPS2_NONLOCALVIDMEMCAPS;
+    Pdev.pDirectDraw->cAgpHeaps = 1;
+    Expect("AGP memory is offered where textures use it", hal_query(hal) && hal->caps2 == DDCAPS2_NONLOCALVIDMEM && hal_query(pOwner) && !pOwner->caps2);
+    Pdev.pDirectDraw->cAgpHeaps = 0;
+    Expect("AGP memory needs a heap", hal_query(hal) && !hal->caps2);
+    ddraw_hal_set_exclusive(hal, FALSE);
+
+    Expect("a chain that does not fit is not created", ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_OFFSCREENPLAIN, 1024, HEAP_LINES + 1, 1, &none) ==
+           DDERR_OUTOFVIDEOMEMORY && !none && cChains == 2);
+    Free(b); Free(f); Free(o); Free(m);
+    Expect("the next primary can be created", !cChains && !hal->gdi && ddraw_hal_create_surfaces(hal, &hal->format, DDSCAPS_PRIMARYSURFACE, 800, 600, 1, &none) == DD_OK);
+    ddraw_hal_surface_destroy(none);
+    CloseShared(hal);
+    Finish("shared surfaces leave nothing behind");
+}
+
 int main(void)
 {
+    TestShared();
     TestDispatch();
     TestIndexedUpload();
     TestChain();
     TestNoHal();
+    TestRenderSurfaces();
     TestDraw();
     TestTransfer();
     TestDepth(32, D3DDDIFMT_X8R8G8B8);

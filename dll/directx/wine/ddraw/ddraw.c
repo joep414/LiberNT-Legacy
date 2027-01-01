@@ -1648,6 +1648,7 @@ static HRESULT WINAPI ddraw7_GetCaps(IDirectDraw7 *iface, DDCAPS *DriverCaps, DD
         if (ddraw->hal && ddraw_hal_refresh(ddraw->hal))
         {
             caps.dwCaps |= ddraw->hal->caps;
+            caps.dwCaps2 |= ddraw->hal->caps2;
             caps.dwCKeyCaps |= ddraw->hal->colour_key_caps;
             caps.dwFXCaps |= ddraw->hal->fx_caps;
             caps.ddsCaps.dwCaps |= ddraw->hal->surface_caps;
@@ -4032,6 +4033,9 @@ static HRESULT WINAPI d3d7_EnumDevices(IDirect3D7 *iface, LPD3DENUMDEVICESCALLBA
     {
         HRESULT ret;
 
+        if (IsEqualGUID(device_list7[i].device_guid, &IID_IDirect3DTnLHalDevice)
+                && !(dev_caps & D3DDEVCAPS_HWTRANSFORMANDLIGHT))
+            continue;
         device_desc7.deviceGUID = *device_list7[i].device_guid;
         device_desc7.dwDevCaps = dev_caps & ~device_list7[i].unsupported_caps;
         ret = callback(device_list7[i].interface_name, device_list7[i].device_name, &device_desc7, context);
@@ -5326,8 +5330,13 @@ static void ddraw_init_hal(struct ddraw *ddraw)
         return;
     if (!(dc = CreateDCW(desc.device_name, NULL, NULL, NULL)))
         return;
-    ddraw->hal = ddraw_hal_create(dc);
+    ddraw->hal = ddraw_hal_create(dc, ddraw->wined3d_device);
     DeleteDC(dc);
+    if (ddraw->hal && !ddraw->hal->shared && !(ddraw->flags & DDRAW_NO3D))
+    {
+        ddraw_hal_decref(ddraw->hal);
+        ddraw->hal = NULL;
+    }
     TRACE("ddraw %p, hal %p.\n", ddraw, ddraw->hal);
 }
 
@@ -5406,7 +5415,7 @@ HRESULT ddraw_init(struct ddraw *ddraw, DWORD flags, enum wined3d_device_type de
 
     list_init(&ddraw->surface_list);
     list_init(&ddraw->d3ddevice_list);
-    if ((ddraw->flags & DDRAW_NO3D) && device_type == WINED3D_DEVICE_TYPE_HAL)
+    if (device_type == WINED3D_DEVICE_TYPE_HAL)
         ddraw_init_hal(ddraw);
     return DD_OK;
 }
