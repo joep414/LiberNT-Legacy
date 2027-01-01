@@ -332,6 +332,11 @@ static HRESULT WINAPI UniformResourceLocatorW_InvokeCommand(IUniformResourceLoca
     if(FAILED(hres))
         return E_FAIL;
 
+#ifdef __LIBERNT__
+    /* The class of a file moniker has the name "file", and it is no URL protocol. The shell opens these itself */
+    if (wcsicmp(app, L"file"))
+    {
+#endif
     res = RegOpenKeyW(HKEY_CLASSES_ROOT, app, &hkey);
     if(res != ERROR_SUCCESS)
         return E_FAIL;
@@ -340,6 +345,9 @@ static HRESULT WINAPI UniformResourceLocatorW_InvokeCommand(IUniformResourceLoca
     RegCloseKey(hkey);
     if(res != ERROR_SUCCESS || type != REG_SZ)
         return E_FAIL;
+#ifdef __LIBERNT__
+    }
+#endif
 
     memset(&sei, 0, sizeof(sei));
     sei.cbSize = sizeof(sei);
