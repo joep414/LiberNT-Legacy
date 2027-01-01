@@ -3393,26 +3393,68 @@ static HRESULT WINAPI d3d8_device_GetPixelShaderFunction(IDirect3DDevice8 *iface
     return hr;
 }
 
+static HRESULT d3d8_device_draw_patch(struct d3d8_device *device, const struct wined3d_patch *patch)
+{
+    struct d3d8_vertexbuffer *vb;
+    unsigned int first, count, i;
+    HRESULT hr;
+
+    if (!wined3d_patch_vertex_range(patch, &first, &count))
+        return D3DERR_INVALIDCALL;
+
+    wined3d_mutex_lock();
+    d3d8_device_upload_managed_textures(device);
+    if (count)
+        d3d8_device_upload_sysmem_vertex_buffers(device, first, count);
+    wined3d_device_apply_stateblock(device->wined3d_device, device->state);
+    hr = wined3d_device_context_draw_patch(device->immediate_context, patch);
+    for (i = 0; i < ARRAY_SIZE(device->stateblock_state->streams); ++i)
+    {
+        if (device->stateblock_state->streams[i].buffer)
+        {
+            vb = wined3d_buffer_get_parent(device->stateblock_state->streams[i].buffer);
+            vb->discarded = false;
+        }
+    }
+    wined3d_mutex_unlock();
+
+    return hr;
+}
+
 static HRESULT WINAPI d3d8_device_DrawRectPatch(IDirect3DDevice8 *iface, UINT handle,
         const float *segment_count, const D3DRECTPATCH_INFO *patch_info)
 {
-    FIXME("iface %p, handle %#x, segment_count %p, patch_info %p unimplemented.\n",
-            iface, handle, segment_count, patch_info);
-    return D3D_OK;
+    struct wined3d_patch patch;
+
+    TRACE("iface %p, handle %#x, segment_count %p, patch_info %p.\n", iface, handle, segment_count, patch_info);
+
+    wined3d_patch_init(&patch, WINED3D_PATCH_RECT, handle, segment_count, patch_info);
+    return d3d8_device_draw_patch(impl_from_IDirect3DDevice8(iface), &patch);
 }
 
 static HRESULT WINAPI d3d8_device_DrawTriPatch(IDirect3DDevice8 *iface, UINT handle,
         const float *segment_count, const D3DTRIPATCH_INFO *patch_info)
 {
-    FIXME("iface %p, handle %#x, segment_count %p, patch_info %p unimplemented.\n",
-            iface, handle, segment_count, patch_info);
-    return D3D_OK;
+    struct wined3d_patch patch;
+
+    TRACE("iface %p, handle %#x, segment_count %p, patch_info %p.\n", iface, handle, segment_count, patch_info);
+
+    wined3d_patch_init(&patch, WINED3D_PATCH_TRI, handle, segment_count, patch_info);
+    return d3d8_device_draw_patch(impl_from_IDirect3DDevice8(iface), &patch);
 }
 
 static HRESULT WINAPI d3d8_device_DeletePatch(IDirect3DDevice8 *iface, UINT handle)
 {
-    FIXME("iface %p, handle %#x unimplemented.\n", iface, handle);
-    return D3DERR_INVALIDCALL;
+    struct d3d8_device *device = impl_from_IDirect3DDevice8(iface);
+    HRESULT hr;
+
+    TRACE("iface %p, handle %#x.\n", iface, handle);
+
+    wined3d_mutex_lock();
+    hr = wined3d_device_context_delete_patch(device->immediate_context, handle);
+    wined3d_mutex_unlock();
+
+    return hr;
 }
 
 static HRESULT WINAPI d3d8_device_SetStreamSource(IDirect3DDevice8 *iface,

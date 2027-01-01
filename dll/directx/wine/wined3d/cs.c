@@ -96,6 +96,8 @@ enum wined3d_cs_op
     WINED3D_CS_OP_CLEAR,
     WINED3D_CS_OP_DISPATCH,
     WINED3D_CS_OP_DRAW,
+    WINED3D_CS_OP_DRAW_PATCH,
+    WINED3D_CS_OP_DELETE_PATCH,
     WINED3D_CS_OP_FLUSH,
     WINED3D_CS_OP_SET_PREDICATION,
     WINED3D_CS_OP_SET_VIEWPORTS,
@@ -207,6 +209,18 @@ struct wined3d_cs_draw
     enum wined3d_primitive_type primitive_type;
     unsigned int patch_vertex_count;
     struct wined3d_draw_parameters parameters;
+};
+
+struct wined3d_cs_draw_patch
+{
+    enum wined3d_cs_op opcode;
+    struct wined3d_patch patch;
+};
+
+struct wined3d_cs_delete_patch
+{
+    enum wined3d_cs_op opcode;
+    unsigned int handle;
 };
 
 struct wined3d_cs_flush
@@ -604,6 +618,8 @@ static const char *debug_cs_op(enum wined3d_cs_op op)
         WINED3D_TO_STR(WINED3D_CS_OP_CLEAR);
         WINED3D_TO_STR(WINED3D_CS_OP_DISPATCH);
         WINED3D_TO_STR(WINED3D_CS_OP_DRAW);
+        WINED3D_TO_STR(WINED3D_CS_OP_DRAW_PATCH);
+        WINED3D_TO_STR(WINED3D_CS_OP_DELETE_PATCH);
         WINED3D_TO_STR(WINED3D_CS_OP_FLUSH);
         WINED3D_TO_STR(WINED3D_CS_OP_SET_PREDICATION);
         WINED3D_TO_STR(WINED3D_CS_OP_SET_VIEWPORTS);
@@ -1183,6 +1199,22 @@ static void wined3d_cs_exec_draw(struct wined3d_cs *cs, const void *data)
     cs->c.device->adapter->adapter_ops->adapter_draw_primitive(cs->c.device, state, &op->parameters);
 }
 
+static void wined3d_cs_exec_draw_patch(struct wined3d_cs *cs, const void *data)
+{
+    struct wined3d_device *device = cs->c.device;
+    const struct wined3d_cs_draw_patch *op = data;
+
+    device->adapter->adapter_ops->adapter_draw_patch(device, &cs->state, &op->patch);
+}
+
+static void wined3d_cs_exec_delete_patch(struct wined3d_cs *cs, const void *data)
+{
+    struct wined3d_device *device = cs->c.device;
+    const struct wined3d_cs_delete_patch *op = data;
+
+    device->adapter->adapter_ops->adapter_delete_patch(device, op->handle);
+}
+
 static void reference_graphics_pipeline_resources(struct wined3d_device_context *context,
         bool indexed, const struct wined3d_d3d_info *d3d_info)
 {
@@ -1241,6 +1273,31 @@ void wined3d_device_context_emit_draw(struct wined3d_device_context *context,
     reference_graphics_pipeline_resources(context, indexed, d3d_info);
 
     wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
+}
+
+void wined3d_device_context_emit_draw_patch(struct wined3d_device_context *context, const struct wined3d_patch *patch)
+{
+    struct wined3d_cs_draw_patch *op;
+
+    wined3d_device_context_lock(context);
+    op = wined3d_device_context_require_space(context, sizeof(*op), WINED3D_CS_QUEUE_DEFAULT);
+    op->opcode = WINED3D_CS_OP_DRAW_PATCH;
+    op->patch = *patch;
+    reference_graphics_pipeline_resources(context, false, &context->device->adapter->d3d_info);
+    wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
+    wined3d_device_context_unlock(context);
+}
+
+void wined3d_device_context_emit_delete_patch(struct wined3d_device_context *context, unsigned int handle)
+{
+    struct wined3d_cs_delete_patch *op;
+
+    wined3d_device_context_lock(context);
+    op = wined3d_device_context_require_space(context, sizeof(*op), WINED3D_CS_QUEUE_DEFAULT);
+    op->opcode = WINED3D_CS_OP_DELETE_PATCH;
+    op->handle = handle;
+    wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
+    wined3d_device_context_unlock(context);
 }
 
 void CDECL wined3d_device_context_draw_indirect(struct wined3d_device_context *context,
@@ -3106,6 +3163,8 @@ static void (* const wined3d_cs_op_handlers[])(struct wined3d_cs *cs, const void
     /* WINED3D_CS_OP_CLEAR                       */ wined3d_cs_exec_clear,
     /* WINED3D_CS_OP_DISPATCH                    */ wined3d_cs_exec_dispatch,
     /* WINED3D_CS_OP_DRAW                        */ wined3d_cs_exec_draw,
+    /* WINED3D_CS_OP_DRAW_PATCH                  */ wined3d_cs_exec_draw_patch,
+    /* WINED3D_CS_OP_DELETE_PATCH                */ wined3d_cs_exec_delete_patch,
     /* WINED3D_CS_OP_FLUSH                       */ wined3d_cs_exec_flush,
     /* WINED3D_CS_OP_SET_PREDICATION             */ wined3d_cs_exec_set_predication,
     /* WINED3D_CS_OP_SET_VIEWPORTS               */ wined3d_cs_exec_set_viewports,

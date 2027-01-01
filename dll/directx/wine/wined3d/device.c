@@ -4361,39 +4361,6 @@ HRESULT CDECL wined3d_device_get_raster_status(const struct wined3d_device *devi
     return wined3d_swapchain_get_raster_status(swapchain, raster_status);
 }
 
-HRESULT CDECL wined3d_device_set_npatch_mode(struct wined3d_device *device, float segments)
-{
-    static BOOL warned;
-
-    TRACE("device %p, segments %.8e.\n", device, segments);
-
-    if (segments != 0.0f)
-    {
-        if (!warned)
-        {
-            FIXME("device %p, segments %.8e stub!\n", device, segments);
-            warned = TRUE;
-        }
-    }
-
-    return WINED3D_OK;
-}
-
-float CDECL wined3d_device_get_npatch_mode(const struct wined3d_device *device)
-{
-    static BOOL warned;
-
-    TRACE("device %p.\n", device);
-
-    if (!warned)
-    {
-        FIXME("device %p stub!\n", device);
-        warned = TRUE;
-    }
-
-    return 0.0f;
-}
-
 void CDECL wined3d_device_context_copy_uav_counter(struct wined3d_device_context *context,
         struct wined3d_buffer *dst_buffer, unsigned int offset, struct wined3d_unordered_access_view *uav)
 {

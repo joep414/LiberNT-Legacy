@@ -246,6 +246,9 @@ struct wined3d_d3d_info
     uint32_t persistent_map : 1;
     uint32_t gpu_push_constants : 1;
     uint32_t ffp_hlsl : 1;
+#ifdef __LIBERNT__
+    uint32_t patches : 1;
+#endif
     enum wined3d_feature_level feature_level;
 
     DWORD multisample_draw_location;
@@ -2575,6 +2578,9 @@ struct wined3d_adapter_ops
     void (*adapter_flush_context)(struct wined3d_context *context);
     void (*adapter_draw_primitive)(struct wined3d_device *device, const struct wined3d_state *state,
             const struct wined3d_draw_parameters *parameters);
+    void (*adapter_draw_patch)(struct wined3d_device *device, const struct wined3d_state *state,
+            const struct wined3d_patch *patch);
+    void (*adapter_delete_patch)(struct wined3d_device *device, unsigned int handle);
     void (*adapter_dispatch_compute)(struct wined3d_device *device, const struct wined3d_state *state,
             const struct wined3d_dispatch_parameters *parameters);
     void (*adapter_clear_uav)(struct wined3d_context *context,
@@ -3803,10 +3809,12 @@ void wined3d_device_context_emit_clear_rendertarget_view(struct wined3d_device_c
 void wined3d_device_context_emit_copy_uav_counter(struct wined3d_device_context *context,
         struct wined3d_buffer *dst_buffer, unsigned int offset,
         struct wined3d_unordered_access_view *uav);
+void wined3d_device_context_emit_delete_patch(struct wined3d_device_context *context, unsigned int handle);
 void wined3d_device_context_emit_draw(struct wined3d_device_context *context,
         enum wined3d_primitive_type primitive_type, unsigned int patch_vertex_count, int base_vertex_idx,
         unsigned int start_idx, unsigned int index_count, unsigned int start_instance, unsigned int instance_count,
         bool indexed);
+void wined3d_device_context_emit_draw_patch(struct wined3d_device_context *context, const struct wined3d_patch *patch);
 void wined3d_device_context_emit_execute_command_list(struct wined3d_device_context *context,
         struct wined3d_command_list *list, bool restore_state);
 void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,

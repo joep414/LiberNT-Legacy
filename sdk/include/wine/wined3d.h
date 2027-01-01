@@ -1774,6 +1774,25 @@ struct wined3d_tri_patch_info
     enum wined3d_degree_type degree;
 };
 
+enum wined3d_patch_type
+{
+    WINED3D_PATCH_RECT,
+    WINED3D_PATCH_TRI,
+};
+
+struct wined3d_patch
+{
+    enum wined3d_patch_type type;
+    unsigned int handle;
+    BOOL has_segments, has_info;
+    float segments[4];
+    union
+    {
+        struct wined3d_rect_patch_info rect;
+        struct wined3d_tri_patch_info tri;
+    } info;
+};
+
 struct wined3d_adapter_identifier
 {
     char *driver;
@@ -2254,6 +2273,7 @@ struct wined3d_stateblock_state
     BOOL ps_consts_b[WINED3D_MAX_CONSTS_B];
 
     unsigned int rs[WINEHIGHEST_RENDER_STATE + 1];
+    float npatch_mode;
     BOOL alpha_to_coverage;
 
     struct wined3d_texture *textures[WINED3D_MAX_COMBINED_SAMPLERS];
@@ -2486,7 +2506,6 @@ void __cdecl wined3d_device_get_gamma_ramp(const struct wined3d_device *device,
         UINT swapchain_idx, struct wined3d_gamma_ramp *ramp);
 struct wined3d_device_context * __cdecl wined3d_device_get_immediate_context(struct wined3d_device *device);
 unsigned int __cdecl wined3d_device_get_max_frame_latency(const struct wined3d_device *device);
-float __cdecl wined3d_device_get_npatch_mode(const struct wined3d_device *device);
 HRESULT __cdecl wined3d_device_get_raster_status(const struct wined3d_device *device,
         UINT swapchain_idx, struct wined3d_raster_status *raster_status);
 BOOL __cdecl wined3d_device_get_software_vertex_processing(const struct wined3d_device *device);
@@ -2516,7 +2535,6 @@ void __cdecl wined3d_device_set_gamma_ramp(const struct wined3d_device *device,
         UINT swapchain_idx, uint32_t flags, const struct wined3d_gamma_ramp *ramp);
 void __cdecl wined3d_device_set_max_frame_latency(struct wined3d_device *device, unsigned int max_frame_latency);
 void __cdecl wined3d_device_set_multithreaded(struct wined3d_device *device);
-HRESULT __cdecl wined3d_device_set_npatch_mode(struct wined3d_device *device, float segments);
 void __cdecl wined3d_device_set_software_vertex_processing(struct wined3d_device *device, BOOL software);
 BOOL __cdecl wined3d_device_show_cursor(struct wined3d_device *device, BOOL show);
 HRESULT __cdecl wined3d_device_update_texture(struct wined3d_device *device,
@@ -2546,6 +2564,7 @@ HRESULT __cdecl wined3d_device_context_copy_sub_resource_region(struct wined3d_d
         unsigned int src_sub_resource_idx, const struct wined3d_box *src_box, unsigned int flags);
 void __cdecl wined3d_device_context_copy_uav_counter(struct wined3d_device_context *context,
         struct wined3d_buffer *dst_buffer, unsigned int offset, struct wined3d_unordered_access_view *uav);
+HRESULT __cdecl wined3d_device_context_delete_patch(struct wined3d_device_context *context, unsigned int handle);
 void __cdecl wined3d_device_context_dispatch(struct wined3d_device_context *context,
         unsigned int group_count_x, unsigned int group_count_y, unsigned int group_count_z);
 void __cdecl wined3d_device_context_dispatch_indirect(struct wined3d_device_context *context,
@@ -2558,6 +2577,8 @@ void __cdecl wined3d_device_context_draw_indirect(struct wined3d_device_context 
         struct wined3d_buffer *buffer, unsigned int offset, bool indexed);
 void __cdecl wined3d_device_context_execute_command_list(struct wined3d_device_context *context,
         struct wined3d_command_list *list, bool restore_state);
+HRESULT __cdecl wined3d_device_context_draw_patch(struct wined3d_device_context *context,
+        const struct wined3d_patch *patch);
 void __cdecl wined3d_device_context_flush(struct wined3d_device_context *context);
 void __cdecl wined3d_device_context_flush_mapped_buffer(struct wined3d_device_context *context,
         struct wined3d_buffer *buffer);
@@ -2660,6 +2681,10 @@ HRESULT __cdecl wined3d_device_context_unmap(struct wined3d_device_context *cont
 void __cdecl wined3d_device_context_update_sub_resource(struct wined3d_device_context *context,
         struct wined3d_resource *resource, unsigned int sub_resource_idx, const struct wined3d_box *box,
         const void *data, unsigned int row_pitch, unsigned int depth_pitch, unsigned int flags);
+
+void __cdecl wined3d_patch_init(struct wined3d_patch *patch, enum wined3d_patch_type type, unsigned int handle,
+        const float *segments, const void *info);
+BOOL __cdecl wined3d_patch_vertex_range(const struct wined3d_patch *patch, unsigned int *first, unsigned int *count);
 
 HRESULT __cdecl wined3d_output_find_closest_matching_mode(struct wined3d_output *output,
         struct wined3d_display_mode *mode);
@@ -2902,6 +2927,7 @@ HRESULT __cdecl wined3d_stateblock_set_light(struct wined3d_stateblock *stateblo
         UINT light_idx, const struct wined3d_light *light);
 HRESULT __cdecl wined3d_stateblock_set_light_enable(struct wined3d_stateblock *stateblock, UINT light_idx, BOOL enable);
 void __cdecl wined3d_stateblock_set_material(struct wined3d_stateblock *stateblock, const struct wined3d_material *material);
+void __cdecl wined3d_stateblock_set_npatch_mode(struct wined3d_stateblock *stateblock, float segments);
 void __cdecl wined3d_stateblock_set_pixel_shader(struct wined3d_stateblock *stateblock, struct wined3d_shader *shader);
 HRESULT __cdecl wined3d_stateblock_set_ps_consts_b(struct wined3d_stateblock *stateblock,
         unsigned int start_idx, unsigned int count, const BOOL *constants);

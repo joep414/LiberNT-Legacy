@@ -11,6 +11,7 @@ list(APPEND SOURCE
     adapter_gl.c
     adapter_vk.c
     buffer.c
+    patch.c
     context.c
     context_gl.c
     context_vk.c

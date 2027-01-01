@@ -2632,6 +2632,26 @@ HRESULT CDECL wined3d_stateblock_create(struct wined3d_device *device, const str
     return WINED3D_OK;
 }
 
+void CDECL wined3d_stateblock_set_npatch_mode(struct wined3d_stateblock *stateblock, float segments)
+{
+    union
+    {
+        uint32_t d;
+        float f;
+    } value;
+
+    TRACE("stateblock %p, segments %.8e.\n", stateblock, segments);
+
+    if (!stateblock->device->adapter->d3d_info.patches)
+    {
+        WARN("N-patches are not supported.\n");
+        return;
+    }
+    stateblock->stateblock_state.npatch_mode = segments;
+    value.f = max(segments, 1.0f);
+    wined3d_stateblock_set_render_state(stateblock, WINED3D_RS_PATCHSEGMENTS, value.d);
+}
+
 void CDECL wined3d_stateblock_reset(struct wined3d_stateblock *stateblock)
 {
     TRACE("stateblock %p.\n", stateblock);
