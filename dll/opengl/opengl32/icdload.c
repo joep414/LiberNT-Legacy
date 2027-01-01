@@ -18,6 +18,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(opengl32);
 #define OPENGL_GETINFO_DRVNAME 0
 #endif
 
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+
 /* The output of the OPENGL_GETINFO_DRVNAME escape, GLDRVNAMERET in the WDK's gldrv.h */
 typedef struct _ICD_DRIVER_NAME
 {
@@ -769,6 +771,10 @@ IntPresentRetainedBuffers(HDC hdc, const WGL_PRESENTBUFFERS_CB_RETAINED *Retaine
     {
         return IntPresentRetainedDirect(hdc, IcdData, Retained);
     }
+
+    /* Nobody shows a published buffer when there is no compositor, for example without a display driver for it */
+    if (!NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED))
+        return IntPresentRetainedDirect(hdc, IcdData, Retained);
 
     (void)InitOnceExecuteOnce(&DwmDxInitOnce, IntLoadDwmDxCallbacks,
                               NULL, NULL);

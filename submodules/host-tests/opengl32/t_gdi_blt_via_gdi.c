@@ -38,6 +38,7 @@ BOOL WINAPI IsIconic(HWND hWnd) { return FALSE; }
 BOOL WINAPI IsWindowVisible(HWND hWnd) { return TRUE; }
 HANDLE WINAPI GetPropW(HWND hWnd, LPCWSTR String) { return NULL; }
 BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE InitOnce, PINIT_ONCE_FN InitFn, PVOID Parameter, PVOID *Context) { return TRUE; }
+DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine) { return 1; }
 struct wgl_dc_data *IntGetDcData(HDC hdc) { return hdc == DC ? &DcData : NULL; }
 
 static HRESULT WINAPI
