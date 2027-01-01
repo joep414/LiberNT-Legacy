@@ -74,6 +74,8 @@ typedef struct _PCI_DEVICE
     BOOLEAN MsiAllocated;
     // Number of MSI messages currently allocated
     ULONG MsiMessageCount;
+    UCHAR SavedAgpCapability;
+    ULONG SavedAgpCommand;
     USHORT SavedMsiControl;
     USHORT SavedMsiData;
     ULONG SavedMsiAddressLow;

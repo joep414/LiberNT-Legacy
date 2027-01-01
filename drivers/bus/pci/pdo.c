@@ -13,6 +13,7 @@
 #include <initguid.h>
 #include <devpkey.h>
 #include <wdmguid.h>
+#include <ntagp.h>
 
 DEFINE_GUID(GUID_REACTOS_PCI_ROOT_BUS_INTERFACE,
             0xd7b6f1ba, 0x9f5a, 0x4d9d, 0x9d, 0xfe, 0x5d, 0x4a, 0x17, 0xb8, 0xc5, 0xa1);
@@ -4279,9 +4280,13 @@ InterfaceBusTranslateBusAddress(
 
 static
 NTSTATUS
-PdoQueryParentBusInterface(
-    _In_ PDEVICE_OBJECT ParentDevice,
-    _Out_ PBUS_INTERFACE_STANDARD BusInterface)
+PdoQueryStackInterface(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ const GUID *InterfaceType,
+    _In_ USHORT Size,
+    _In_ USHORT Version,
+    _Inout_ PINTERFACE Interface,
+    _In_opt_ PVOID InterfaceSpecificData)
 {
     PIO_STACK_LOCATION IrpSp;
     IO_STATUS_BLOCK IoStatus;
@@ -4292,8 +4297,7 @@ PdoQueryParentBusInterface(
 
     PAGED_CODE();
 
-    RtlZeroMemory(BusInterface, sizeof(*BusInterface));
-    Top = IoGetAttachedDeviceReference(ParentDevice);
+    Top = IoGetAttachedDeviceReference(DeviceObject);
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Top, NULL, 0, NULL, &Event, &IoStatus);
     if (Irp == NULL)
@@ -4305,11 +4309,11 @@ PdoQueryParentBusInterface(
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     IrpSp = IoGetNextIrpStackLocation(Irp);
     IrpSp->MinorFunction = IRP_MN_QUERY_INTERFACE;
-    IrpSp->Parameters.QueryInterface.InterfaceType = &GUID_BUS_INTERFACE_STANDARD;
-    IrpSp->Parameters.QueryInterface.Size = sizeof(*BusInterface);
-    IrpSp->Parameters.QueryInterface.Version = 1;
-    IrpSp->Parameters.QueryInterface.Interface = (PINTERFACE)BusInterface;
-    IrpSp->Parameters.QueryInterface.InterfaceSpecificData = NULL;
+    IrpSp->Parameters.QueryInterface.InterfaceType = InterfaceType;
+    IrpSp->Parameters.QueryInterface.Size = Size;
+    IrpSp->Parameters.QueryInterface.Version = Version;
+    IrpSp->Parameters.QueryInterface.Interface = Interface;
+    IrpSp->Parameters.QueryInterface.InterfaceSpecificData = InterfaceSpecificData;
 
     Status = IoCallDriver(Top, Irp);
     if (Status == STATUS_PENDING)
@@ -4320,6 +4324,72 @@ PdoQueryParentBusInterface(
 
     ObDereferenceObject(Top);
     return Status;
+}
+
+static
+NTSTATUS
+PdoQueryAgpInterface(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFDO_DEVICE_EXTENSION FdoExtension;
+    PPDO_DEVICE_EXTENSION Bridge;
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+
+    PAGED_CODE();
+    ASSERT(!DeviceExtension->Common.IsFDO);
+
+    if (PCI_CONFIGURATION_TYPE(&DeviceExtension->PciDevice->PciConfig) == PCI_BRIDGE_TYPE)
+        return STATUS_NOT_SUPPORTED;
+
+    for (FdoExtension = DeviceExtension->Fdo->DeviceExtension;
+         Status == STATUS_NOT_SUPPORTED && FdoExtension->ParentPdo != NULL;
+         FdoExtension = Bridge->Fdo->DeviceExtension)
+    {
+        ASSERT(FdoExtension->Common.IsFDO);
+        Bridge = FdoExtension->ParentPdo;
+        Status = PdoQueryStackInterface(FdoExtension->Ldo,
+                                        IrpSp->Parameters.QueryInterface.InterfaceType,
+                                        IrpSp->Parameters.QueryInterface.Size,
+                                        IrpSp->Parameters.QueryInterface.Version,
+                                        IrpSp->Parameters.QueryInterface.Interface,
+                                        IrpSp->Parameters.QueryInterface.InterfaceSpecificData);
+    }
+
+    return Status;
+}
+
+static
+PDEVICE_OBJECT
+PdoReferenceAgpTarget(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
+{
+    PFDO_DEVICE_EXTENSION FdoExtension = DeviceExtension->Fdo->DeviceExtension;
+    PDEVICE_OBJECT Target = NULL;
+    PPCI_DEVICE PciDevice;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    if (PCI_CONFIGURATION_TYPE(&DeviceExtension->PciDevice->PciConfig) != PCI_BRIDGE_TYPE)
+        return NULL;
+
+    KeAcquireSpinLock(&FdoExtension->DeviceListLock, &OldIrql);
+    for (Entry = FdoExtension->DeviceListHead.Flink; Entry != &FdoExtension->DeviceListHead; Entry = Entry->Flink)
+    {
+        PciDevice = CONTAINING_RECORD(Entry, PCI_DEVICE, ListEntry);
+        if (PciDevice->Pdo != NULL &&
+            PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV &&
+            PciDevice->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST &&
+            PciPdoFindCapability(PciDevice->Pdo->DeviceExtension, PCI_CAPABILITY_ID_AGP, NULL))
+        {
+            Target = PciDevice->Pdo;
+            InterfaceReference(Target);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&FdoExtension->DeviceListLock, OldIrql);
+
+    return Target;
 }
 
 static GET_DMA_ADAPTER InterfaceBusGetDmaAdapter;
@@ -4348,7 +4418,9 @@ InterfaceBusGetDmaAdapter(
         FdoExtension = DeviceExtension->Fdo->DeviceExtension;
         ASSERT(FdoExtension->Common.IsFDO);
 
-        if (NT_SUCCESS(PdoQueryParentBusInterface(FdoExtension->Ldo, &Parent)) && Parent.GetDmaAdapter != NULL)
+        RtlZeroMemory(&Parent, sizeof(Parent));
+        if (NT_SUCCESS(PdoQueryStackInterface(FdoExtension->Ldo, &GUID_BUS_INTERFACE_STANDARD, sizeof(Parent), 1, (PINTERFACE)&Parent, NULL)) &&
+            Parent.GetDmaAdapter != NULL)
         {
             Adapter = Parent.GetDmaAdapter(Parent.Context, DeviceDescription, NumberOfMapRegisters);
             if (Parent.InterfaceDereference != NULL)
@@ -5360,8 +5432,31 @@ PdoQueryInterface(
     else if (RtlCompareMemory(IrpSp->Parameters.QueryInterface.InterfaceType,
                               &GUID_AGP_TARGET_BUS_INTERFACE_STANDARD, sizeof(GUID)) == sizeof(GUID))
     {
-        DPRINT("GUID_AGP_TARGET_BUS_INTERFACE_STANDARD requested\n");
-        Status = STATUS_NOT_SUPPORTED;
+        PAGP_TARGET_BUS_INTERFACE_STANDARD Target = (PAGP_TARGET_BUS_INTERFACE_STANDARD)IrpSp->Parameters.QueryInterface.Interface;
+        PDEVICE_OBJECT TargetPdo;
+
+        if (IrpSp->Parameters.QueryInterface.Version < 1)
+            return STATUS_NOT_SUPPORTED;
+        if (IrpSp->Parameters.QueryInterface.Size < sizeof(*Target))
+            return STATUS_BUFFER_TOO_SMALL;
+        TargetPdo = PdoReferenceAgpTarget((PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension);
+        if (TargetPdo == NULL)
+            return STATUS_NOT_SUPPORTED;
+
+        Target->Size = sizeof(*Target);
+        Target->Version = 1;
+        Target->Context = TargetPdo;
+        Target->InterfaceReference = InterfaceReference;
+        Target->InterfaceDereference = InterfaceDereference;
+        Target->SetBusData = InterfaceBusSetBusData;
+        Target->GetBusData = InterfaceBusGetBusData;
+        Target->CapabilityID = PCI_CAPABILITY_ID_AGP;
+        return STATUS_SUCCESS;
+    }
+    else if (RtlCompareMemory(IrpSp->Parameters.QueryInterface.InterfaceType,
+                              &GUID_AGP_BUS_INTERFACE_STANDARD, sizeof(GUID)) == sizeof(GUID))
+    {
+        return PdoQueryAgpInterface((PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension, IrpSp);
     }
     else if (RtlCompareMemory(IrpSp->Parameters.QueryInterface.InterfaceType,
                               &GUID_PCI_PME_INTERFACE, sizeof(GUID)) == sizeof(GUID))
@@ -6766,6 +6861,16 @@ PciSaveDeviceConfig(
                         0,
                         PCI_COMMON_HDR_LENGTH);
 
+    Device->SavedAgpCommand = 0;
+    if (Device->Pdo != NULL &&
+        PciPdoFindCapability(Device->Pdo->DeviceExtension, PCI_CAPABILITY_ID_AGP, &Device->SavedAgpCapability))
+    {
+        PciReadDeviceConfig(Device,
+                            &Device->SavedAgpCommand,
+                            Device->SavedAgpCapability + FIELD_OFFSET(PCI_AGP_CAPABILITY, AGPCommand),
+                            sizeof(Device->SavedAgpCommand));
+    }
+
     DPRINT("PciSaveDeviceConfig: Bus %lu Dev %lu Func %lu saved "
            "BARs[0]=0x%08lx Command=0x%04x IntLine=%u CacheLine=%u Latency=%u\n",
            Device->BusNumber,
@@ -6794,6 +6899,19 @@ PciRestoreDeviceConfig(
                          FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[0]),
                          sizeof(Device->PciConfig.u.type0.BaseAddresses));
 
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) == PCI_BRIDGE_TYPE)
+    {
+        PciWriteDeviceConfig(Device,
+                             &Device->PciConfig.u.type1.PrefetchBaseUpper32,
+                             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrefetchBaseUpper32),
+                             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.CapabilitiesPtr) -
+                             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.PrefetchBaseUpper32));
+        PciWriteDeviceConfig(Device,
+                             &Device->PciConfig.u.type1.BridgeControl,
+                             FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.BridgeControl),
+                             sizeof(USHORT));
+    }
+
     /* Restore command register */
     PciWriteDeviceConfig(Device,
                          &Device->PciConfig.Command,
@@ -6811,6 +6929,14 @@ PciRestoreDeviceConfig(
                          &Device->PciConfig.CacheLineSize,
                          FIELD_OFFSET(PCI_COMMON_CONFIG, CacheLineSize),
                          2 * sizeof(UCHAR));
+
+    if (((struct _PCI_AGP_COMMAND *)&Device->SavedAgpCommand)->AGPEnable)
+    {
+        PciWriteDeviceConfig(Device,
+                             &Device->SavedAgpCommand,
+                             Device->SavedAgpCapability + FIELD_OFFSET(PCI_AGP_CAPABILITY, AGPCommand),
+                             sizeof(Device->SavedAgpCommand));
+    }
 
     DPRINT("PciRestoreDeviceConfig: Bus %lu Dev %lu Func %lu restored "
            "BARs[0]=0x%08lx Command=0x%04x IntLine=%u CacheLine=%u Latency=%u\n",
