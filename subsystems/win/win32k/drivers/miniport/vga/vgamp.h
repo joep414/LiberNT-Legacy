@@ -100,6 +100,7 @@ VGASetPaletteRegisters(
 
 BOOLEAN
 VGASetCurrentMode(
+   IN PVOID DeviceExtension,
    IN PVIDEO_MODE RequestedMode,
    OUT PSTATUS_BLOCK StatusBlock);
 

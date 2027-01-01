@@ -263,7 +263,8 @@ VGAStartIO(PVOID DeviceExtension,
         RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
         return TRUE;
       }
-      Result = VGASetCurrentMode((PVIDEO_MODE) RequestPacket->InputBuffer,
+      Result = VGASetCurrentMode(DeviceExtension,
+                        (PVIDEO_MODE) RequestPacket->InputBuffer,
                         RequestPacket->StatusBlock);
       break;
 
@@ -549,11 +550,18 @@ BOOLEAN  VGASetColorRegisters(IN PVIDEO_CLUT  ColorLookUpTable,
   return TRUE;
 }
 
-BOOLEAN  VGASetCurrentMode(IN PVIDEO_MODE  RequestedMode,
+BOOLEAN  VGASetCurrentMode(IN PVOID  DeviceExtension,
+                        IN PVIDEO_MODE  RequestedMode,
                         OUT PSTATUS_BLOCK  StatusBlock)
 {
+  VIDEO_X86_BIOS_ARGUMENTS BiosArguments;
+
   if(RequestedMode->RequestedMode == 2)
   {
+    /* The VGA registers alone do not take a card out of the extended mode the boot loader set */
+    VideoPortZeroMemory(&BiosArguments, sizeof(BiosArguments));
+    BiosArguments.Eax = 0x0003;
+    VideoPortInt10(DeviceExtension, &BiosArguments);
     InitVGAMode();
     return TRUE;
   } else {

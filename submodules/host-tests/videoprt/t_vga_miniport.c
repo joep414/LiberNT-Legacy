@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The VGA miniport reports a failed mapping and loads palette entries where they belong
+ * PURPOSE:     The VGA miniport leaves extended modes, reports a failed mapping and loads palette entries where they belong
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -11,7 +11,8 @@
 
 static VP_STATUS MapStatus;
 static UCHAR Dac[256][3];
-static ULONG DacIndex, DacChannel, DacWrites, ModeSets;
+static VP_STATUS BiosStatus;
+static ULONG DacIndex, DacChannel, DacWrites, ModeSets, BiosCalls;
 
 VP_STATUS NTAPI VideoPortMapMemory(PVOID HwDeviceExtension, PHYSICAL_ADDRESS PhysicalAddress, PULONG Length,
                                    PULONG InIoSpace, PVOID *VirtualAddress)
@@ -32,6 +33,16 @@ VOID NTAPI VideoPortWritePortUchar(PUCHAR Port, UCHAR Value)
     HOST_CHECK((ULONG_PTR)Port == 0x3c9);
     Dac[DacIndex][DacChannel++] = Value;
     DacWrites++;
+}
+
+VOID NTAPI VideoPortZeroMemory(PVOID Destination, ULONG Length) { memset(Destination, 0, Length); }
+
+VP_STATUS NTAPI VideoPortInt10(PVOID HwDeviceExtension, PVIDEO_X86_BIOS_ARGUMENTS BiosArguments)
+{
+    HOST_CHECK(BiosArguments->Eax == 3 && BiosArguments->Ebx == 0);
+    HOST_CHECK(BiosCalls == ModeSets);
+    BiosCalls++;
+    return BiosStatus;
 }
 
 VOID InitVGAMode(VOID) { ModeSets++; }
@@ -65,10 +76,13 @@ int main(void)
     ULONG i;
 
     HOST_CHECK(Request(IOCTL_VIDEO_SET_CURRENT_MODE, &Mode, sizeof(Mode), NULL, 0) == NO_ERROR);
-    HOST_CHECK(ModeSets == 1);
+    HOST_CHECK(ModeSets == 1 && BiosCalls == 1);
+    BiosStatus = ERROR_INVALID_PARAMETER;
+    HOST_CHECK(Request(IOCTL_VIDEO_SET_CURRENT_MODE, &Mode, sizeof(Mode), NULL, 0) == NO_ERROR);
+    HOST_CHECK(ModeSets == 2 && BiosCalls == 2);
     Mode.RequestedMode = 3;
     HOST_CHECK(Request(IOCTL_VIDEO_SET_CURRENT_MODE, &Mode, sizeof(Mode), NULL, 0) != NO_ERROR);
-    HOST_CHECK(ModeSets == 1);
+    HOST_CHECK(ModeSets == 2 && BiosCalls == 2);
 
     HOST_CHECK(Request(IOCTL_VIDEO_MAP_VIDEO_MEMORY, &Memory, sizeof(Memory), &Mapped, sizeof(Mapped)) == NO_ERROR);
     HOST_CHECK(Mapped.FrameBufferBase == (PVOID)(ULONG_PTR)0xA0000);
