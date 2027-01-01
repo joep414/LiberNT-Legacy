@@ -545,8 +545,8 @@ IntVideoPortEnumBuses(
                                       IntVideoPortEnumBusCallback,
                                       NULL);
 
-    /* The HAL's internal bus 0 exists whether or not the firmware described it, as on a UEFI boot */
-    if (!NT_SUCCESS(Status) && AdapterInterfaceType == Internal && *BusNumber == 0)
+    /* The HAL's internal and ISA bus 0 exist whether or not the firmware described them, as on a UEFI boot */
+    if (!NT_SUCCESS(Status) && (AdapterInterfaceType == Internal || AdapterInterfaceType == Isa) && *BusNumber == 0)
         return STATUS_SUCCESS;
     return Status;
 }
