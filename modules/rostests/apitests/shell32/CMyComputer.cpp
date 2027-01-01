@@ -319,6 +319,63 @@ START_TEST(DriveDesktopShortcut)
     OleUninitialize();
 }
 
+/* The verb that a double click runs */
+static void TestDefaultVerb(PCWSTR name, PCWSTR expected)
+{
+    CComHeapPtr<ITEMIDLIST> item;
+    HRESULT hr = SHParseDisplayName(name, NULL, &item, 0, NULL);
+    ok(hr == S_OK, "%ls: SHParseDisplayName returned %#lx\n", name, hr);
+    if (hr != S_OK)
+        return;
+
+    CComPtr<IShellFolder> folder;
+    PCUITEMID_CHILD child;
+    hr = SHBindToParent(item, IID_PPV_ARG(IShellFolder, &folder), &child);
+    ok(hr == S_OK, "%ls: SHBindToParent returned %#lx\n", name, hr);
+    if (hr != S_OK)
+        return;
+
+    CComPtr<IContextMenu> context;
+    hr = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&context));
+    ok(hr == S_OK && context, "%ls: getting the context menu returned %#lx\n", name, hr);
+    if (hr != S_OK || !context)
+        return;
+
+    HMENU menu = CreatePopupMenu();
+    ok(menu != NULL, "Expected a popup menu\n");
+    if (!menu)
+        return;
+    hr = context->QueryContextMenu(menu, 0, 1, 0x7fff, CMF_DEFAULTONLY);
+    ok(SUCCEEDED(hr), "%ls: QueryContextMenu returned %#lx\n", name, hr);
+
+    WCHAR verb[80] = L"";
+    const UINT id = GetMenuDefaultItem(menu, FALSE, 0);
+    ok(id != (UINT)-1, "%ls: expected a default item\n", name);
+    if (id != (UINT)-1)
+        context->GetCommandString(id - 1, GCS_VERBW, NULL, reinterpret_cast<LPSTR>(verb), _countof(verb));
+    ok(!lstrcmpiW(verb, expected), "%ls: expected the default verb '%ls', got '%ls'\n", name, expected, verb);
+    DestroyMenu(menu);
+}
+
+START_TEST(DesktopDefaultVerbs)
+{
+    WCHAR drive[] = L"C:\\", windows[MAX_PATH];
+    const HRESULT hr = OleInitialize(NULL);
+
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    GetWindowsDirectoryW(windows, _countof(windows));
+    drive[0] = windows[0];
+    TestDefaultVerb(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", L"open");
+    TestDefaultVerb(L"::{208D2C60-3AEA-1069-A2D7-08002B30309D}", L"open");
+    TestDefaultVerb(L"::{450D8FBA-AD25-11D0-98A8-0800361B1103}", L"open");
+    TestDefaultVerb(L"::{645FF040-5081-101B-9F08-00AA002F954E}", L"open");
+    TestDefaultVerb(drive, L"open");
+    TestDefaultVerb(windows, L"open");
+    OleUninitialize();
+}
+
 static void TestDesktopThisPCFind()
 {
     CComHeapPtr<ITEMIDLIST> computer;

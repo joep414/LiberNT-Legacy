@@ -29,6 +29,7 @@ extern void func_CMyComputer(void);
 extern void func_CopyMoveToDialog(void);
 extern void func_CopyMoveToMenu(void);
 extern void func_DriveDesktopShortcut(void);
+extern void func_DesktopDefaultVerbs(void);
 extern void func_DesktopThisPCFind(void);
 extern void func_ClassRegistryLimits(void);
 extern void func_CommandLineToArgvW(void);
@@ -253,6 +254,7 @@ const struct test winetest_testlist[] =
     { "CopyMoveToDialog", func_CopyMoveToDialog },
     { "CopyMoveToMenu", func_CopyMoveToMenu },
     { "DriveDesktopShortcut", func_DriveDesktopShortcut },
+    { "DesktopDefaultVerbs", func_DesktopDefaultVerbs },
     { "DesktopThisPCFind", func_DesktopThisPCFind },
     { "ClassRegistryLimits", func_ClassRegistryLimits },
     { "CommandLineToArgvW", func_CommandLineToArgvW },

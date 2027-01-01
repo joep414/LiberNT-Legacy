@@ -21,7 +21,7 @@ HKCR
 				val 'QueryForOverlay' = s ''
 				val 'WantsFORPARSING' = s ''
 			}
-			'shell'
+			'shell' = s 'none'
 			{
 				'find' = e '@%%SystemRoot%%\system32\SHELL32.dll,-29188'
 				{

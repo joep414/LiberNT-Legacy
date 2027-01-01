@@ -56,6 +56,7 @@ HKCR,"Directory","FullDetails",0x00000000,"prop:System.PropGroup.Description;Sys
 HKCR,"Directory","InfoTip",0x00000000,"prop:System.Comment;System.DateCreated"
 HKCR,"Directory","PreviewDetails",0x00000000,"prop:System.DateModified;*System.SharedWith;*System.StorageProviderState;*System.OfflineAvailability;*System.OfflineStatus"
 HKCR,"Directory","PreviewTitle",0x00000000,"prop:System.ItemNameDisplay;System.ItemTypeText"
+HKCR,"Directory\shell","",0x00000000,"none"
 HKCR,"Directory\shell\cmd","",0x00020000,"@%SystemRoot%\system32\shell32.dll,-306"
 ; Uncomment 'Extended' key to restore default (Shift-Right-Click) display of 'Command Prompt here'. (See CORE-16519.)
 ; HKCR,"Directory\shell\cmd","Extended",0x00000000,""
@@ -70,6 +71,7 @@ HKCR,"DesktopBackground\Shell\Personalize\command","",0x00020000,"""%SystemRoot%
 ; Drive
 HKCR,"Drive","",0x00000000,"Drive"
 ;HKCR,"Drive\DefaultIcon","",0x00000000,"%SystemRoot%\system32\shell32.dll,-4"
+HKCR,"Drive\shell","",0x00000000,"none"
 HKCR,"Drive\shell\cmd","",0x00020000,"@%SystemRoot%\system32\shell32.dll,-306"
 ; Uncomment 'Extended' key to restore default (Shift-Right-Click) display of 'Command Prompt here'. (See CORE-16519.)
 ; HKCR,"Drive\shell\cmd","Extended",0x00000000,""

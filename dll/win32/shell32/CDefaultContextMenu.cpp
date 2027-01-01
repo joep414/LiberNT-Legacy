@@ -802,7 +802,8 @@ void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Plac
     if (Shell.Open(Key, L"shell", KEY_READ))
         return;
     CanBeDefault = CollectVerbs(Shell, Build.Flags, Names) && !HasDefaultItem(Build.Menu) &&
-                   !(Build.Flags & (CMF_NODEFAULT | CMF_DONOTPICKDEFAULT));
+                   !(Build.Flags & (CMF_NODEFAULT | CMF_DONOTPICKDEFAULT)) &&
+                   !RegValueExists(Key, L"NoStaticDefaultVerb");
     /* FIXME: without items the first verb is the default one as well, but the view does not ask for its own menu without a default */
     CanBeDefault = CanBeDefault && (m_Count || OnlyDefault);
 

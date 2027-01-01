@@ -888,6 +888,8 @@ static const MENU_CASE s_Cases[] =
     { L"1:shell=none;" VERB(L"1", L"aaa") VERB(L"2", L"open"), CMF_DEFAULTONLY, 0, NULL, L"0 cb1(1) cb17(1) cb10(1) = 1d: 28:open'&Open'* 27:aaa'&aaa'" },
     { L"1:shell=none;" VERB(L"1", L"aaa"), CMF_DEFAULTONLY, 0, NULL, L"0 cb1(1) cb17(1) cb14 cb10(1) = 1c: 27:aaa'&aaa'*" },
     { L"1:shell=none;" VERB(L"1", L"aaa") HANDLER(L"1", HANDLER_A), CMF_DEFAULTONLY, 0, NULL, L"0 cb1(1) cb17(1) cb14 cb10(1) = 1c: 27:aaa'&aaa'*" },
+    { L"1:@NoStaticDefaultVerb;" VERB(L"1", L"aaa") VERB(L"2", L"open") VERB(L"2", L"bbb"), CMF_NORMAL, 0, NULL, L"0 cb1(0) cb17(0) cb10(0) = 1e: 28:open'&Open'* 29:bbb'&bbb' 27:aaa'&aaa' - 24:cut 25:copy - 16:link 17:delete - 19:properties" },
+    { L"1:@NoStaticDefaultVerb;" VERB(L"1", L"aaa") VERB(L"2", L"open"), CMF_DEFAULTONLY, 0, NULL, L"0 cb1(1) cb17(1) cb10(1) = 1d: 28:open'&Open'* 27:aaa'&aaa'" },
     { L"1:shell=none;" VERB(L"1", L"aaa") VERB(L"2", L"open") VERB(L"2", L"explore"), CMF_EXPLORE, 0, NULL, L"0 cb1(4) cb17(4) cb10(4) = 1e: 28:Explore'E&xplore'* 29:open'&Open' 27:aaa'&aaa' - 24:cut 25:copy - 16:link 17:delete - 19:properties" },
     { VERB(L"1", L"aaa") PART(L"1", L"aaa", L"@Extended") VERB(L"2", L"aaa") VERB(L"2", L"bbb"), CMF_NORMAL, 0, NULL, L"0 cb1(0) cb17(0) cb10(0) = 1e: 28:aaa'&aaa'* 29:bbb'&bbb' - 24:cut 25:copy - 16:link 17:delete - 19:properties" },
     { VERB(L"1", L"aaa") PART(L"1", L"aaa", L"@LegacyDisable") VERB(L"2", L"aaa") VERB(L"2", L"bbb"), CMF_NORMAL, 0, NULL, L"0 cb1(0) cb17(0) cb10(0) = 1d: 27:aaa'&aaa'* 28:bbb'&bbb' - 24:cut 25:copy - 16:link 17:delete - 19:properties" },

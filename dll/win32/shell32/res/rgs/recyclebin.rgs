@@ -22,7 +22,7 @@ HKCR
 				val 'Attributes' = b '40010020'
 				val 'CallForAttributes' = d '&H00000040'
 			}
-			'shell'
+			'shell' = s 'none'
 			{
 				'empty'
 				{
