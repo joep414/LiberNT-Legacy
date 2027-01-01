@@ -20,11 +20,19 @@ typedef struct _ENGDIRECTDRAW
     PDWORD pdwFourCC;
     ULONG cUsers;
     BOOLEAN bEnabled;
+    WIN32K_AGP_SERVICES AgpServices;
+    ULONG cAgpHeaps;
     DD_CALLBACKS ddCallbacks;
     DD_SURFACECALLBACKS ddSurfaceCallbacks;
     DD_PALETTECALLBACKS ddPaletteCallbacks;
     DD_MISCELLANEOUSCALLBACKS ddMiscCallbacks;
     DD_NTCALLBACKS ddNtCallbacks;
+    BOOLEAN b3d;
+    DD_MISCELLANEOUS2CALLBACKS ddMisc2Callbacks;
+    DD_D3DBUFCALLBACKS ddBufferCallbacks;
+    D3DNTHAL_CALLBACKS d3dCallbacks;
+    D3DNTHAL_CALLBACKS3 d3dCallbacks3;
+    D3DNTHAL_GLOBALDRIVERDATA d3dGlobal;
     struct _DDSURFOBJ *pVisible;
 } ENGDIRECTDRAW, *PENGDIRECTDRAW;
 
@@ -52,6 +60,14 @@ _Requires_lock_held_(*ppdev->hsemDevLock)
 VOID
 DDRAW_vRemoveUser(
     _Inout_ PPDEVOBJ ppdev);
+
+BOOLEAN
+DDRAW_bAskDriver(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _In_ const GUID *pguid,
+    _Inout_updates_bytes_(cjData) PVOID pvData,
+    _In_ DWORD cjData,
+    _Out_opt_ PDWORD pcjActual);
 
 BOOLEAN
 DDRAW_bQueryInfo(

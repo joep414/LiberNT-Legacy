@@ -7,82 +7,34 @@
 
 #include <win32k.h>
 #include "../eng/devbmp.h"
-#include "../eng/ddobj.h"
+#include "ddrawobj.h"
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
 #define DDHANDLE_INDEX_BITS  16
 #define DDHANDLE_INDEX_MASK  ((1u << DDHANDLE_INDEX_BITS) - 1)
 #define DDHANDLE_GROWTH      64
-#define DDSURF_MAX_CHAIN     64
 #define DDSURF_MAX_DIMENSION 32767
 #define DDSURF_FREE_RETRIES  4096
 #define DDFLIP_RESTORE_TRIES 200
 
-#define DDSURF_UNSUPPORTED_CAPS (DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_3DDEVICE | DDSCAPS_VIDEOPORT)
+#define DDSURF_UNSUPPORTED_CAPS (DDSCAPS_VIDEOPORT | DDSCAPS_EXECUTEBUFFER)
+
+#define DDSURF_VIDEO_CAPS (DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_PRIMARYSURFACE | \
+                           DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_OVERLAY)
+
+#define DDSURF_FORMAT_A16B16G16R16  36
+#define DDSURF_FORMAT_Q16W16V16U16  110
+#define DDSURF_FORMAT_R16F          111
+#define DDSURF_FORMAT_G16R16F       112
+#define DDSURF_FORMAT_A16B16G16R16F 113
+#define DDSURF_FORMAT_R32F          114
+#define DDSURF_FORMAT_G32R32F       115
+#define DDSURF_FORMAT_A32B32G32R32F 116
 
 #define DDBLT_ALLOWED (DDBLT_ASYNC | DDBLT_COLORFILL | DDBLT_DDFX | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE | \
                        DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | DDBLT_ROP | DDBLT_WAIT | DDBLT_DEPTHFILL | \
                        DDBLT_DONOTWAIT | DDBLT_PRESENTATION | DDBLT_LAST_PRESENTATION)
-
-typedef enum _DDOBJTYPE
-{
-    DdDirectDraw = 1,
-    DdSurface
-} DDOBJTYPE;
-
-typedef struct _DDLOCALOBJ *PDDLOCALOBJ;
-
-typedef struct _DDOBJECT
-{
-    DDOBJTYPE Type;
-    HANDLE hObject;
-    PDDLOCALOBJ pLocal;
-} DDOBJECT, *PDDOBJECT;
-
-typedef struct _DDLOCALOBJ
-{
-    DDOBJECT Object;
-    LIST_ENTRY Link;
-    LIST_ENTRY Surfaces;
-    PEPROCESS Process;
-    PPDEVOBJ ppdev;
-    BOOLEAN bActive;
-    BOOLEAN bExclusive;
-    BOOLEAN bMapped;
-    BOOLEAN bStale;
-    FLATPTR fpProcess;
-    FLATPTR fpStale;
-    ULONG cStaleLocks;
-} DDLOCALOBJ;
-
-typedef enum _DDSURFMEMORY
-{
-    DdMemoryNone,
-    DdMemoryPrimary,
-    DdMemoryDriver,
-    DdMemoryHeap,
-    DdMemoryUser
-} DDSURFMEMORY;
-
-typedef struct _DDSURFOBJ
-{
-    DDOBJECT Object;
-    LIST_ENTRY Link;
-    DD_SURFACE_LOCAL ddLocal;
-    DD_SURFACE_MORE ddMore;
-    DD_SURFACE_GLOBAL ddGlobal;
-    DDSURFMEMORY Memory;
-    BOOLEAN bNotifyDriver;
-    BOOLEAN bLost;
-    BOOLEAN bPointerExcluded;
-    BOOLEAN bDeleted;
-    PVIDEOMEMORY pvm;
-    PVOID pvUser;
-    ULONG cLocks;
-    ULONG cStaleLocks;
-    ULONG cEngLocks;
-} DDSURFOBJ, *PDDSURFOBJ;
 
 typedef struct _DDHANDLEENTRY
 {
@@ -93,9 +45,9 @@ typedef struct _DDHANDLEENTRY
 static EX_PUSH_LOCK gDdLock;
 static PDDHANDLEENTRY gpDdHandles;
 static ULONG gcDdHandles;
+static ULONG giDdFirstFree;
 static LIST_ENTRY gDdLocals = { &gDdLocals, &gDdLocals };
 
-static
 VOID
 DDRAW_vLockTable(VOID)
 {
@@ -103,7 +55,6 @@ DDRAW_vLockTable(VOID)
     ExAcquirePushLockExclusive(&gDdLock);
 }
 
-static
 VOID
 DDRAW_vUnlockTable(VOID)
 {
@@ -111,7 +62,6 @@ DDRAW_vUnlockTable(VOID)
     KeLeaveCriticalRegion();
 }
 
-static
 BOOLEAN
 DDRAW_bInsertHandle(
     _Inout_ PDDOBJECT pObject)
@@ -119,7 +69,7 @@ DDRAW_bInsertHandle(
     PDDHANDLEENTRY pNew;
     ULONG i, cNew;
 
-    for (i = 1; i < gcDdHandles && gpDdHandles[i].pObject != NULL; i++)
+    for (i = max(giDdFirstFree, 1); i < gcDdHandles && gpDdHandles[i].pObject != NULL; i++)
         ;
     if (i >= gcDdHandles)
     {
@@ -141,6 +91,7 @@ DDRAW_bInsertHandle(
     }
 
     ASSERT(gpDdHandles[i].pObject == NULL);
+    giDdFirstFree = i + 1;
     if (++gpDdHandles[i].usUnique == 0)
         gpDdHandles[i].usUnique = 1;
     gpDdHandles[i].pObject = pObject;
@@ -170,21 +121,29 @@ DDRAW_pLookup(
 
 static
 VOID
+DDRAW_vFreeHandle(
+    _In_ ULONG i,
+    _In_ PDDOBJECT pObject)
+{
+    ASSERT(i != 0);
+    ASSERT(i < gcDdHandles);
+    ASSERT(gpDdHandles[i].pObject == pObject);
+    gpDdHandles[i].pObject = NULL;
+    giDdFirstFree = min(giDdFirstFree, i);
+}
+
+VOID
 DDRAW_vRemoveHandle(
     _Inout_ PDDOBJECT pObject)
 {
     ULONG i = HandleToUlong(pObject->hObject) & DDHANDLE_INDEX_MASK;
 
     DDRAW_vLockTable();
-    ASSERT(i != 0);
-    ASSERT(i < gcDdHandles);
-    ASSERT(gpDdHandles[i].pObject == pObject);
-    gpDdHandles[i].pObject = NULL;
+    DDRAW_vFreeHandle(i, pObject);
     DDRAW_vUnlockTable();
 }
 
 /* Objects only go away under the device lock of their PDEV, so a pointer returned here is valid until the unlock */
-static
 PVOID
 DDRAW_pvLock(
     _In_opt_ HANDLE hObject,
@@ -222,7 +181,6 @@ DDRAW_pvLock(
     return pObject;
 }
 
-static
 VOID
 DDRAW_vUnlock(
     _In_ PPDEVOBJ ppdev)
@@ -231,7 +189,6 @@ DDRAW_vUnlock(
     PDEVOBJ_vRelease(ppdev);
 }
 
-static
 PDDSURFOBJ
 DDSURF_pSibling(
     _In_opt_ HANDLE hSurface,
@@ -247,7 +204,6 @@ DDSURF_pSibling(
     return (PDDSURFOBJ)pObject;
 }
 
-static
 BOOLEAN
 DDRAW_bCapture(
     _Out_writes_bytes_(cj) PVOID pvData,
@@ -270,7 +226,6 @@ DDRAW_bCapture(
     return bSuccess;
 }
 
-static
 BOOLEAN
 DDRAW_bReturn(
     _Out_writes_bytes_(cj) PVOID pvUser,
@@ -291,8 +246,6 @@ DDRAW_bReturn(
     _SEH2_END;
     return bSuccess;
 }
-
-#define DDRAW_RETURN_FIELD(puData, Data, Field) DDRAW_bReturn(&(puData)->Field, &(Data).Field, sizeof((Data).Field))
 
 static
 VOID
@@ -381,12 +334,42 @@ DDSURF_vDetachAll(
         DDSURF_vDetach(CONTAINING_RECORD(pSurf->ddLocal.lpAttachListFrom->lpAttached, DDSURFOBJ, ddLocal), pSurf);
 }
 
-static
 BOOLEAN
 DDSURF_bUsable(
     _In_ PDDSURFOBJ pSurf)
 {
     return !pSurf->bLost && pSurf->Memory != DdMemoryNone;
+}
+
+BOOLEAN
+DDSURF_bSystem(
+    _In_ PDDSURFOBJ pSurf)
+{
+    return (pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) != 0;
+}
+
+BOOLEAN
+DDSURF_bBuffer(
+    _In_ PDDSURFOBJ pSurf)
+{
+    return (pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_EXECUTEBUFFER) != 0;
+}
+
+BOOLEAN
+DDSURF_bDrawable(
+    _In_ PDDSURFOBJ pSurf)
+{
+    return DDSURF_bUsable(pSurf) && !DDSURF_bSystem(pSurf) && !DDSURF_bBuffer(pSurf);
+}
+
+static
+BOOLEAN
+DDSURF_bSource(
+    _In_ PENGDIRECTDRAW pdd,
+    _In_ PDDSURFOBJ pSurf)
+{
+    return DDSURF_bDrawable(pSurf) || (DDSURF_bUsable(pSurf) && !DDSURF_bBuffer(pSurf) &&
+                                       (pdd->ddHalInfo.ddCaps.dwCaps & DDCAPS_CANBLTSYSMEM));
 }
 
 static
@@ -421,6 +404,45 @@ DDRAW_pvUserMemoryAlloc(
         return NULL;
     }
     return pv;
+}
+
+VOID
+DDSURF_vFreeUserMemory(
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    PDDUSERMEMORY pUser = pSurf->pUser;
+
+    pSurf->pUser = NULL;
+    if (pUser == NULL)
+        return;
+    ASSERT(pUser->cReferences != 0);
+    if (--pUser->cReferences != 0)
+        return;
+    EngUnsecureMem(pUser->hSecure);
+    DDRAW_vUserMemoryFree(pUser->pv);
+    ExFreePoolWithTag(pUser, GDITAG_DDRAW);
+}
+
+PDDUSERMEMORY
+DDRAW_pAllocateUserMemory(
+    _In_ ULONG cj,
+    _In_ ULONG cReferences)
+{
+    PDDUSERMEMORY pUser = ExAllocatePoolZero(PagedPool, sizeof(*pUser), GDITAG_DDRAW);
+
+    if (pUser == NULL)
+        return NULL;
+    pUser->cReferences = cReferences;
+    pUser->pv = DDRAW_pvUserMemoryAlloc(cj);
+    if (pUser->pv != NULL)
+    {
+        pUser->hSecure = EngSecureMem(pUser->pv, cj);
+        if (pUser->hSecure != NULL)
+            return pUser;
+        DDRAW_vUserMemoryFree(pUser->pv);
+    }
+    ExFreePoolWithTag(pUser, GDITAG_DDRAW);
+    return NULL;
 }
 
 static
@@ -465,15 +487,22 @@ DDSURF_vUnlockDriver(
     _Inout_ PDDSURFOBJ pSurf,
     _Out_ HRESULT *phr)
 {
+    PDD_SURFCB_UNLOCK pfnUnlock = NULL;
     DD_UNLOCKDATA Data;
 
     *phr = DD_OK;
-    if (!DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_UNLOCK, Unlock))
+    if (DDSURF_bSystem(pSurf))
+        return;
+    if (!DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_UNLOCK, Unlock))
+        pfnUnlock = pdd->ddSurfaceCallbacks.Unlock;
+    if (DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddBufferCallbacks, DDHAL_EXEBUFCB32_UNLOCKEXEBUF, UnlockD3DBuffer))
+        pfnUnlock = pdd->ddBufferCallbacks.UnlockD3DBuffer;
+    if (pfnUnlock == NULL)
         return;
     RtlZeroMemory(&Data, sizeof(Data));
     Data.lpDD = &pdd->ddGlobal;
     Data.lpDDSurface = &pSurf->ddLocal;
-    if (pdd->ddSurfaceCallbacks.Unlock(&Data) == DDHAL_DRIVER_HANDLED)
+    if (pfnUnlock(&Data) == DDHAL_DRIVER_HANDLED)
         *phr = Data.ddRVal;
 }
 
@@ -552,15 +581,35 @@ DDRAW_vShowGdiSurface(
     }
 }
 
-/* Runs in the context of the process that owns the surface */
 static
+BOOLEAN
+DDSURF_bDestroyDriver(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    PDD_SURFCB_DESTROYSURFACE pfnDestroy = NULL;
+    DD_DESTROYSURFACEDATA Data;
+
+    if (!DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_DESTROYSURFACE, DestroySurface))
+        pfnDestroy = pdd->ddSurfaceCallbacks.DestroySurface;
+    if (DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddBufferCallbacks, DDHAL_EXEBUFCB32_DESTROYEXEBUF, DestroyD3DBuffer))
+        pfnDestroy = pdd->ddBufferCallbacks.DestroyD3DBuffer;
+    if (pfnDestroy == NULL)
+        return FALSE;
+    RtlZeroMemory(&Data, sizeof(Data));
+    Data.lpDD = &pdd->ddGlobal;
+    Data.lpDDSurface = &pSurf->ddLocal;
+    pfnDestroy(&Data);
+    return TRUE;
+}
+
 VOID
 DDSURF_vReleaseMemory(
     _Inout_ PPDEVOBJ ppdev,
     _Inout_ PDDSURFOBJ pSurf)
 {
     PENGDIRECTDRAW pdd = ppdev->pDirectDraw;
-    DD_DESTROYSURFACEDATA Data;
+    BOOLEAN bTold = FALSE;
     HRESULT hr;
 
     if (pSurf->Memory == DdMemoryNone || pSurf->bLost)
@@ -578,14 +627,10 @@ DDSURF_vReleaseMemory(
     for (; pSurf->cLocks != 0; pSurf->cLocks--)
         DDSURF_vUnlockDriver(pdd, pSurf, &hr);
 
-    if (pSurf->bNotifyDriver &&
-        DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_DESTROYSURFACE, DestroySurface))
-    {
-        RtlZeroMemory(&Data, sizeof(Data));
-        Data.lpDD = &pdd->ddGlobal;
-        Data.lpDDSurface = &pSurf->ddLocal;
-        pdd->ddSurfaceCallbacks.DestroySurface(&Data);
-    }
+    if (pSurf->bNotifyDriver || (pSurf->bRegistered && !DDSURF_bSystem(pSurf)))
+        bTold = DDSURF_bDestroyDriver(pdd, pSurf);
+    if (pSurf->bRegistered && !bTold)
+        DDSURF_vForget(pdd, pSurf);
     if (pSurf->Memory == DdMemoryHeap)
     {
         ASSERT(pSurf->pvm->lpHeap != NULL);
@@ -600,9 +645,53 @@ DDSURF_vReleaseMemory(
     pSurf->ddGlobal.lpVidMemHeap = NULL;
     pSurf->Memory = DdMemoryNone;
     pSurf->bNotifyDriver = FALSE;
+    pSurf->bAgpView = FALSE;
+    pSurf->bRegistered = FALSE;
 }
 
-static
+BOOLEAN
+DDSURF_bSetHandle(
+    _Inout_ PDDSURFOBJ pSurf,
+    _In_ DWORD dwHandle)
+{
+    PDDLOCALOBJ pLocal = pSurf->Object.pLocal;
+    PDDSURFOBJ *ppNew;
+    DWORD dwOld = pSurf->ddMore.dwSurfaceHandle;
+    ULONG cNew;
+
+    if (dwHandle == dwOld)
+        return TRUE;
+    if (dwHandle > DDSURF_MAX_HANDLE || pSurf->bRegistered)
+        return FALSE;
+    if (dwHandle >= pLocal->cSurfaceHandles && dwHandle != 0)
+    {
+        cNew = min(max(pLocal->cSurfaceHandles * 2, max(dwHandle + 1, DDHANDLE_GROWTH)), DDSURF_MAX_HANDLE + 1);
+        ppNew = ExAllocatePoolZero(PagedPool, cNew * sizeof(*ppNew), GDITAG_DDRAW);
+        if (ppNew == NULL)
+            return FALSE;
+        if (pLocal->ppSurfaceHandles != NULL)
+        {
+            RtlCopyMemory(ppNew, pLocal->ppSurfaceHandles, pLocal->cSurfaceHandles * sizeof(*ppNew));
+            ExFreePoolWithTag(pLocal->ppSurfaceHandles, GDITAG_DDRAW);
+        }
+        pLocal->ppSurfaceHandles = ppNew;
+        pLocal->cSurfaceHandles = cNew;
+    }
+    if (dwHandle != 0)
+    {
+        if (pLocal->ppSurfaceHandles[dwHandle] != NULL)
+            return FALSE;
+        pLocal->ppSurfaceHandles[dwHandle] = pSurf;
+    }
+    if (dwOld != 0)
+    {
+        ASSERT(pLocal->ppSurfaceHandles[dwOld] == pSurf);
+        pLocal->ppSurfaceHandles[dwOld] = NULL;
+    }
+    pSurf->ddMore.dwSurfaceHandle = dwHandle;
+    return TRUE;
+}
+
 VOID
 DDSURF_vDelete(
     _Inout_ PPDEVOBJ ppdev,
@@ -610,15 +699,15 @@ DDSURF_vDelete(
 {
     ASSERT(pSurf->Object.pLocal->Process == PsGetCurrentProcess());
     DDSURF_vReleaseMemory(ppdev, pSurf);
-    if (pSurf->pvUser != NULL)
-        DDRAW_vUserMemoryFree(pSurf->pvUser);
+    DDSURF_vFreeUserMemory(pSurf);
+    if (!DDSURF_bSetHandle(pSurf, 0))
+        ASSERT(FALSE);
     ASSERT(pSurf->cStaleLocks <= pSurf->Object.pLocal->cStaleLocks);
     pSurf->Object.pLocal->cStaleLocks -= pSurf->cStaleLocks;
     DDSURF_vDetachAll(pSurf);
     RemoveEntryList(&pSurf->Link);
     DDRAW_vLockTable();
-    ASSERT(gpDdHandles[HandleToUlong(pSurf->Object.hObject) & DDHANDLE_INDEX_MASK].pObject == &pSurf->Object);
-    gpDdHandles[HandleToUlong(pSurf->Object.hObject) & DDHANDLE_INDEX_MASK].pObject = NULL;
+    DDRAW_vFreeHandle(HandleToUlong(pSurf->Object.hObject) & DDHANDLE_INDEX_MASK, &pSurf->Object);
     pSurf->bDeleted = TRUE;
     pSurf->Object.pLocal = NULL;
     if (pSurf->cEngLocks != 0)
@@ -628,7 +717,6 @@ DDSURF_vDelete(
         ExFreePoolWithTag(pSurf, GDITAG_DDRAW);
 }
 
-static
 PDDSURFOBJ
 DDSURF_pCreate(
     _Inout_ PDDLOCALOBJ pLocal)
@@ -657,10 +745,70 @@ DDSURF_pCreate(
 
 static
 VOID
+DDRAW_vReleaseAgpViews(
+    _Inout_ PDDLOCALOBJ pLocal,
+    _In_ BOOLEAN bStaleOnly)
+{
+    PDDAGPVIEW pView;
+    PLIST_ENTRY ple = pLocal->AgpViews.Flink;
+
+    while (ple != &pLocal->AgpViews)
+    {
+        pView = CONTAINING_RECORD(ple, DDAGPVIEW, Link);
+        ple = ple->Flink;
+        if (bStaleOnly && !pView->bStale)
+            continue;
+        RemoveEntryList(&pView->Link);
+        pView->AgpServices.Agp.AgpReleaseVirtual(pView->AgpServices.Context, pView->pvContext);
+        pView->AgpServices.Dereference(pView->AgpServices.Context);
+        ExFreePoolWithTag(pView, GDITAG_DDRAW);
+    }
+}
+
+static
+PDDAGPVIEW
+DDRAW_pMapAgpHeap(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDLOCALOBJ pLocal,
+    _In_ PVIDEOMEMORY pvm)
+{
+    PDDAGPVIEW pView;
+    PLIST_ENTRY ple;
+
+    ASSERT(pLocal->Process == PsGetCurrentProcess());
+    ASSERT(pvm->dwFlags & VIDMEM_ISHEAP);
+    for (ple = pLocal->AgpViews.Flink; ple != &pLocal->AgpViews; ple = ple->Flink)
+    {
+        pView = CONTAINING_RECORD(ple, DDAGPVIEW, Link);
+        if (pView->pvm == pvm && !pView->bStale)
+            return pView;
+    }
+
+    pView = ExAllocatePoolZero(PagedPool, sizeof(*pView), GDITAG_DDRAW);
+    if (pView == NULL)
+        return NULL;
+    pView->pvm = pvm;
+    pView->AgpServices = pdd->AgpServices;
+    pView->fpView = (FLATPTR)pView->AgpServices.Agp.AgpReserveVirtual(pView->AgpServices.Context, NtCurrentProcess(),
+                                                                      pvm->lpHeap->pvPhysRsrv, &pView->pvContext);
+    if (pView->fpView == 0)
+    {
+        WARN("The AGP memory heap was not mapped\n");
+        ExFreePoolWithTag(pView, GDITAG_DDRAW);
+        return NULL;
+    }
+    pView->AgpServices.Reference(pView->AgpServices.Context);
+    InsertTailList(&pLocal->AgpViews, &pView->Link);
+    return pView;
+}
+
+static
+VOID
 DDRAW_vReleaseStaleMapping(
     _Inout_ PDDLOCALOBJ pLocal)
 {
     ASSERT(pLocal->Process == PsGetCurrentProcess());
+    DDRAW_vReleaseAgpViews(pLocal, TRUE);
     if (!pLocal->bStale)
         return;
     pLocal->bStale = FALSE;
@@ -751,6 +899,7 @@ DDRAW_vLose(
     if (bAttach)
         KeStackAttachProcess(&pLocal->Process->Pcb, &ApcState);
 
+    D3DOBJ_vLoseContexts(pdd, pLocal);
     DDRAW_vLeaveExclusiveMode(pdd, pLocal);
     if (pdd->pVisible != NULL && pdd->pVisible->Object.pLocal == pLocal)
         DDRAW_vShowGdiSurface(pdd);
@@ -765,6 +914,7 @@ DDRAW_vLose(
         pSurf->bLost = TRUE;
         pSurf->ddLocal.dwFlags |= DDRAWISURF_INVALID;
     }
+    D3DOBJ_vDestroyLocal(pdd, pLocal);
 
     if (bAttach)
         KeUnstackDetachProcess(&ApcState);
@@ -779,6 +929,8 @@ DDRAW_vLose(
         pLocal->bMapped = FALSE;
         pLocal->fpProcess = 0;
     }
+    for (ple = pLocal->AgpViews.Flink; ple != &pLocal->AgpViews; ple = ple->Flink)
+        CONTAINING_RECORD(ple, DDAGPVIEW, Link)->bStale = TRUE;
     pLocal->bActive = FALSE;
     DDRAW_vRemoveUser(ppdev);
 }
@@ -823,6 +975,9 @@ DDRAW_vDeleteLocal(
 
     ASSERT(pLocal->ppdev == ppdev);
     if (pLocal->bActive)
+        D3DOBJ_vLoseContexts(pdd, pLocal);
+    D3DOBJ_vDeleteContexts(pLocal);
+    if (pLocal->bActive)
     {
         DDRAW_vLeaveExclusiveMode(pdd, pLocal);
         if (pdd->pVisible != NULL && pdd->pVisible->Object.pLocal == pLocal)
@@ -832,8 +987,10 @@ DDRAW_vDeleteLocal(
         DDSURF_vDelete(ppdev, CONTAINING_RECORD(pLocal->Surfaces.Flink, DDSURFOBJ, Link));
     ASSERT(pLocal->cStaleLocks == 0);
     DDRAW_vReleaseStaleMapping(pLocal);
+    DDRAW_vReleaseAgpViews(pLocal, FALSE);
     if (pLocal->bActive)
     {
+        D3DOBJ_vDestroyLocal(pdd, pLocal);
         DDRAW_vUnmapMemory(pdd, pLocal);
         DDRAW_vRemoveUser(ppdev);
     }
@@ -841,6 +998,8 @@ DDRAW_vDeleteLocal(
     DDRAW_vLockTable();
     RemoveEntryList(&pLocal->Link);
     DDRAW_vUnlockTable();
+    if (pLocal->ppSurfaceHandles != NULL)
+        ExFreePoolWithTag(pLocal->ppSurfaceHandles, GDITAG_DDRAW);
     ExFreePoolWithTag(pLocal, GDITAG_DDRAW);
 }
 
@@ -915,8 +1074,11 @@ DDRAW_fpAllocate(
         {
             pvm = &pdd->pvmList[i];
             dwForbidden = iPass == 0 ? pvm->ddsCaps.dwCaps : pvm->ddsCapsAlt.dwCaps;
-            if (!(pvm->dwFlags & VIDMEM_ISHEAP) || (dwForbidden & dwCaps))
+            if (!(pvm->dwFlags & VIDMEM_ISHEAP) || (dwForbidden & dwCaps) ||
+                !(pvm->dwFlags & VIDMEM_ISNONLOCAL) != !(dwCaps & DDSCAPS_NONLOCALVIDMEM))
+            {
                 continue;
+            }
             RtlZeroMemory(&Alignment, sizeof(Alignment));
             if (pvm->dwFlags & VIDMEM_ISRECTANGULAR)
             {
@@ -954,7 +1116,9 @@ DDRAW_fpAllocateEvicting(
     ULONG i;
 
     fp = DDRAW_fpAllocate(pdd, dwCaps, cjWidth, cLines, plPitch, ppvm);
-    if (fp == 0 && DDRAW_HOOKED(pdd->ddNtCallbacks, DDHAL_NTCB32_FREEDRIVERMEMORY, FreeDriverMemory))
+    if (fp != 0 || (dwCaps & DDSCAPS_NONLOCALVIDMEM))
+        return fp;
+    if (DDRAW_HOOKED(pdd->ddNtCallbacks, DDHAL_NTCB32_FREEDRIVERMEMORY, FreeDriverMemory))
     {
         for (i = 0; fp == 0 && i < DDSURF_FREE_RETRIES; i++)
         {
@@ -1013,8 +1177,8 @@ DDRAW_hrCanCreate(
 }
 
 static
-HRESULT
-DDSURF_hrPlacePrimary(
+VOID
+DDSURF_vDescribePrimary(
     _In_ PENGDIRECTDRAW pdd,
     _Inout_ PDDSURFOBJ pSurf)
 {
@@ -1028,7 +1192,334 @@ DDSURF_hrPlacePrimary(
     pSurf->ddGlobal.fpHeapOffset = pvmi->fpPrimary;
     pSurf->ddLocal.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_VISIBLE;
     pSurf->ddLocal.dwFlags |= DDRAWISURF_FRONTBUFFER;
-    pSurf->Memory = DdMemoryPrimary;
+}
+
+static
+PVIDEOMEMORY
+DDRAW_pFindAgpHeap(
+    _In_ PENGDIRECTDRAW pdd,
+    _In_ FLATPTR fp)
+{
+    PVIDEOMEMORY pvm;
+    DWORD i;
+
+    for (i = 0; i < pdd->cHeaps; i++)
+    {
+        pvm = &pdd->pvmList[i];
+        if ((pvm->dwFlags & VIDMEM_ISHEAP) && (pvm->dwFlags & VIDMEM_ISNONLOCAL) && fp >= pvm->fpStart && fp <= pvm->fpEnd)
+            return pvm;
+    }
+    return NULL;
+}
+
+/* Drivers write to AGP surfaces through fpVidMem, so it is an address of the process that owns the surface */
+static
+BOOLEAN
+DDSURF_bMapAgp(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf,
+    _In_ PVIDEOMEMORY pvm,
+    _In_ FLATPTR fp)
+{
+    PDDAGPVIEW pView = DDRAW_pMapAgpHeap(pdd, pSurf->Object.pLocal, pvm);
+
+    ASSERT(fp >= pvm->fpStart);
+    ASSERT(fp <= pvm->fpEnd);
+    if (pView == NULL)
+        return FALSE;
+    pSurf->ddGlobal.fpHeapOffset = fp;
+    pSurf->ddGlobal.fpVidMem = pView->fpView + (fp - pvm->fpStart);
+    pSurf->bAgpView = TRUE;
+    return TRUE;
+}
+
+static
+HRESULT
+DDSURF_hrCheckCaps(
+    _In_ PENGDIRECTDRAW pdd,
+    _In_ DWORD dwCaps)
+{
+    if (dwCaps & DDSURF_UNSUPPORTED_CAPS)
+        return DDERR_UNSUPPORTED;
+    if (dwCaps & DDSCAPS_SYSTEMMEMORY)
+    {
+        if (!pdd->b3d)
+            return DDERR_UNSUPPORTED;
+        return (dwCaps & DDSURF_VIDEO_CAPS) ? DDERR_INVALIDCAPS : DD_OK;
+    }
+    if (!(dwCaps & DDSCAPS_NONLOCALVIDMEM))
+        return DD_OK;
+    if (dwCaps & (DDSCAPS_LOCALVIDMEM | DDSCAPS_PRIMARYSURFACE))
+        return DDERR_INVALIDCAPS;
+    return pdd->cAgpHeaps != 0 ? DD_OK : DDERR_NONONLOCALVIDMEM;
+}
+
+static
+BOOLEAN
+DDSURF_bFormatLayout(
+    _In_ const DDPIXELFORMAT *pFormat,
+    _In_ DWORD cx,
+    _In_ DWORD cy,
+    _Out_ PULONGLONG pcjLine,
+    _Out_ PDWORD pcLines,
+    _Out_ PBOOLEAN pbLinear)
+{
+    DWORD cBits = 0, cjBlock = 0;
+
+    *pbLinear = FALSE;
+    *pcLines = cy;
+    if (!(pFormat->dwFlags & DDPF_FOURCC))
+    {
+        cBits = pFormat->dwRGBBitCount;
+        *pcjLine = ((ULONGLONG)cx * cBits + 31) / 32 * sizeof(ULONG);
+        return cBits != 0 && cBits <= 32;
+    }
+
+    switch (pFormat->dwFourCC)
+    {
+        case MAKEFOURCC('D', 'X', 'T', '1'):
+            cjBlock = 8;
+            break;
+        case MAKEFOURCC('D', 'X', 'T', '2'):
+        case MAKEFOURCC('D', 'X', 'T', '3'):
+        case MAKEFOURCC('D', 'X', 'T', '4'):
+        case MAKEFOURCC('D', 'X', 'T', '5'):
+            cjBlock = 16;
+            break;
+        case MAKEFOURCC('Y', 'U', 'Y', '2'):
+        case MAKEFOURCC('U', 'Y', 'V', 'Y'):
+        case DDSURF_FORMAT_R16F:
+            cBits = 16;
+            break;
+        case DDSURF_FORMAT_G16R16F:
+        case DDSURF_FORMAT_R32F:
+            cBits = 32;
+            break;
+        case DDSURF_FORMAT_A16B16G16R16:
+        case DDSURF_FORMAT_Q16W16V16U16:
+        case DDSURF_FORMAT_A16B16G16R16F:
+        case DDSURF_FORMAT_G32R32F:
+            cBits = 64;
+            break;
+        case DDSURF_FORMAT_A32B32G32R32F:
+            cBits = 128;
+            break;
+        default:
+            return FALSE;
+    }
+    if (cjBlock != 0)
+    {
+        *pbLinear = TRUE;
+        *pcjLine = (ULONGLONG)((cx + 3) / 4) * cjBlock;
+        *pcLines = (cy + 3) / 4;
+        return TRUE;
+    }
+    *pcjLine = ((ULONGLONG)cx * cBits + 31) / 32 * sizeof(ULONG);
+    return TRUE;
+}
+
+static
+BOOLEAN
+DDSURF_bValidSize(
+    _In_ PDDSURFOBJ pSurf)
+{
+    return pSurf->ddGlobal.wWidth != 0 && pSurf->ddGlobal.wWidth <= DDSURF_MAX_DIMENSION &&
+           pSurf->ddGlobal.wHeight != 0 && pSurf->ddGlobal.wHeight <= DDSURF_MAX_DIMENSION;
+}
+
+static
+VOID
+DDSURF_vDefaultFormat(
+    _In_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    if (!(pSurf->ddLocal.dwFlags & DDRAWISURF_HASPIXELFORMAT) || pSurf->ddGlobal.ddpfSurface.dwSize == 0)
+        pSurf->ddGlobal.ddpfSurface = pdd->ddHalInfo.vmiData.ddpfDisplay;
+    pSurf->ddGlobal.ddpfSurface.dwSize = sizeof(pSurf->ddGlobal.ddpfSurface);
+}
+
+static
+HRESULT
+DDSURF_hrPlaceSystem(
+    _In_ PENGDIRECTDRAW pdd,
+    _Inout_updates_(cSurf) PDDSURFOBJ *apSurf,
+    _In_ DWORD cSurf)
+{
+    ULONGLONG cjLine, cjSlice, cjTotal = 0;
+    PDD_SURFACE_GLOBAL pGlobal;
+    PDDUSERMEMORY pUser;
+    DWORD i, cLines, cDepth;
+    BOOLEAN bLinear;
+    HRESULT hr;
+
+    ASSERT(cSurf != 0);
+    for (i = 0; i < cSurf; i++)
+    {
+        pGlobal = &apSurf[i]->ddGlobal;
+        ASSERT(apSurf[i]->Memory == DdMemoryNone);
+        hr = DDSURF_hrCheckCaps(pdd, apSurf[i]->ddLocal.ddsCaps.dwCaps);
+        if (hr != DD_OK)
+            return hr;
+        if (!DDSURF_bSystem(apSurf[i]))
+            return DDERR_INVALIDCAPS;
+        if (!DDSURF_bValidSize(apSurf[i]))
+            return DDERR_INVALIDPARAMS;
+        DDSURF_vDefaultFormat(pdd, apSurf[i]);
+        if (!DDSURF_bFormatLayout(&pGlobal->ddpfSurface, pGlobal->wWidth, pGlobal->wHeight, &cjLine, &cLines, &bLinear))
+            return DDERR_INVALIDPIXELFORMAT;
+        cDepth = 1;
+        if (apSurf[i]->ddMore.ddsCapsEx.dwCaps2 & DDSCAPS2_VOLUME)
+            cDepth = apSurf[i]->ddMore.ddsCapsEx.dwVolumeDepth;
+        if (cDepth == 0 || cDepth > DDSURF_MAX_DIMENSION)
+            return DDERR_INVALIDPARAMS;
+        cjSlice = cjLine * cLines;
+        if (cjSlice > DDSURF_MAX_MEMORY || cjSlice * cDepth > DDSURF_MAX_MEMORY - cjTotal)
+            return DDERR_OUTOFMEMORY;
+        pGlobal->lPitch = (LONG)(bLinear ? cjSlice : cjLine);
+        pGlobal->lSlicePitch = cDepth != 1 ? (LONG)cjSlice : 0;
+        pGlobal->fpHeapOffset = (FLATPTR)cjTotal;
+        cjTotal += ALIGN_UP_BY(cjSlice * cDepth, 16);
+        if (cjTotal > DDSURF_MAX_MEMORY)
+            return DDERR_OUTOFMEMORY;
+    }
+
+    pUser = DDRAW_pAllocateUserMemory((ULONG)cjTotal, cSurf);
+    if (pUser == NULL)
+        return DDERR_OUTOFMEMORY;
+    for (i = 0; i < cSurf; i++)
+    {
+        ASSERT(apSurf[i]->pUser == NULL);
+        apSurf[i]->ddGlobal.fpVidMem = (FLATPTR)pUser->pv + apSurf[i]->ddGlobal.fpHeapOffset;
+        apSurf[i]->ddGlobal.fpHeapOffset = 0;
+        apSurf[i]->pUser = pUser;
+        apSurf[i]->Memory = DdMemoryUser;
+    }
+    return DD_OK;
+}
+
+BOOLEAN
+DDSURF_bMapDriverMemory(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    PDD_SURFACE_GLOBAL pGlobal = &pSurf->ddGlobal;
+    PVIDEOMEMORY pvm = NULL;
+
+    pGlobal->fpHeapOffset = pGlobal->fpVidMem;
+    pSurf->Memory = DdMemoryDriver;
+    pSurf->bNotifyDriver = TRUE;
+    if (pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM)
+        pvm = DDRAW_pFindAgpHeap(pdd, pGlobal->fpVidMem);
+    return pvm == NULL || DDSURF_bMapAgp(pdd, pSurf, pvm, pGlobal->fpVidMem);
+}
+
+static
+HRESULT
+DDSURF_hrPrepareVideo(
+    _In_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    PDD_SURFACE_GLOBAL pGlobal = &pSurf->ddGlobal;
+    ULONGLONG ullLine = 0;
+    DWORD cBits;
+    HRESULT hr;
+
+    ASSERT(pSurf->Memory == DdMemoryNone);
+    ASSERT(!pSurf->bNotifyDriver);
+
+    hr = DDSURF_hrCheckCaps(pdd, pSurf->ddLocal.ddsCaps.dwCaps);
+    if (hr != DD_OK)
+        return hr;
+    if (DDSURF_bSystem(pSurf))
+        return DDERR_INVALIDCAPS;
+    if (!DDSURF_bValidSize(pSurf))
+        return DDERR_INVALIDPARAMS;
+    DDSURF_vDefaultFormat(pdd, pSurf);
+    pSurf->ddLocal.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY |
+                                     ((pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM) ? 0 : DDSCAPS_LOCALVIDMEM);
+    if (!(pGlobal->ddpfSurface.dwFlags & DDPF_FOURCC))
+    {
+        cBits = pGlobal->ddpfSurface.dwRGBBitCount;
+        if (cBits == 0 || cBits > 32)
+            return DDERR_INVALIDPIXELFORMAT;
+        ullLine = ((ULONGLONG)pGlobal->wWidth * cBits + 31) / 32 * sizeof(ULONG);
+        ASSERT(ullLine <= MAXLONG);
+    }
+
+    pGlobal->lPitch = (LONG)ullLine;
+    pGlobal->fpVidMem = 0;
+    pGlobal->fpHeapOffset = 0;
+    pGlobal->dwBlockSizeX = 0;
+    pGlobal->dwBlockSizeY = 0;
+    pSurf->pvm = NULL;
+    return DD_OK;
+}
+
+VOID
+DDSURF_vAbandon(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf)
+{
+    ASSERT(pSurf->Memory == DdMemoryNone);
+    pSurf->ddGlobal.fpVidMem = 0;
+    if (pSurf->bNotifyDriver)
+        DDSURF_bDestroyDriver(pdd, pSurf);
+    pSurf->bNotifyDriver = FALSE;
+    pSurf->ddGlobal.fpVidMem = 0;
+    pSurf->ddGlobal.dwReserved1 = 0;
+    pSurf->ddLocal.dwReserved1 = 0;
+}
+
+HRESULT
+DDSURF_hrPlaceHeap(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _Inout_ PDDSURFOBJ pSurf,
+    _In_ LONG lLine)
+{
+    PDD_SURFACE_GLOBAL pGlobal = &pSurf->ddGlobal;
+    BOOLEAN bFourCC = (pGlobal->ddpfSurface.dwFlags & DDPF_FOURCC) != 0, bAsked = pSurf->bNotifyDriver;
+    BOOLEAN bNonlocal = (pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM) != 0;
+    DWORD cjWidth, cLines, cBits = pGlobal->ddpfSurface.dwRGBBitCount;
+    LONG lPitch = lLine, lDriverPitch = pGlobal->lPitch, lDisplayPitch;
+    FLATPTR fp;
+
+    if (pGlobal->fpVidMem == DDHAL_PLEASEALLOC_USERMEM)
+    {
+        ASSERT(pSurf->pUser == NULL);
+        pSurf->pUser = pGlobal->dwUserMemSize != 0 ? DDRAW_pAllocateUserMemory(pGlobal->dwUserMemSize, 1) : NULL;
+        if (pSurf->pUser == NULL)
+            return DDERR_OUTOFMEMORY;
+        pGlobal->fpVidMem = (FLATPTR)pSurf->pUser->pv;
+        pSurf->Memory = DdMemoryUser;
+        return DD_OK;
+    }
+
+    cjWidth = bAsked ? pGlobal->dwBlockSizeX : (DWORD)lPitch;
+    cLines = bAsked ? pGlobal->dwBlockSizeY : pGlobal->wHeight;
+    fp = DDRAW_fpAllocateEvicting(pdd, pSurf, cjWidth, cLines, &lPitch, &pSurf->pvm);
+    if (fp == 0)
+        return DDERR_OUTOFVIDEOMEMORY;
+    if (bNonlocal && !DDSURF_bMapAgp(pdd, pSurf, pSurf->pvm, fp))
+    {
+        VidMemFree(pSurf->pvm->lpHeap, fp);
+        pSurf->pvm = NULL;
+        return DDERR_OUTOFMEMORY;
+    }
+    if (!bNonlocal)
+    {
+        pGlobal->fpVidMem = fp;
+        pGlobal->fpHeapOffset = fp;
+    }
+    pGlobal->lpVidMemHeap = pSurf->pvm;
+    if (!bAsked || (!bFourCC && lDriverPitch == lLine && cLines == pGlobal->wHeight))
+        pGlobal->lPitch = lPitch;
+    lDisplayPitch = pdd->ddHalInfo.vmiData.lDisplayPitch;
+    if (lDisplayPitch > 0 && !bFourCC && !bNonlocal && cBits >= 8)
+    {
+        pGlobal->yHint = (LONG)(fp / (ULONG)lDisplayPitch);
+        pGlobal->xHint = (LONG)(fp % (ULONG)lDisplayPitch / (cBits / 8));
+    }
+    pSurf->Memory = DdMemoryHeap;
     return DD_OK;
 }
 
@@ -1036,138 +1527,85 @@ static
 HRESULT
 DDSURF_hrPlace(
     _Inout_ PENGDIRECTDRAW pdd,
-    _Inout_ PDDSURFOBJ pSurf,
+    _Inout_updates_(cSurf) PDDSURFOBJ *apSurf,
+    _In_ DWORD cSurf,
     _Inout_ DDSURFACEDESC *pDesc)
 {
-    PDD_SURFACE_GLOBAL pGlobal = &pSurf->ddGlobal;
-    PDD_SURFACE_LOCAL apList[1] = { &pSurf->ddLocal };
-    BOOLEAN bFourCC, bAsked = FALSE;
-    LONG lPitch, lDriverPitch, lDisplayPitch;
-    DWORD dwResult, cjWidth, cLines, cBits;
+    PDD_SURFACE_LOCAL apList[DDSURF_MAX_CHAIN];
+    LONG alLine[DDSURF_MAX_CHAIN];
+    DWORD dwResult = DDHAL_DRIVER_NOTHANDLED, i;
     DD_CREATESURFACEDATA Data;
-    ULONGLONG ullLine;
-    FLATPTR fp, fpDriver = 0;
+    BOOLEAN bPrimary;
     HRESULT hr;
 
-    ASSERT(pSurf->Memory == DdMemoryNone);
-    ASSERT(!pSurf->bNotifyDriver);
-
-    if (pSurf->ddLocal.ddsCaps.dwCaps & DDSURF_UNSUPPORTED_CAPS)
-        return DDERR_UNSUPPORTED;
-    if (pSurf->ddLocal.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
-        return DDSURF_hrPlacePrimary(pdd, pSurf);
-
-    if (pGlobal->wWidth == 0 || pGlobal->wWidth > DDSURF_MAX_DIMENSION ||
-        pGlobal->wHeight == 0 || pGlobal->wHeight > DDSURF_MAX_DIMENSION)
+    ASSERT(cSurf != 0);
+    ASSERT(cSurf <= DDSURF_MAX_CHAIN);
+    if (DDSURF_bSystem(apSurf[0]))
+        return DDSURF_hrPlaceSystem(pdd, apSurf, cSurf);
+    bPrimary = cSurf == 1 && (apSurf[0]->ddLocal.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE);
+    for (i = 0; i < cSurf; i++)
     {
-        return DDERR_INVALIDPARAMS;
+        hr = bPrimary ? DDSURF_hrCheckCaps(pdd, apSurf[i]->ddLocal.ddsCaps.dwCaps) : DDSURF_hrPrepareVideo(pdd, apSurf[i]);
+        if (hr != DD_OK)
+            return hr;
+        if (bPrimary)
+            DDSURF_vDescribePrimary(pdd, apSurf[i]);
+        apList[i] = &apSurf[i]->ddLocal;
+        alLine[i] = apSurf[i]->ddGlobal.lPitch;
     }
-    if (!(pSurf->ddLocal.dwFlags & DDRAWISURF_HASPIXELFORMAT) || pGlobal->ddpfSurface.dwSize == 0)
-        pGlobal->ddpfSurface = pdd->ddHalInfo.vmiData.ddpfDisplay;
-    pGlobal->ddpfSurface.dwSize = sizeof(pGlobal->ddpfSurface);
-    pSurf->ddLocal.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
-
-    bFourCC = (pGlobal->ddpfSurface.dwFlags & DDPF_FOURCC) != 0;
-    cBits = pGlobal->ddpfSurface.dwRGBBitCount;
-    if (!bFourCC && (cBits == 0 || cBits > 32))
-        return DDERR_INVALIDPIXELFORMAT;
-    ullLine = bFourCC ? 0 : ((ULONGLONG)pGlobal->wWidth * cBits + 31) / 32 * sizeof(ULONG);
-    ASSERT(ullLine <= MAXLONG);
-    lPitch = (LONG)ullLine;
 
     pDesc->dwSize = sizeof(*pDesc);
     pDesc->dwFlags |= DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT;
     pDesc->dwFlags &= ~DDSD_LPSURFACE;
     pDesc->lpSurface = NULL;
-    pDesc->dwWidth = pGlobal->wWidth;
-    pDesc->dwHeight = pGlobal->wHeight;
-    pDesc->lPitch = lPitch;
-    pDesc->ddpfPixelFormat = pGlobal->ddpfSurface;
-    pDesc->ddsCaps = pSurf->ddLocal.ddsCaps;
+    pDesc->dwWidth = apSurf[0]->ddGlobal.wWidth;
+    pDesc->dwHeight = apSurf[0]->ddGlobal.wHeight;
+    pDesc->lPitch = alLine[0];
+    pDesc->ddpfPixelFormat = apSurf[0]->ddGlobal.ddpfSurface;
+    pDesc->ddsCaps = apSurf[0]->ddLocal.ddsCaps;
 
     hr = DDRAW_hrCanCreate(pdd, pDesc, &dwResult);
     if (hr != DD_OK)
         return hr;
 
-    pGlobal->lPitch = lPitch;
-    pGlobal->fpVidMem = 0;
-    pGlobal->fpHeapOffset = 0;
-    pGlobal->dwBlockSizeX = 0;
-    pGlobal->dwBlockSizeY = 0;
-    pSurf->pvm = NULL;
+    dwResult = DDHAL_DRIVER_NOTHANDLED;
     if (DDRAW_HOOKED(pdd->ddCallbacks, DDHAL_CB32_CREATESURFACE, CreateSurface))
     {
         RtlZeroMemory(&Data, sizeof(Data));
         Data.lpDD = &pdd->ddGlobal;
         Data.lpDDSurfaceDesc = pDesc;
         Data.lplpSList = apList;
-        Data.dwSCnt = 1;
+        Data.dwSCnt = cSurf;
         dwResult = pdd->ddCallbacks.CreateSurface(&Data);
+        if (dwResult == DDHAL_DRIVER_HANDLED && Data.ddRVal != DD_OK)
+            return Data.ddRVal;
+    }
+
+    if (bPrimary)
+    {
+        /* The screen has its memory already: the driver is asked only so that it can attach its own data */
+        if (dwResult != DDHAL_DRIVER_HANDLED)
+            DDSURF_vDescribePrimary(pdd, apSurf[0]);
+        apSurf[0]->bNotifyDriver = dwResult == DDHAL_DRIVER_HANDLED;
+        apSurf[0]->Memory = DdMemoryPrimary;
+        return DD_OK;
+    }
+
+    for (i = 0; i < cSurf; i++)
+    {
         if (dwResult == DDHAL_DRIVER_HANDLED)
         {
-            if (Data.ddRVal != DD_OK)
-                return Data.ddRVal;
-            pGlobal->fpHeapOffset = pGlobal->fpVidMem;
-            pSurf->Memory = DdMemoryDriver;
-            pSurf->bNotifyDriver = TRUE;
-            return DD_OK;
+            if (!DDSURF_bMapDriverMemory(pdd, apSurf[i]))
+                hr = DDERR_OUTOFMEMORY;
+            continue;
         }
-        fpDriver = pGlobal->fpVidMem;
-        bAsked = fpDriver == DDHAL_PLEASEALLOC_BLOCKSIZE || fpDriver == DDHAL_PLEASEALLOC_USERMEM;
+        apSurf[i]->bNotifyDriver = apSurf[i]->ddGlobal.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE ||
+                                   apSurf[i]->ddGlobal.fpVidMem == DDHAL_PLEASEALLOC_USERMEM;
+        if (hr == DD_OK)
+            hr = DDSURF_hrPlaceHeap(pdd, apSurf[i], alLine[i]);
+        if (hr != DD_OK)
+            DDSURF_vAbandon(pdd, apSurf[i]);
     }
-    pSurf->bNotifyDriver = bAsked;
-    lDriverPitch = pGlobal->lPitch;
-
-    hr = DDERR_OUTOFVIDEOMEMORY;
-    if (fpDriver == DDHAL_PLEASEALLOC_USERMEM)
-    {
-        ASSERT(pSurf->pvUser == NULL);
-        pSurf->pvUser = DDRAW_pvUserMemoryAlloc(pGlobal->dwUserMemSize);
-        if (pSurf->pvUser != NULL)
-        {
-            pGlobal->fpVidMem = (FLATPTR)pSurf->pvUser;
-            pSurf->Memory = DdMemoryUser;
-            return DD_OK;
-        }
-        hr = DDERR_OUTOFMEMORY;
-    }
-    else
-    {
-        cjWidth = bAsked ? pGlobal->dwBlockSizeX : (DWORD)lPitch;
-        cLines = bAsked ? pGlobal->dwBlockSizeY : pGlobal->wHeight;
-        fp = DDRAW_fpAllocateEvicting(pdd, pSurf, cjWidth, cLines, &lPitch, &pSurf->pvm);
-        if (fp != 0)
-        {
-            pGlobal->fpVidMem = fp;
-            pGlobal->fpHeapOffset = fp;
-            pGlobal->lpVidMemHeap = pSurf->pvm;
-            if (!bAsked || (!bFourCC && lDriverPitch == (LONG)ullLine && cLines == pGlobal->wHeight))
-                pGlobal->lPitch = lPitch;
-            lDisplayPitch = pdd->ddHalInfo.vmiData.lDisplayPitch;
-            if (lDisplayPitch > 0 && !bFourCC && cBits >= 8)
-            {
-                pGlobal->yHint = (LONG)(fp / (ULONG)lDisplayPitch);
-                pGlobal->xHint = (LONG)(fp % (ULONG)lDisplayPitch / (cBits / 8));
-            }
-            pSurf->Memory = DdMemoryHeap;
-            return DD_OK;
-        }
-    }
-
-    if (bAsked && DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_DESTROYSURFACE, DestroySurface))
-    {
-        DD_DESTROYSURFACEDATA Destroy;
-
-        pGlobal->fpVidMem = 0;
-        RtlZeroMemory(&Destroy, sizeof(Destroy));
-        Destroy.lpDD = &pdd->ddGlobal;
-        Destroy.lpDDSurface = &pSurf->ddLocal;
-        pdd->ddSurfaceCallbacks.DestroySurface(&Destroy);
-    }
-    pSurf->bNotifyDriver = FALSE;
-    pGlobal->fpVidMem = 0;
-    pGlobal->dwReserved1 = 0;
-    pSurf->ddLocal.dwReserved1 = 0;
     return hr;
 }
 
@@ -1205,11 +1643,14 @@ NtGdiDdCreateDirectDrawObject(
     pLocal->Process = PsGetCurrentProcess();
     pLocal->ppdev = ppdev;
     InitializeListHead(&pLocal->Surfaces);
+    InitializeListHead(&pLocal->Contexts);
+    InitializeListHead(&pLocal->AgpViews);
 
     EngAcquireSemaphore(ppdev->hsemDevLock);
     if (DDRAW_bAddUser(ppdev))
     {
         pLocal->bActive = TRUE;
+        pLocal->ddLocal.lpGbl = &ppdev->pDirectDraw->ddGlobal;
         DDRAW_vLockTable();
         bInserted = DDRAW_bInsertHandle(&pLocal->Object);
         if (bInserted)
@@ -1262,6 +1703,7 @@ NtGdiDdReenableDirectDrawObject(
     if (!pLocal->bActive && DDRAW_bAddUser(ppdev))
     {
         pLocal->bActive = TRUE;
+        pLocal->ddLocal.lpGbl = &ppdev->pDirectDraw->ddGlobal;
         bNewMode = TRUE;
         if (pLocal->cStaleLocks == 0)
             DDRAW_vReleaseStaleMapping(pLocal);
@@ -1294,6 +1736,11 @@ NtGdiDdQueryDirectDrawObject(
     PVIDEOMEMORY pvmList = NULL;
     PDWORD pdwFourCC = NULL;
     BOOLEAN bSuccess = FALSE;
+    D3DNTHAL_CALLBACKS Callbacks;
+    D3DNTHAL_GLOBALDRIVERDATA Global;
+    DD_D3DBUFCALLBACKS Buffers;
+    LPDDSURFACEDESC pFormats = NULL;
+    SIZE_T cjFormats = 0;
 
     pLocal = DDRAW_pvLock(hDirectDrawLocal, DdDirectDraw, &ppdev);
     if (pLocal == NULL)
@@ -1307,13 +1754,24 @@ NtGdiDdQueryDirectDrawObject(
         HalInfo.lpD3DGlobalDriverData = NULL;
         HalInfo.lpD3DHALCallbacks = NULL;
         HalInfo.lpD3DBufCallbacks = NULL;
-        HalInfo.ddCaps.dwCaps &= ~DDCAPS_3D;
+        if (!pdd->b3d)
+            HalInfo.ddCaps.dwCaps &= ~DDCAPS_3D;
+        D3DOBJ_vDescribe(pdd, &Callbacks, &Global, &Buffers);
+        if (puD3dTextureFormats != NULL && Global.dwNumTextureFormats != 0)
+        {
+            cjFormats = Global.dwNumTextureFormats * sizeof(*pFormats);
+            pFormats = ExAllocatePoolZero(PagedPool, cjFormats, GDITAG_DDRAW);
+            if (pFormats != NULL)
+                RtlCopyMemory(pFormats, pdd->d3dGlobal.lpTextureFormats, cjFormats);
+        }
+        if (pdd->cAgpHeaps == 0)
+            HalInfo.ddCaps.dwCaps2 &= ~(DDCAPS2_NONLOCALVIDMEM | DDCAPS2_NONLOCALVIDMEMCAPS);
         adwFlags[0] = pdd->ddCallbacks.dwFlags;
         adwFlags[1] = pdd->ddSurfaceCallbacks.dwFlags;
         adwFlags[2] = pdd->ddPaletteCallbacks.dwFlags;
         cHeaps = pdd->cHeaps;
         cFourCC = pdd->cFourCC;
-        bSuccess = TRUE;
+        bSuccess = cjFormats == 0 || pFormats != NULL;
         if (puvmList != NULL && cHeaps != 0)
         {
             pvmList = ExAllocatePoolZero(PagedPool, cHeaps * sizeof(*pvmList), GDITAG_DDRAW);
@@ -1344,9 +1802,15 @@ NtGdiDdQueryDirectDrawObject(
                    DDRAW_bReturn(pCallBackFlags, adwFlags, sizeof(adwFlags)) &&
                    DDRAW_bReturn(puNumHeaps, &cHeaps, sizeof(cHeaps)) &&
                    DDRAW_bReturn(puNumFourCC, &cFourCC, sizeof(cFourCC)) &&
+                   (puD3dCallbacks == NULL || DDRAW_bReturn(puD3dCallbacks, &Callbacks, sizeof(Callbacks))) &&
+                   (puD3dDriverData == NULL || DDRAW_bReturn(puD3dDriverData, &Global, sizeof(Global))) &&
+                   (puD3dBufferCallbacks == NULL || DDRAW_bReturn(puD3dBufferCallbacks, &Buffers, sizeof(Buffers))) &&
+                   (pFormats == NULL || DDRAW_bReturn(puD3dTextureFormats, pFormats, cjFormats)) &&
                    (pvmList == NULL || DDRAW_bReturn(puvmList, pvmList, cHeaps * sizeof(*pvmList))) &&
                    (pdwFourCC == NULL || DDRAW_bReturn(puFourCC, pdwFourCC, cFourCC * sizeof(*pdwFourCC)));
     }
+    if (pFormats != NULL)
+        ExFreePoolWithTag(pFormats, GDITAG_DDRAW);
     if (pvmList != NULL)
         ExFreePoolWithTag(pvmList, GDITAG_DDRAW);
     if (pdwFourCC != NULL)
@@ -1364,7 +1828,7 @@ NtGdiDdGetDriverInfo(
     {
         DD_MISCELLANEOUSCALLBACKS Misc;
         DD_NTCALLBACKS Nt;
-        ULONGLONG aull[128];
+        ULONGLONG aull[D3DOBJ_INFO_SIZE / sizeof(ULONGLONG)];
     } Info;
     DD_GETDRIVERINFODATA Data;
     PPDEVOBJ ppdev;
@@ -1374,6 +1838,12 @@ NtGdiDdGetDriverInfo(
 
     if (!DDRAW_bCapture(&Data, puGetDriverInfoData, sizeof(Data)))
         return DDHAL_DRIVER_NOTHANDLED;
+    RtlZeroMemory(&Info, sizeof(Info));
+    if (IsEqualGUID(&Data.guidInfo, &GUID_DDStereoMode) &&
+        (Data.dwExpectedSize > sizeof(Info) || !DDRAW_bCapture(&Info, Data.lpvData, Data.dwExpectedSize)))
+    {
+        Data.dwExpectedSize = 0;
+    }
 
     pLocal = DDRAW_pvLock(hDirectDraw, DdDirectDraw, &ppdev);
     if (pLocal == NULL)
@@ -1382,7 +1852,6 @@ NtGdiDdGetDriverInfo(
     if (pLocal->bActive)
     {
         pdd = ppdev->pDirectDraw;
-        RtlZeroMemory(&Info, sizeof(Info));
         if (IsEqualGUID(&Data.guidInfo, &GUID_MiscellaneousCallbacks))
         {
             Info.Misc.dwSize = cjActual = sizeof(Info.Misc);
@@ -1401,6 +1870,10 @@ NtGdiDdGetDriverInfo(
         {
             if (DDRAW_bQueryInfo(pdd, &Data.guidInfo, &Info, min(Data.dwExpectedSize, sizeof(Info)), &cjActual))
                 Data.ddRVal = DD_OK;
+        }
+        else if (D3DOBJ_bQueryInfo(pdd, &Data.guidInfo, &Info, Data.dwExpectedSize, &cjActual))
+        {
+            Data.ddRVal = DD_OK;
         }
     }
     DDRAW_vUnlock(ppdev);
@@ -1439,9 +1912,9 @@ NtGdiDdCanCreateSurface(
         return DDHAL_DRIVER_NOTHANDLED;
     if (!pLocal->bActive)
         Data.ddRVal = DDERR_SURFACELOST;
-    else if ((Desc.dwFlags & DDSD_CAPS) && (Desc.ddsCaps.dwCaps & DDSURF_UNSUPPORTED_CAPS))
-        Data.ddRVal = DDERR_UNSUPPORTED;
     else
+        Data.ddRVal = (Desc.dwFlags & DDSD_CAPS) ? DDSURF_hrCheckCaps(ppdev->pDirectDraw, Desc.ddsCaps.dwCaps) : DD_OK;
+    if (Data.ddRVal == DD_OK)
         Data.ddRVal = DDRAW_hrCanCreate(ppdev->pDirectDraw, &Desc, &dwResult);
     DDRAW_vUnlock(ppdev);
     DDRAW_RETURN_FIELD(puCanCreateSurfaceData, Data, ddRVal);
@@ -1458,9 +1931,8 @@ typedef struct _DDSURFCAPTURE
     BOOLEAN bNew;
 } DDSURFCAPTURE, *PDDSURFCAPTURE;
 
-static
-VOID
-DDSURF_vDescribe(
+BOOLEAN
+DDSURF_bDescribe(
     _Inout_ PDDSURFOBJ pSurf,
     _In_ const DD_SURFACE_LOCAL *pLocal,
     _In_ const DD_SURFACE_MORE *pMore,
@@ -1474,11 +1946,11 @@ DDSURF_vDescribe(
     pSurf->ddLocal.ddckCKDestBlt = pLocal->ddckCKDestBlt;
     pSurf->ddMore.dwMipMapCount = pMore->dwMipMapCount;
     pSurf->ddMore.ddsCapsEx = pMore->ddsCapsEx;
-    pSurf->ddMore.dwSurfaceHandle = pMore->dwSurfaceHandle;
     pSurf->ddGlobal.wWidth = pGlobal->wWidth;
     pSurf->ddGlobal.wHeight = pGlobal->wHeight;
     pSurf->ddGlobal.lPitch = pGlobal->lPitch;
     pSurf->ddGlobal.ddpfSurface = pGlobal->ddpfSurface;
+    return DDSURF_bSetHandle(pSurf, pMore->dwSurfaceHandle);
 }
 
 DWORD
@@ -1496,11 +1968,12 @@ NtGdiDdCreateSurface(
     DD_CREATESURFACEDATA Data;
     DDSURFACEDESC Desc, DescDriver;
     PDDSURFCAPTURE pCapture;
-    PDDSURFOBJ pSurf;
+    PDDSURFOBJ pSurf, apSurf[DDSURF_MAX_CHAIN];
     PDDLOCALOBJ pLocal;
     PPDEVOBJ ppdev;
     HRESULT hr = DD_OK;
-    DWORD i;
+    BOOLEAN bChain;
+    DWORD i, iOther;
 
     if (!DDRAW_bCapture(&Data, puCreateSurfaceData, sizeof(Data)) ||
         !DDRAW_bCapture(&Desc, puSurfaceDescription, sizeof(Desc)) ||
@@ -1523,6 +1996,8 @@ NtGdiDdCreateSurface(
         }
     }
 
+    bChain = Data.dwSCnt > 1 && (pCapture[0].ddLocal.ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+
     pLocal = DDRAW_pvLock(hDirectDraw, DdDirectDraw, &ppdev);
     if (pLocal == NULL)
     {
@@ -1539,7 +2014,9 @@ NtGdiDdCreateSurface(
             pSurf = DDSURF_pCreate(pLocal);
             pCapture[i].bNew = TRUE;
         }
-        else if (pSurf->Memory != DdMemoryNone)
+        for (iOther = 0; iOther < i && apSurf[iOther] != pSurf; iOther++)
+            ;
+        if (pSurf != NULL && (iOther != i || pSurf->Memory != DdMemoryNone))
         {
             hr = DDERR_INVALIDPARAMS;
             break;
@@ -1550,16 +2027,22 @@ NtGdiDdCreateSurface(
             break;
         }
         pCapture[i].pSurf = pSurf;
-        if (pSurf->pvUser != NULL)
+        DDSURF_vFreeUserMemory(pSurf);
+        if (!DDSURF_bDescribe(pSurf, &pCapture[i].ddLocal, &pCapture[i].ddMore, &pCapture[i].ddGlobal))
         {
-            DDRAW_vUserMemoryFree(pSurf->pvUser);
-            pSurf->pvUser = NULL;
+            hr = DDERR_INVALIDPARAMS;
+            break;
         }
-        DDSURF_vDescribe(pSurf, &pCapture[i].ddLocal, &pCapture[i].ddMore, &pCapture[i].ddGlobal);
         pSurf->bLost = FALSE;
-        DescDriver = Desc;
-        hr = DDSURF_hrPlace(ppdev->pDirectDraw, pSurf, &DescDriver);
+        apSurf[i] = pSurf;
+        if (!bChain)
+        {
+            DescDriver = Desc;
+            hr = DDSURF_hrPlace(ppdev->pDirectDraw, &pSurf, 1, &DescDriver);
+        }
     }
+    if (bChain && hr == DD_OK)
+        hr = DDSURF_hrPlace(ppdev->pDirectDraw, apSurf, Data.dwSCnt, &Desc);
     if (hr != DD_OK)
     {
         for (i = 0; i < Data.dwSCnt; i++)
@@ -1629,6 +2112,7 @@ NtGdiDdCreateSurfaceObject(
     PDDSURFOBJ pSurf;
     PPDEVOBJ ppdev;
     HANDLE hResult = NULL;
+    BOOLEAN bNew;
 
     if (!DDRAW_bCapture(&ddLocal, puSurfaceLocal, sizeof(ddLocal)) ||
         !DDRAW_bCapture(&ddMore, puSurfaceMore, sizeof(ddMore)) ||
@@ -1640,13 +2124,15 @@ NtGdiDdCreateSurfaceObject(
     if (pLocal == NULL)
         return NULL;
     pSurf = DDSURF_pSibling(hSurface, pLocal);
-    if (pSurf == NULL)
+    bNew = pSurf == NULL;
+    if (bNew)
         pSurf = DDSURF_pCreate(pLocal);
     if (pSurf != NULL)
     {
-        if (pSurf->Memory == DdMemoryNone)
-            DDSURF_vDescribe(pSurf, &ddLocal, &ddMore, &ddGlobal);
-        hResult = pSurf->Object.hObject;
+        if (pSurf->Memory != DdMemoryNone || DDSURF_bDescribe(pSurf, &ddLocal, &ddMore, &ddGlobal))
+            hResult = pSurf->Object.hObject;
+        else if (bNew)
+            DDSURF_vDelete(ppdev, pSurf);
     }
     DDRAW_vUnlock(ppdev);
     return hResult;
@@ -1680,11 +2166,8 @@ NtGdiDdDestroySurface(
         return DDHAL_DRIVER_NOTHANDLED;
     DDSURF_vReleaseMemory(ppdev, pSurf);
     pSurf->bLost = TRUE;
-    if (bRealDestroy && pSurf->pvUser != NULL)
-    {
-        DDRAW_vUserMemoryFree(pSurf->pvUser);
-        pSurf->pvUser = NULL;
-    }
+    if (bRealDestroy)
+        DDSURF_vFreeUserMemory(pSurf);
     DDRAW_vUnlock(ppdev);
     return DDHAL_DRIVER_HANDLED;
 }
@@ -1730,7 +2213,7 @@ NtGdiDdBlt(
         hr = DDERR_SURFACELOST;
         dwResult = DDHAL_DRIVER_HANDLED;
     }
-    else if (DDSURF_bUsable(pDest) && (!bNeedsSource || (pSrc != NULL && DDSURF_bUsable(pSrc))) &&
+    else if (DDSURF_bDrawable(pDest) && (!bNeedsSource || (pSrc != NULL && DDSURF_bSource(pdd, pSrc))) &&
              DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_BLT, Blt))
     {
         if (!DDSURF_bContains(pDest, &Data.rDest) || (pSrc != NULL && !DDSURF_bContains(pSrc, &Data.rSrc)))
@@ -1813,7 +2296,7 @@ NtGdiDdFlip(
             hr = DDERR_SURFACELOST;
             dwResult = DDHAL_DRIVER_HANDLED;
         }
-        else if (pCurrent != pTarget && DDSURF_bUsable(pCurrent) && DDSURF_bUsable(pTarget))
+        else if (pCurrent != pTarget && DDSURF_bDrawable(pCurrent) && DDSURF_bDrawable(pTarget))
         {
             if (pCurrent->ddGlobal.wWidth != pTarget->ddGlobal.wWidth ||
                 pCurrent->ddGlobal.wHeight != pTarget->ddGlobal.wHeight ||
@@ -1847,6 +2330,7 @@ NtGdiDdLock(
     PENGDIRECTDRAW pdd;
     RECTL rclLock;
     FLATPTR fpSurface;
+    PDD_SURFCB_LOCK pfnLock = NULL;
     DWORD dwResult = DDHAL_DRIVER_NOTHANDLED;
     HRESULT hr = DDERR_GENERIC;
 
@@ -1866,11 +2350,27 @@ NtGdiDdLock(
     {
         hr = DDERR_UNSUPPORTED;
     }
-    else if (Data.bHasRect && !DDSURF_bContains(pSurf, &Data.rArea))
+    else if (Data.bHasRect && !DDSURF_bBuffer(pSurf) && !DDSURF_bContains(pSurf, &Data.rArea))
     {
         hr = DDERR_INVALIDRECT;
     }
-    else if (!DDRAW_bMapMemory(pdd, pSurf->Object.pLocal) && pSurf->Memory != DdMemoryUser)
+    else if (Data.bHasRect && DDSURF_bSystem(pSurf) && (pSurf->ddGlobal.ddpfSurface.dwFlags & DDPF_FOURCC))
+    {
+        hr = DDERR_UNSUPPORTED;
+    }
+    else if (DDSURF_bSystem(pSurf))
+    {
+        Data.lpSurfData = (PVOID)pSurf->ddGlobal.fpVidMem;
+        if (Data.bHasRect && !DDSURF_bBuffer(pSurf))
+        {
+            Data.lpSurfData = (PVOID)(pSurf->ddGlobal.fpVidMem + (LONG_PTR)Data.rArea.top * pSurf->ddGlobal.lPitch +
+                                      (FLATPTR)(ULONG)Data.rArea.left * pSurf->ddGlobal.ddpfSurface.dwRGBBitCount / 8);
+        }
+        pSurf->cLocks++;
+        ASSERT(pSurf->cLocks != 0);
+        hr = DD_OK;
+    }
+    else if (!DDRAW_bMapMemory(pdd, pSurf->Object.pLocal) && pSurf->Memory != DdMemoryUser && !pSurf->bAgpView)
     {
         hr = DDERR_GENERIC;
     }
@@ -1880,23 +2380,27 @@ NtGdiDdLock(
         rclLock.top = 0;
         rclLock.right = (LONG)pSurf->ddGlobal.wWidth;
         rclLock.bottom = (LONG)pSurf->ddGlobal.wHeight;
-        if (Data.bHasRect)
+        if (Data.bHasRect && !DDSURF_bBuffer(pSurf))
             rclLock = Data.rArea;
 
-        if (DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_LOCK, Lock))
+        if (!DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_LOCK, Lock))
+            pfnLock = pdd->ddSurfaceCallbacks.Lock;
+        if (DDSURF_bBuffer(pSurf) && DDRAW_HOOKED(pdd->ddBufferCallbacks, DDHAL_EXEBUFCB32_LOCKEXEBUF, LockD3DBuffer))
+            pfnLock = pdd->ddBufferCallbacks.LockD3DBuffer;
+        if (pfnLock != NULL)
         {
             Data.lpDD = &pdd->ddGlobal;
             Data.lpDDSurface = &pSurf->ddLocal;
             Data.Lock = NULL;
             Data.fpProcess = pSurf->Object.pLocal->fpProcess;
             Data.ddRVal = DD_OK;
-            dwResult = pdd->ddSurfaceCallbacks.Lock(&Data);
+            dwResult = pfnLock(&Data);
             hr = Data.ddRVal;
         }
         if (dwResult != DDHAL_DRIVER_HANDLED)
         {
             fpSurface = pSurf->ddGlobal.fpVidMem;
-            if (pSurf->Memory != DdMemoryUser)
+            if (pSurf->Memory != DdMemoryUser && !pSurf->bAgpView)
                 fpSurface += pSurf->Object.pLocal->fpProcess;
             fpSurface += (LONG_PTR)rclLock.top * pSurf->ddGlobal.lPitch;
             fpSurface += (FLATPTR)(ULONG)rclLock.left * pSurf->ddGlobal.ddpfSurface.dwRGBBitCount / 8;
@@ -1976,7 +2480,7 @@ NtGdiDdGetBltStatus(
         Data.ddRVal = DDERR_SURFACELOST;
         dwResult = DDHAL_DRIVER_HANDLED;
     }
-    else if (DDSURF_bUsable(pSurf) &&
+    else if (DDSURF_bDrawable(pSurf) &&
              DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_GETBLTSTATUS, GetBltStatus))
     {
         Data.lpDD = &pdd->ddGlobal;
@@ -2013,7 +2517,7 @@ NtGdiDdGetFlipStatus(
         Data.ddRVal = DDERR_SURFACELOST;
         dwResult = DDHAL_DRIVER_HANDLED;
     }
-    else if (DDSURF_bUsable(pSurf) &&
+    else if (DDSURF_bDrawable(pSurf) &&
              DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_GETFLIPSTATUS, GetFlipStatus))
     {
         Data.lpDD = &pdd->ddGlobal;
@@ -2058,7 +2562,7 @@ NtGdiDdSetColorKey(
         if (Data.dwFlags & (DDCKEY_DESTBLT | DDCKEY_DESTOVERLAY))
             pSurf->ddLocal.ddckCKDestBlt = Data.ckNew;
         Data.ddRVal = DD_OK;
-        if (DDSURF_bUsable(pSurf) &&
+        if (DDSURF_bDrawable(pSurf) &&
             DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_SETCOLORKEY, SetColorKey))
         {
             Data.lpDD = &pdd->ddGlobal;
@@ -2135,7 +2639,7 @@ NtGdiDdAddAttachedSurface(
             Data.ddRVal = DDERR_SURFACELOST;
             dwResult = DDHAL_DRIVER_HANDLED;
         }
-        else if (DDSURF_bUsable(pFrom) && DDSURF_bUsable(pTo) &&
+        else if (DDSURF_bDrawable(pFrom) && DDSURF_bDrawable(pTo) &&
                  DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_ADDATTACHEDSURFACE, AddAttachedSurface))
         {
             Data.lpDD = &pdd->ddGlobal;
@@ -2176,8 +2680,8 @@ NtGdiDdUpdateOverlay(
         Data.ddRVal = DDERR_SURFACELOST;
         dwResult = DDHAL_DRIVER_HANDLED;
     }
-    else if (DDSURF_bUsable(pSrc) && (pSrc->ddLocal.ddsCaps.dwCaps & DDSCAPS_OVERLAY) &&
-             ((Data.dwFlags & DDOVER_HIDE) || (pDest != NULL && DDSURF_bUsable(pDest))) &&
+    else if (DDSURF_bDrawable(pSrc) && (pSrc->ddLocal.ddsCaps.dwCaps & DDSCAPS_OVERLAY) &&
+             ((Data.dwFlags & DDOVER_HIDE) || (pDest != NULL && DDSURF_bDrawable(pDest))) &&
              DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_UPDATEOVERLAY, UpdateOverlay))
     {
         if (!(Data.dwFlags & DDOVER_HIDE) &&
@@ -2230,7 +2734,7 @@ NtGdiDdSetOverlayPosition(
         Data.ddRVal = DDERR_SURFACELOST;
         dwResult = DDHAL_DRIVER_HANDLED;
     }
-    else if (pDest != NULL && DDSURF_bUsable(pDest) && DDSURF_bUsable(pSrc) &&
+    else if (pDest != NULL && DDSURF_bDrawable(pDest) && DDSURF_bDrawable(pSrc) &&
              (pSrc->ddLocal.ddsCaps.dwCaps & DDSCAPS_OVERLAY) &&
              DDRAW_HOOKED(pdd->ddSurfaceCallbacks, DDHAL_SURFCB32_SETOVERLAYPOSITION, SetOverlayPosition))
     {
@@ -2326,7 +2830,7 @@ NtGdiDdGetAvailDriverMemory(
     PDDLOCALOBJ pLocal;
     PENGDIRECTDRAW pdd;
     PVIDEOMEMORY pvm;
-    DWORD dwCaps, cjTotal = 0, cjFree = 0, cjHeapTotal, cjHeapFree, i;
+    DWORD dwCaps, dwKind, cjTotal = 0, cjFree = 0, cjHeapTotal, cjHeapFree, i;
 
     if (!DDRAW_bCapture(&Data, puGetAvailDriverMemoryData, sizeof(Data)))
         return DDHAL_DRIVER_NOTHANDLED;
@@ -2337,10 +2841,13 @@ NtGdiDdGetAvailDriverMemory(
     {
         pdd = ppdev->pDirectDraw;
         dwCaps = Data.DDSCaps.dwCaps;
-        for (i = 0; i < pdd->cHeaps && !(dwCaps & DDSCAPS_NONLOCALVIDMEM); i++)
+        dwKind = dwCaps & (DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM);
+        for (i = 0; i < pdd->cHeaps; i++)
         {
             pvm = &pdd->pvmList[i];
             if (!(pvm->dwFlags & VIDMEM_ISHEAP) ||
+                (dwKind != 0 &&
+                 !(dwKind & ((pvm->dwFlags & VIDMEM_ISNONLOCAL) ? DDSCAPS_NONLOCALVIDMEM : DDSCAPS_LOCALVIDMEM))) ||
                 ((pvm->ddsCaps.dwCaps & dwCaps) && (pvm->ddsCapsAlt.dwCaps & dwCaps)))
             {
                 continue;

@@ -11,6 +11,8 @@
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
+#define DDRAW_MAX_TEXTURE_FORMATS 256
+
 static
 BOOLEAN
 DDRAW_bQueryDriver(
@@ -98,7 +100,8 @@ DDRAW_vAttachDevice(
 
     for (i = 0; i < pdd->cHeaps; i++)
     {
-        if (!VIDMEM_bInitializeHeap(&pdd->pvmList[i], pdd->ddHalInfo.vmiData.lDisplayPitch))
+        if (!VIDMEM_bInitializeHeap(&pdd->pvmList[i], pdd->ddHalInfo.vmiData.lDisplayPitch) &&
+            !(pdd->pvmList[i].dwFlags & VIDMEM_ISNONLOCAL))
             WARN("Video memory heap %lu of the display driver is not usable\n", i);
     }
 
@@ -149,16 +152,15 @@ DDRAW_vExchangeDevices(
 }
 
 BOOLEAN
-DDRAW_bQueryInfo(
+DDRAW_bAskDriver(
     _Inout_ PENGDIRECTDRAW pdd,
     _In_ const GUID *pguid,
-    _Out_writes_bytes_(cjData) PVOID pvData,
+    _Inout_updates_bytes_(cjData) PVOID pvData,
     _In_ DWORD cjData,
     _Out_opt_ PDWORD pcjActual)
 {
     DD_GETDRIVERINFODATA Data;
 
-    RtlZeroMemory(pvData, cjData);
     if (!(pdd->ddHalInfo.dwFlags & DDHALINFO_GETDRIVERINFOSET) || pdd->ddHalInfo.GetDriverInfo == NULL)
         return FALSE;
 
@@ -170,13 +172,166 @@ DDRAW_bQueryInfo(
     Data.lpvData = pvData;
     Data.ddRVal = DDERR_CURRENTLYNOTAVAIL;
     if (pdd->ddHalInfo.GetDriverInfo(&Data) != DDHAL_DRIVER_HANDLED || Data.ddRVal != DD_OK)
-    {
-        RtlZeroMemory(pvData, cjData);
         return FALSE;
-    }
     if (pcjActual != NULL)
         *pcjActual = min(Data.dwActualSize, cjData);
     return TRUE;
+}
+
+BOOLEAN
+DDRAW_bQueryInfo(
+    _Inout_ PENGDIRECTDRAW pdd,
+    _In_ const GUID *pguid,
+    _Out_writes_bytes_(cjData) PVOID pvData,
+    _In_ DWORD cjData,
+    _Out_opt_ PDWORD pcjActual)
+{
+    RtlZeroMemory(pvData, cjData);
+    if (DDRAW_bAskDriver(pdd, pguid, pvData, cjData, pcjActual))
+        return TRUE;
+    RtlZeroMemory(pvData, cjData);
+    return FALSE;
+}
+
+static
+VOID
+DDRAW_vDisableAgpHeaps(
+    _Inout_ PENGDIRECTDRAW pdd)
+{
+    DWORD i;
+
+    for (i = 0; i < pdd->cHeaps; i++)
+    {
+        if (pdd->pvmList[i].dwFlags & VIDMEM_ISNONLOCAL)
+            VIDMEM_vDeleteHeap(&pdd->pvmList[i]);
+    }
+    pdd->cAgpHeaps = 0;
+    if (pdd->AgpServices.Context != NULL)
+        pdd->AgpServices.Dereference(pdd->AgpServices.Context);
+    RtlZeroMemory(&pdd->AgpServices, sizeof(pdd->AgpServices));
+}
+
+static
+VOID
+DDRAW_vEnableAgpHeaps(
+    _Inout_ PENGDIRECTDRAW pdd)
+{
+    DD_UPDATENONLOCALHEAPDATA Update;
+    ULONGLONG cjLimit, cjHeap;
+    PVIDEOMEMORY pvm;
+    DWORD i, cjReturned = 0;
+
+    ASSERT(pdd->cAgpHeaps == 0);
+    ASSERT(pdd->AgpServices.Context == NULL);
+    for (i = 0; i < pdd->cHeaps && !(pdd->pvmList[i].dwFlags & VIDMEM_ISNONLOCAL); i++)
+        ;
+    if (i == pdd->cHeaps)
+        return;
+    if (EngDeviceIoControl(pdd->ppdev->hSpooler, IOCTL_VIDEO_GET_WIN32K_AGP_SERVICES, NULL, 0, &pdd->AgpServices,
+                           sizeof(pdd->AgpServices), &cjReturned) != ERROR_SUCCESS)
+    {
+        RtlZeroMemory(&pdd->AgpServices, sizeof(pdd->AgpServices));
+        return;
+    }
+    ASSERT(cjReturned == sizeof(pdd->AgpServices));
+
+    cjLimit = pdd->AgpServices.Agp.AllocationLimit;
+    for (; i < pdd->cHeaps; i++)
+    {
+        pvm = &pdd->pvmList[i];
+        if (!(pvm->dwFlags & VIDMEM_ISNONLOCAL))
+            continue;
+        if (!VIDMEM_bInitializeAgpHeap(pvm, &pdd->AgpServices, cjLimit))
+        {
+            WARN("AGP memory heap %lu of the display driver is not usable\n", i);
+            continue;
+        }
+
+        RtlZeroMemory(&Update, sizeof(Update));
+        Update.lpDD = &pdd->ddGlobal;
+        Update.dwHeap = i;
+        Update.fpGARTLin = pvm->lpHeap->fpGARTLin;
+        Update.fpGARTDev = pvm->lpHeap->fpGARTDev;
+        Update.ulPolicyMaxBytes = (ULONG_PTR)min(cjLimit, MAXULONG);
+        Update.ddRVal = DD_OK;
+        if (!DDRAW_bAskDriver(pdd, &GUID_UpdateNonLocalHeap, &Update, sizeof(Update), NULL) || Update.ddRVal != DD_OK)
+        {
+            WARN("The display driver refused its AGP memory heap %lu\n", i);
+            VIDMEM_vDeleteHeap(pvm);
+            continue;
+        }
+        cjHeap = pvm->lpHeap->dwTotalSize;
+        ASSERT(cjHeap <= cjLimit);
+        cjLimit -= cjHeap;
+        pdd->cAgpHeaps++;
+    }
+    if (pdd->cAgpHeaps == 0)
+        DDRAW_vDisableAgpHeaps(pdd);
+}
+
+static
+HRESULT
+WINAPI
+DDRAW_hrParseUnknownCommand(
+    _In_ LPVOID pvCommand,
+    _Out_ LPVOID *ppvNext)
+{
+    const D3DNTHAL_DP2COMMAND *pCommand = pvCommand;
+    ULONG cj;
+
+    *ppvNext = pvCommand;
+    switch (pCommand->bCommand)
+    {
+        case D3DNTDP2OP_VIEWPORTINFO:
+            cj = sizeof(D3DNTHAL_DP2VIEWPORTINFO);
+            break;
+        case D3DNTDP2OP_WINFO:
+            cj = sizeof(D3DNTHAL_DP2WINFO);
+            break;
+        default:
+            return D3DNTERR_COMMAND_UNPARSED;
+    }
+    *ppvNext = (PBYTE)pvCommand + sizeof(*pCommand) + pCommand->wStateCount * cj;
+    return DD_OK;
+}
+
+static
+VOID
+DDRAW_vEnable3d(
+    _Inout_ PENGDIRECTDRAW pdd)
+{
+    const D3DNTHAL_CALLBACKS *pCallbacks = pdd->ddHalInfo.lpD3DHALCallbacks;
+    const D3DNTHAL_GLOBALDRIVERDATA *pGlobal = pdd->ddHalInfo.lpD3DGlobalDriverData;
+
+    pdd->b3d = FALSE;
+    RtlZeroMemory(&pdd->ddMisc2Callbacks, sizeof(pdd->ddMisc2Callbacks));
+    RtlZeroMemory(&pdd->ddBufferCallbacks, sizeof(pdd->ddBufferCallbacks));
+    RtlZeroMemory(&pdd->d3dCallbacks, sizeof(pdd->d3dCallbacks));
+    RtlZeroMemory(&pdd->d3dCallbacks3, sizeof(pdd->d3dCallbacks3));
+    RtlZeroMemory(&pdd->d3dGlobal, sizeof(pdd->d3dGlobal));
+    if (!(pdd->ddHalInfo.ddCaps.dwCaps & DDCAPS_3D) || pCallbacks == NULL || pGlobal == NULL ||
+        pCallbacks->ContextCreate == NULL || pCallbacks->ContextDestroy == NULL)
+    {
+        return;
+    }
+    if (!DDRAW_bQueryInfo(pdd, &GUID_D3DCallbacks3, &pdd->d3dCallbacks3, sizeof(pdd->d3dCallbacks3), NULL) ||
+        !DDRAW_HOOKED(pdd->d3dCallbacks3, D3DNTHAL3_CB32_DRAWPRIMITIVES2, DrawPrimitives2) ||
+        !DDRAW_bQueryInfo(pdd, &GUID_Miscellaneous2Callbacks, &pdd->ddMisc2Callbacks, sizeof(pdd->ddMisc2Callbacks), NULL) ||
+        !DDRAW_HOOKED(pdd->ddMisc2Callbacks, DDHAL_MISC2CB32_CREATESURFACEEX, CreateSurfaceEx))
+    {
+        WARN("The display driver has no DirectX 7 level 3D interface\n");
+        return;
+    }
+
+    DDRAW_bAskDriver(pdd, &GUID_D3DParseUnknownCommandCallback, DDRAW_hrParseUnknownCommand, 0, NULL);
+    pdd->d3dCallbacks = *pCallbacks;
+    pdd->d3dGlobal = *pGlobal;
+    if (pdd->d3dGlobal.lpTextureFormats == NULL)
+        pdd->d3dGlobal.dwNumTextureFormats = 0;
+    pdd->d3dGlobal.dwNumTextureFormats = min(pdd->d3dGlobal.dwNumTextureFormats, DDRAW_MAX_TEXTURE_FORMATS);
+    if (pdd->ddHalInfo.lpD3DBufCallbacks != NULL)
+        pdd->ddBufferCallbacks = *pdd->ddHalInfo.lpD3DBufCallbacks;
+    pdd->b3d = TRUE;
 }
 
 static
@@ -205,6 +360,8 @@ DDRAW_bEnable(
 
     DDRAW_bQueryInfo(pdd, &GUID_MiscellaneousCallbacks, &pdd->ddMiscCallbacks, sizeof(pdd->ddMiscCallbacks), NULL);
     DDRAW_bQueryInfo(pdd, &GUID_NTCallbacks, &pdd->ddNtCallbacks, sizeof(pdd->ddNtCallbacks), NULL);
+    DDRAW_vEnable3d(pdd);
+    DDRAW_vEnableAgpHeaps(pdd);
     pdd->bEnabled = TRUE;
     return TRUE;
 }
@@ -244,4 +401,5 @@ DDRAW_vRemoveUser(
     pdd->bEnabled = FALSE;
     if (ppdev->pfn.DisableDirectDraw != NULL)
         ppdev->pfn.DisableDirectDraw(ppdev->dhpdev);
+    DDRAW_vDisableAgpHeaps(pdd);
 }

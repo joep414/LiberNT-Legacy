@@ -1,119 +1,18 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Direct3D, video port and motion compensation services of XDDM display drivers
+ * PURPOSE:     Video port and motion compensation services of XDDM display drivers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <win32k.h>
 
-/* TODO: XDDM Direct3D, video port and motion compensation callbacks are not forwarded to the display driver */
-
-DWORD
-APIENTRY
-NtGdiDdCreateSurfaceEx(
-    _In_ HANDLE hDirectDraw,
-    _In_ HANDLE hSurface,
-    _In_ DWORD dwSurfaceHandle)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiDdCanCreateD3DBuffer(
-    _In_ HANDLE hDirectDraw,
-    _Inout_ PDD_CANCREATESURFACEDATA puCanCreateSurfaceData)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-BOOL
-APIENTRY
-NtGdiD3dContextCreate(
-    _In_ HANDLE hDirectDrawLocal,
-    _In_ HANDLE hSurfColor,
-    _In_ HANDLE hSurfZ,
-    _Inout_ D3DNTHAL_CONTEXTCREATEI *pdcci)
-{
-    return FALSE;
-}
-
-DWORD
-APIENTRY
-NtGdiD3dContextDestroy(
-    _In_ LPD3DNTHAL_CONTEXTDESTROYDATA pdcdd)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
+/* TODO: XDDM video port and motion compensation callbacks are not forwarded to the display driver */
 
 DWORD
 APIENTRY
 NtGdiD3dContextDestroyAll(
     _Out_ LPD3DNTHAL_CONTEXTDESTROYALLDATA pdcdad)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiDdCreateD3DBuffer(
-    _In_ HANDLE hDirectDraw,
-    _Inout_ HANDLE* hSurface,
-    _Inout_ DDSURFACEDESC* puSurfaceDescription,
-    _Inout_ DD_SURFACE_GLOBAL* puSurfaceGlobalData,
-    _Inout_ DD_SURFACE_LOCAL* puSurfaceLocalData,
-    _Inout_ DD_SURFACE_MORE* puSurfaceMoreData,
-    _Inout_ DD_CREATESURFACEDATA* puCreateSurfaceData,
-    _Inout_ HANDLE* puhSurface)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiDdDestroyD3DBuffer(
-    _In_ HANDLE hSurface)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiD3dDrawPrimitives2(
-    _In_ HANDLE hCmdBuf,
-    _In_ HANDLE hVBuf,
-    _Inout_ LPD3DNTHAL_DRAWPRIMITIVES2DATA pded,
-    _Inout_ FLATPTR* pfpVidMemCmd,
-    _Inout_ DWORD* pdwSizeCmd,
-    _Inout_ FLATPTR* pfpVidMemVtx,
-    _Inout_ DWORD* pdwSizeVtx)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiDdLockD3D(
-    _In_ HANDLE hSurface,
-    _Inout_ PDD_LOCKDATA puLockData)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiD3dValidateTextureStageState(
-    _Inout_ LPD3DNTHAL_VALIDATETEXTURESTAGESTATEDATA pData)
-{
-    return DDHAL_DRIVER_NOTHANDLED;
-}
-
-DWORD
-APIENTRY
-NtGdiDdUnlockD3D(
-    _In_ HANDLE hSurface,
-    _Inout_ PDD_UNLOCKDATA puUnlockData)
 {
     return DDHAL_DRIVER_NOTHANDLED;
 }

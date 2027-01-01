@@ -80,6 +80,143 @@ static FLATPTR Alloc(VIDEOMEMORY *pvm, DWORD cx, DWORD cy, SURFACEALIGNMENT *psa
     return HeapVidMemAllocAligned((LPVIDMEM)pvm, cx, cy, psa, pl);
 }
 
+#define AGP_BASE 0xE0000000u
+#define AGP_PAGES 64
+static struct { ULONG Pages, Limit, Calls, FailCommit; VIDEO_PORT_CACHE_TYPE Type; LONG64 Base; UCHAR Committed[AGP_PAGES]; } Agp;
+
+static PHYSICAL_ADDRESS NTAPI AgpReservePhysical(PVOID Context, ULONG Pages, VIDEO_PORT_CACHE_TYPE Type, PVOID *Reservation)
+{
+    PHYSICAL_ADDRESS Address = {{0}};
+
+    HOST_CHECK(Context == &Agp && Pages != 0 && Agp.Pages == 0);
+    *Reservation = NULL;
+    if (Pages > Agp.Limit)
+        return Address;
+    Agp.Pages = Pages;
+    Agp.Type = Type;
+    *Reservation = Agp.Committed;
+    Address.QuadPart = Agp.Base;
+    return Address;
+}
+
+static VOID NTAPI AgpReleasePhysical(PVOID Context, PVOID Reservation)
+{
+    HOST_CHECK(Context == &Agp && Reservation == Agp.Committed && Agp.Pages != 0);
+    Agp.Pages = 0;
+    RtlZeroMemory(Agp.Committed, sizeof(Agp.Committed));
+}
+
+static BOOLEAN NTAPI AgpCommitPhysical(PVOID Context, PVOID Reservation, ULONG Pages, ULONG Offset)
+{
+    ULONG i;
+
+    HOST_CHECK(Context == &Agp && Reservation == Agp.Committed);
+    HOST_CHECK_MSG(cHeld == 1, "pages are committed under the lock of the heap");
+    HOST_CHECK(Pages != 0 && Offset + Pages <= Agp.Pages);
+    Agp.Calls++;
+    if (Agp.FailCommit != 0)
+        return FALSE;
+    for (i = Offset; i < Offset + Pages; i++)
+        HOST_CHECK_MSG(Agp.Committed[i]++ == 0, "page %u is committed twice", i);
+    return TRUE;
+}
+
+static const WIN32K_AGP_SERVICES AgpServices =
+{
+    .Context = &Agp,
+    .Agp = { .AgpReservePhysical = AgpReservePhysical, .AgpReleasePhysical = AgpReleasePhysical, .AgpCommitPhysical = AgpCommitPhysical },
+};
+
+static VIDEOMEMORY Nonlocal(DWORD cPages, DWORD dwFlags)
+{
+    VIDEOMEMORY vm = Linear(0, cPages * PAGE_SIZE);
+
+    RtlZeroMemory(&Agp, sizeof(Agp));
+    Agp.Limit = AGP_PAGES;
+    Agp.Base = AGP_BASE;
+    vm.dwFlags |= VIDMEM_ISNONLOCAL | dwFlags;
+    VIDMEM_bInitializeHeap(&vm, 4096);
+    return vm;
+}
+
+static ULONG CommittedPages(void)
+{
+    ULONG i, n = 0;
+
+    for (i = 0; i < AGP_PAGES; i++)
+        n += Agp.Committed[i];
+    return n;
+}
+
+static void TestAgpHeap(void)
+{
+    VIDEOMEMORY vm = Nonlocal(AGP_PAGES, VIDMEM_ISWC);
+    DWORD cjTotal, cjFree;
+    FLATPTR a, b;
+    LONG lPitch;
+    int n, bOk = 1;
+
+    Expect("a nonlocal heap starts disabled", (vm.dwFlags & VIDMEM_HEAPDISABLED) && Agp.Pages == 0);
+    Expect("AGP memory enables it", VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) &&
+           (vm.dwFlags & (VIDMEM_ISHEAP | VIDMEM_HEAPDISABLED | VIDMEM_ISNONLOCAL)) == (VIDMEM_ISHEAP | VIDMEM_ISNONLOCAL));
+    Expect("the whole heap is reserved write-combined", Agp.Pages == AGP_PAGES && Agp.Type == VpWriteCombined && Agp.Calls == 0);
+    Expect("the heap lies at the aperture", vm.fpStart == AGP_BASE && vm.fpEnd == AGP_BASE + AGP_PAGES * PAGE_SIZE - 1);
+    Expect("the driver sees the aperture", vm.lpHeap->fpGARTLin == AGP_BASE && vm.lpHeap->fpGARTDev == AGP_BASE &&
+           vm.lpHeap->liPhysAGPBase.QuadPart == AGP_BASE && vm.lpHeap->pvPhysRsrv == Agp.Committed);
+    a = Alloc(&vm, 4096, 1, NULL, &lPitch);
+    Expect("the first surface commits one block", a == AGP_BASE && CommittedPages() == 16 && Agp.Calls == 1 && vm.lpHeap->dwCommitedSize == 0x10000);
+    b = Alloc(&vm, 4096, 40, NULL, &lPitch);
+    Expect("a larger surface commits what is missing at once", b == AGP_BASE + 4096 && CommittedPages() == 48 && Agp.Calls == 2);
+    VidMemFree(vm.lpHeap, b);
+    Expect("freed memory stays committed", CommittedPages() == 48);
+    b = Alloc(&vm, 4096, 40, NULL, &lPitch);
+    Expect("committed memory is used again", b != 0 && Agp.Calls == 2);
+    Agp.FailCommit = 1;
+    Expect("a surface without memory fails", Alloc(&vm, 4096, 20, NULL, &lPitch) == 0 && cHeld == 0);
+    VIDMEM_vQueryUsage(vm.lpHeap, &cjTotal, &cjFree);
+    Expect("and leaves its space free", cjTotal == AGP_PAGES * PAGE_SIZE && cjFree == cjTotal - 41 * PAGE_SIZE);
+    Agp.FailCommit = 0;
+    Expect("until there is memory", Alloc(&vm, 4096, 23, NULL, &lPitch) != 0 && CommittedPages() == AGP_PAGES);
+    cErrors = 0;
+    VIDMEM_vDeleteHeap(&vm);
+    Expect("a deleted heap gives the aperture back", Agp.Pages == 0 && vm.fpStart == 0 && vm.fpEnd == AGP_PAGES * PAGE_SIZE - 1 &&
+           (vm.dwFlags & (VIDMEM_ISHEAP | VIDMEM_HEAPDISABLED)) == VIDMEM_HEAPDISABLED);
+    Expect("AGP heaps leak nothing", Leaked() == 0 && cSemaphores == 0 && cHeld == 0);
+
+    Expect("a heap can be enabled again", VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, 20 * PAGE_SIZE + 5));
+    Expect("the policy limits the heap", Agp.Pages == 20 && vm.fpEnd == AGP_BASE + 20 * PAGE_SIZE - 1 && vm.lpHeap->dwTotalSize == 20 * PAGE_SIZE);
+    Expect("the last block may be short", Alloc(&vm, 4096, 20, NULL, &lPitch) != 0 && CommittedPages() == 20);
+    cErrors = 0;
+    VIDMEM_vDeleteHeap(&vm);
+
+    vm = Nonlocal(AGP_PAGES, 0);
+    Agp.Limit = 40;
+    Expect("a full aperture gives a smaller heap", VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) && Agp.Pages == 32 && Agp.Type == VpNonCached);
+    VIDMEM_vDeleteHeap(&vm);
+    Agp.Limit = 15;
+    Expect("a heap smaller than a block is not worth it", !VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) && Agp.Pages == 0 && (vm.dwFlags & VIDMEM_HEAPDISABLED));
+    Agp.Limit = AGP_PAGES;
+    Expect("no memory allowed means no heap", !VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, PAGE_SIZE - 1) && Agp.Pages == 0);
+    vm = Nonlocal(4, 0);
+    Expect("a driver may ask for a small heap", VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) && Agp.Pages == 4);
+    VIDMEM_vDeleteHeap(&vm);
+    vm = Rectangular(0, 4096, 64);
+    vm.dwFlags |= VIDMEM_ISNONLOCAL;
+    VIDMEM_bInitializeHeap(&vm, 4096);
+    Expect("a rectangular nonlocal heap is refused", !VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) && Agp.Pages == 0);
+
+    for (n = 0; n < 4; n++)
+    {
+        vm = Nonlocal(AGP_PAGES, 0);
+        HostPoolFailAfter = n;
+        bOk &= !VIDMEM_bInitializeAgpHeap(&vm, &AgpServices, MAXULONG) && Agp.Pages == 0 && vm.lpHeap == NULL && vm.fpStart == 0 &&
+               (vm.dwFlags & VIDMEM_HEAPDISABLED);
+        HostPoolFailAfter = -1;
+        bOk &= Leaked() == 0 && cSemaphores == 0;
+    }
+    Expect("an AGP heap that cannot be built gives everything back", bOk);
+}
+
 static void TestLinearBasics(void)
 {
     VIDEOMEMORY vm = Linear(0x300000, 0x10000);
@@ -289,5 +426,6 @@ int main(void)
     TestRandom(0);
     TestRandom(1);
     TestLowMemory();
+    TestAgpHeap();
     return HOST_CHECK_DONE();
 }

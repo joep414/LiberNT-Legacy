@@ -11,6 +11,8 @@
 DBG_DEFAULT_CHANNEL(EngDev);
 
 #define VIDMEM_MIN_ALIGNMENT sizeof(ULONG)
+#define VIDMEM_COMMIT_BLOCK  0x10000
+#define VIDMEM_COMMIT_PAGES  (VIDMEM_COMMIT_BLOCK / PAGE_SIZE)
 
 typedef struct _ENGVIDMEMHEAP
 {
@@ -20,6 +22,9 @@ typedef struct _ENGVIDMEMHEAP
     DWORD cjWidth;
     DWORD cLines;
     DWORD cjUsed;
+    const WIN32K_AGP_SERVICES *pAgp;
+    FLATPTR fpDriverStart;
+    FLATPTR fpDriverEnd;
 } ENGVIDMEMHEAP, *PENGVIDMEMHEAP;
 
 static
@@ -381,6 +386,107 @@ VIDMEM_fpAllocateRectangular(
     return pUsed->ptr;
 }
 
+static
+VOID
+VIDMEM_vFreeLinear(
+    _Inout_ PENGVIDMEMHEAP pHeap,
+    _In_ FLATPTR ptr)
+{
+    LPVMEML pLinear, pPrev = NULL;
+
+    for (pLinear = pHeap->vmh.allocList; pLinear != NULL && pLinear->ptr != ptr; pLinear = pLinear->next)
+        pPrev = pLinear;
+    if (pLinear == NULL)
+    {
+        ERR("The display driver freed unallocated video memory 0x%p\n", (PVOID)ptr);
+        return;
+    }
+
+    ASSERT(pHeap->cjUsed >= pLinear->size);
+    pHeap->cjUsed -= pLinear->size;
+    if (pPrev != NULL)
+        pPrev->next = pLinear->next;
+    else
+        pHeap->vmh.allocList = pLinear->next;
+    VIDMEM_vInsertLinear(pHeap, pLinear);
+}
+
+static
+VOID
+VIDMEM_vFreeRectangular(
+    _Inout_ PENGVIDMEMHEAP pHeap,
+    _In_ FLATPTR ptr)
+{
+    LPVMEMR pRectangle, pNext;
+
+    for (pRectangle = pHeap->vmh.allocList; pRectangle != NULL && pRectangle->ptr != ptr; pRectangle = pRectangle->next)
+        ;
+    if (pRectangle == NULL)
+    {
+        ERR("The display driver freed unallocated video memory 0x%p\n", (PVOID)ptr);
+        return;
+    }
+
+    ASSERT(pHeap->cjUsed >= pRectangle->size);
+    pHeap->cjUsed -= pRectangle->size;
+    VIDMEM_vUnlinkRectangle(&pHeap->vmh.allocList, pRectangle);
+    VIDMEM_vInsertRectangle(pHeap, pRectangle);
+    if (pHeap->vmh.allocList != NULL)
+        return;
+
+    pRectangle = pHeap->vmh.freeList;
+    while ((pNext = pRectangle->next) != NULL)
+    {
+        VIDMEM_vUnlinkRectangle(&pHeap->vmh.freeList, pNext);
+        VIDMEM_vFreeNode(pNext);
+    }
+    pRectangle->x = 0;
+    pRectangle->y = 0;
+    pRectangle->cx = pHeap->cjWidth;
+    pRectangle->cy = pHeap->cLines;
+    ASSERT(pHeap->cjUsed == 0);
+}
+
+static
+BOOLEAN
+VIDMEM_bCommit(
+    _Inout_ PENGVIDMEMHEAP pHeap,
+    _In_ FLATPTR fp,
+    _In_ DWORD cj)
+{
+    LPVMEMHEAP pvmh = &pHeap->vmh;
+    ULONG iBlock, iFirst, iLast, i, cPages;
+
+    ASSERT(pvmh->dwFlags & VMEMHEAP_LINEAR);
+    ASSERT(cj != 0);
+    ASSERT(pvmh->dwTotalSize % PAGE_SIZE == 0);
+    iBlock = (ULONG)(fp - pHeap->fpStart) / VIDMEM_COMMIT_BLOCK;
+    iLast = ((ULONG)(fp - pHeap->fpStart) + (cj - 1)) / VIDMEM_COMMIT_BLOCK;
+    ASSERT(iLast / 8 < pvmh->dwAgpCommitMaskSize);
+
+    while (iBlock <= iLast)
+    {
+        if (pvmh->pAgpCommitMask[iBlock / 8] & (1 << (iBlock % 8)))
+        {
+            iBlock++;
+            continue;
+        }
+        for (iFirst = iBlock; iBlock <= iLast && !(pvmh->pAgpCommitMask[iBlock / 8] & (1 << (iBlock % 8))); iBlock++)
+            ;
+        cPages = min(iBlock * VIDMEM_COMMIT_PAGES, pvmh->dwTotalSize / PAGE_SIZE) - iFirst * VIDMEM_COMMIT_PAGES;
+        if (!pHeap->pAgp->Agp.AgpCommitPhysical(pHeap->pAgp->Context, pvmh->pvPhysRsrv, cPages, iFirst * VIDMEM_COMMIT_PAGES))
+        {
+            WARN("%lu pages of AGP memory were not committed\n", cPages);
+            return FALSE;
+        }
+        for (i = iFirst; i < iBlock; i++)
+            pvmh->pAgpCommitMask[i / 8] |= 1 << (i % 8);
+        pvmh->dwCommitedSize += cPages * PAGE_SIZE;
+        ASSERT(pvmh->dwCommitedSize <= pvmh->dwTotalSize);
+    }
+    return TRUE;
+}
+
 FLATPTR
 VIDMEM_fpAllocate(
     _Inout_ LPVMEMHEAP pvmh,
@@ -409,6 +515,11 @@ VIDMEM_fpAllocate(
         ASSERT(fp >= pHeap->fpStart);
         ASSERT(cjSize <= pvmh->dwTotalSize - pHeap->cjUsed);
         pHeap->cjUsed += cjSize;
+        if (pHeap->pAgp != NULL && !VIDMEM_bCommit(pHeap, fp, cjSize))
+        {
+            VIDMEM_vFreeLinear(pHeap, fp);
+            fp = 0;
+        }
     }
     EngReleaseSemaphore(pHeap->hsem);
 
@@ -435,95 +546,170 @@ VIDMEM_vQueryUsage(
     EngReleaseSemaphore(pHeap->hsem);
 }
 
+static
 BOOLEAN
-VIDMEM_bInitializeHeap(
+VIDMEM_bCreateHeap(
     _Inout_ PVIDEOMEMORY pvm,
-    _In_ LONG lDisplayPitch)
+    _In_ DWORD cjSize,
+    _In_ DWORD cjStride)
 {
     PENGVIDMEMHEAP pHeap;
     LPVMEML pLinear;
     LPVMEMR pRectangle;
-    ULONGLONG ullSize;
-    DWORD cjStride = lDisplayPitch < 0 ? 0 - (DWORD)lDisplayPitch : (DWORD)lDisplayPitch;
-    DWORD cLines = 0, cjWidth = 0;
-
-    ASSERT(pvm != NULL);
-
-    /* TODO: nonlocal (AGP) heaps are disabled */
-    if (pvm->dwFlags & (VIDMEM_ISNONLOCAL | VIDMEM_HEAPDISABLED))
-        goto Disable;
-
-    if (pvm->dwFlags & VIDMEM_ISRECTANGULAR)
-    {
-        cjWidth = pvm->dwWidth;
-        cLines = pvm->dwHeight;
-        if (cjWidth > cjStride)
-            goto Disable;
-        ullSize = (ULONGLONG)cjWidth * cLines;
-        if (cLines != 0 && pvm->fpStart + ((ULONGLONG)(cLines - 1) * cjStride + cjWidth) > (FLATPTR)-1)
-            goto Disable;
-    }
-    else
-    {
-        if (pvm->fpEnd < pvm->fpStart)
-            goto Disable;
-        ullSize = (ULONGLONG)(pvm->fpEnd - pvm->fpStart) + 1;
-    }
-    if (ullSize == 0 || ullSize > MAXULONG)
-        goto Disable;
 
     pHeap = ExAllocatePoolZero(PagedPool, sizeof(*pHeap), GDITAG_VIDMEM);
     if (pHeap == NULL)
-        goto Disable;
+        return FALSE;
     pHeap->hsem = EngCreateSemaphore();
     if (pHeap->hsem == NULL)
     {
         ExFreePoolWithTag(pHeap, GDITAG_VIDMEM);
-        goto Disable;
+        return FALSE;
     }
     pHeap->fpStart = pvm->fpStart;
-    pHeap->vmh.dwTotalSize = (DWORD)ullSize;
+    pHeap->vmh.dwTotalSize = cjSize;
 
     if (pvm->dwFlags & VIDMEM_ISRECTANGULAR)
     {
+        pHeap->vmh.dwFlags = VMEMHEAP_RECTANGULAR;
+        pHeap->vmh.stride = cjStride;
+        pHeap->cjWidth = pvm->dwWidth;
+        pHeap->cLines = pvm->dwHeight;
         pRectangle = VIDMEM_pvAllocNode(sizeof(*pRectangle));
         if (pRectangle != NULL)
         {
-            pRectangle->cx = cjWidth;
-            pRectangle->cy = cLines;
+            pRectangle->cx = pHeap->cjWidth;
+            pRectangle->cy = pHeap->cLines;
         }
-        pHeap->vmh.dwFlags = VMEMHEAP_RECTANGULAR;
-        pHeap->vmh.stride = cjStride;
         pHeap->vmh.freeList = pRectangle;
-        pHeap->cjWidth = cjWidth;
-        pHeap->cLines = cLines;
     }
     else
     {
+        pHeap->vmh.dwFlags = VMEMHEAP_LINEAR;
         pLinear = VIDMEM_pvAllocNode(sizeof(*pLinear));
         if (pLinear != NULL)
         {
             pLinear->ptr = pvm->fpStart;
-            pLinear->size = (DWORD)ullSize;
+            pLinear->size = cjSize;
         }
-        pHeap->vmh.dwFlags = VMEMHEAP_LINEAR;
         pHeap->vmh.freeList = pLinear;
     }
     if (pHeap->vmh.freeList == NULL)
     {
         EngDeleteSemaphore(pHeap->hsem);
         ExFreePoolWithTag(pHeap, GDITAG_VIDMEM);
-        goto Disable;
+        return FALSE;
     }
 
     pvm->lpHeap = &pHeap->vmh;
+    pvm->dwFlags &= ~VIDMEM_HEAPDISABLED;
     pvm->dwFlags |= VIDMEM_ISHEAP;
     return TRUE;
+}
 
-Disable:
+static
+VOID
+VIDMEM_vDisableHeap(
+    _Inout_ PVIDEOMEMORY pvm)
+{
     pvm->dwFlags &= ~VIDMEM_ISHEAP;
     pvm->dwFlags |= VIDMEM_HEAPDISABLED;
     pvm->lpHeap = NULL;
+}
+
+BOOLEAN
+VIDMEM_bInitializeHeap(
+    _Inout_ PVIDEOMEMORY pvm,
+    _In_ LONG lDisplayPitch)
+{
+    ULONGLONG ullSize = 0;
+    DWORD cjStride = lDisplayPitch < 0 ? 0 - (DWORD)lDisplayPitch : (DWORD)lDisplayPitch;
+
+    ASSERT(pvm != NULL);
+    if (pvm->dwFlags & VIDMEM_ISRECTANGULAR)
+    {
+        if (pvm->dwWidth <= cjStride &&
+            (pvm->dwHeight == 0 ||
+             pvm->fpStart + ((ULONGLONG)(pvm->dwHeight - 1) * cjStride + pvm->dwWidth) <= (FLATPTR)-1))
+        {
+            ullSize = (ULONGLONG)pvm->dwWidth * pvm->dwHeight;
+        }
+    }
+    else if (pvm->fpEnd >= pvm->fpStart)
+    {
+        ullSize = (ULONGLONG)(pvm->fpEnd - pvm->fpStart) + 1;
+    }
+
+    if (!(pvm->dwFlags & (VIDMEM_ISNONLOCAL | VIDMEM_HEAPDISABLED)) && ullSize != 0 && ullSize <= MAXULONG &&
+        VIDMEM_bCreateHeap(pvm, (DWORD)ullSize, cjStride))
+    {
+        return TRUE;
+    }
+    VIDMEM_vDisableHeap(pvm);
+    return FALSE;
+}
+
+BOOLEAN
+VIDMEM_bInitializeAgpHeap(
+    _Inout_ PVIDEOMEMORY pvm,
+    _In_ const WIN32K_AGP_SERVICES *pAgp,
+    _In_ ULONGLONG cjLimit)
+{
+    VIDEO_PORT_CACHE_TYPE Caching = (pvm->dwFlags & VIDMEM_ISWC) ? VpWriteCombined : VpNonCached;
+    FLATPTR fpDriverStart = pvm->fpStart, fpDriverEnd = pvm->fpEnd;
+    ULONGLONG ullSize;
+    PHYSICAL_ADDRESS Address;
+    PVOID pvReservation = NULL;
+    ULONG cPages, cPagesMin, cjMask;
+    PENGVIDMEMHEAP pHeap;
+    PBYTE pjMask;
+
+    ASSERT(pvm->dwFlags & VIDMEM_ISNONLOCAL);
+    ASSERT(!(pvm->dwFlags & VIDMEM_ISHEAP));
+    if ((pvm->dwFlags & VIDMEM_ISRECTANGULAR) || pvm->fpEnd < pvm->fpStart)
+        return FALSE;
+
+    ullSize = min((ULONGLONG)(pvm->fpEnd - pvm->fpStart) + 1, cjLimit);
+    cPages = (ULONG)(min(ullSize, MAXULONG) / PAGE_SIZE);
+    if (cPages == 0)
+        return FALSE;
+    cPagesMin = min(cPages, VIDMEM_COMMIT_PAGES);
+
+    for (; cPages >= cPagesMin; cPages /= 2)
+    {
+        Address = pAgp->Agp.AgpReservePhysical(pAgp->Context, cPages, Caching, &pvReservation);
+        if (pvReservation != NULL)
+            break;
+    }
+    if (pvReservation == NULL)
+        return FALSE;
+
+    cjMask = (cPages + VIDMEM_COMMIT_PAGES * 8 - 1) / (VIDMEM_COMMIT_PAGES * 8);
+    pjMask = VIDMEM_pvAllocNode(cjMask);
+    if (pjMask != NULL && Address.QuadPart > 0 &&
+        (ULONGLONG)Address.QuadPart + (ULONGLONG)cPages * PAGE_SIZE - 1 <= (FLATPTR)-1)
+    {
+        pvm->fpStart = (FLATPTR)Address.QuadPart;
+        pvm->fpEnd = pvm->fpStart + cPages * PAGE_SIZE - 1;
+        if (VIDMEM_bCreateHeap(pvm, cPages * PAGE_SIZE, 0))
+        {
+            pHeap = CONTAINING_RECORD(pvm->lpHeap, ENGVIDMEMHEAP, vmh);
+            pHeap->pAgp = pAgp;
+            pHeap->fpDriverStart = fpDriverStart;
+            pHeap->fpDriverEnd = fpDriverEnd;
+            pHeap->vmh.fpGARTLin = pvm->fpStart;
+            pHeap->vmh.fpGARTDev = pvm->fpStart;
+            pHeap->vmh.liPhysAGPBase = Address;
+            pHeap->vmh.pvPhysRsrv = pvReservation;
+            pHeap->vmh.pAgpCommitMask = pjMask;
+            pHeap->vmh.dwAgpCommitMaskSize = cjMask;
+            return TRUE;
+        }
+        pvm->fpStart = fpDriverStart;
+        pvm->fpEnd = fpDriverEnd;
+    }
+    VIDMEM_vFreeNode(pjMask);
+    pAgp->Agp.AgpReleasePhysical(pAgp->Context, pvReservation);
     return FALSE;
 }
 
@@ -542,9 +728,7 @@ VIDMEM_vDeleteHeap(
 
     ASSERT(pvm->lpHeap != NULL);
     pHeap = CONTAINING_RECORD(pvm->lpHeap, ENGVIDMEMHEAP, vmh);
-    pvm->dwFlags &= ~VIDMEM_ISHEAP;
-    pvm->dwFlags |= VIDMEM_HEAPDISABLED;
-    pvm->lpHeap = NULL;
+    VIDMEM_vDisableHeap(pvm);
 
     if (pHeap->cjUsed != 0)
         ERR("The display driver left %lu bytes of video memory allocated\n", pHeap->cjUsed);
@@ -569,6 +753,13 @@ VIDMEM_vDeleteHeap(
                 VIDMEM_vFreeNode(pRectangle);
             }
         }
+    }
+    if (pHeap->pAgp != NULL)
+    {
+        pvm->fpStart = pHeap->fpDriverStart;
+        pvm->fpEnd = pHeap->fpDriverEnd;
+        pHeap->pAgp->Agp.AgpReleasePhysical(pHeap->pAgp->Context, pHeap->vmh.pvPhysRsrv);
+        VIDMEM_vFreeNode(pHeap->vmh.pAgpCommitMask);
     }
     EngDeleteSemaphore(pHeap->hsem);
     ExFreePoolWithTag(pHeap, GDITAG_VIDMEM);
@@ -599,65 +790,15 @@ VidMemFree(
     FLATPTR ptr)
 {
     PENGVIDMEMHEAP pHeap;
-    LPVMEML pLinear, pPrev = NULL;
-    LPVMEMR pRectangle;
 
     if (pvmh == NULL || ptr == 0)
         return;
 
     pHeap = CONTAINING_RECORD(pvmh, ENGVIDMEMHEAP, vmh);
     EngAcquireSemaphore(pHeap->hsem);
-
     if (pvmh->dwFlags & VMEMHEAP_LINEAR)
-    {
-        for (pLinear = pvmh->allocList; pLinear != NULL && pLinear->ptr != ptr; pLinear = pLinear->next)
-            pPrev = pLinear;
-        if (pLinear != NULL)
-        {
-            ASSERT(pHeap->cjUsed >= pLinear->size);
-            pHeap->cjUsed -= pLinear->size;
-            if (pPrev != NULL)
-                pPrev->next = pLinear->next;
-            else
-                pvmh->allocList = pLinear->next;
-            VIDMEM_vInsertLinear(pHeap, pLinear);
-        }
-        else
-        {
-            ERR("The display driver freed unallocated video memory 0x%p\n", (PVOID)ptr);
-        }
-    }
+        VIDMEM_vFreeLinear(pHeap, ptr);
     else
-    {
-        for (pRectangle = pvmh->allocList; pRectangle != NULL && pRectangle->ptr != ptr; pRectangle = pRectangle->next)
-            ;
-        if (pRectangle != NULL)
-        {
-            ASSERT(pHeap->cjUsed >= pRectangle->size);
-            pHeap->cjUsed -= pRectangle->size;
-            VIDMEM_vUnlinkRectangle(&pvmh->allocList, pRectangle);
-            VIDMEM_vInsertRectangle(pHeap, pRectangle);
-            if (pvmh->allocList == NULL)
-            {
-                pRectangle = pvmh->freeList;
-                while (pRectangle->next != NULL)
-                {
-                    LPVMEMR pNext = pRectangle->next;
-                    VIDMEM_vUnlinkRectangle(&pvmh->freeList, pNext);
-                    VIDMEM_vFreeNode(pNext);
-                }
-                pRectangle->x = 0;
-                pRectangle->y = 0;
-                pRectangle->cx = pHeap->cjWidth;
-                pRectangle->cy = pHeap->cLines;
-                ASSERT(pHeap->cjUsed == 0);
-            }
-        }
-        else
-        {
-            ERR("The display driver freed unallocated video memory 0x%p\n", (PVOID)ptr);
-        }
-    }
-
+        VIDMEM_vFreeRectangular(pHeap, ptr);
     EngReleaseSemaphore(pHeap->hsem);
 }

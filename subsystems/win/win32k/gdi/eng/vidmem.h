@@ -7,10 +7,18 @@
 
 #pragma once
 
+#include <libernt/win32kagp.h>
+
 BOOLEAN
 VIDMEM_bInitializeHeap(
     _Inout_ PVIDEOMEMORY pvm,
     _In_ LONG lDisplayPitch);
+
+BOOLEAN
+VIDMEM_bInitializeAgpHeap(
+    _Inout_ PVIDEOMEMORY pvm,
+    _In_ const WIN32K_AGP_SERVICES *pAgp,
+    _In_ ULONGLONG cjLimit);
 
 VOID
 VIDMEM_vDeleteHeap(
