@@ -7,3 +7,4 @@ host_c_test(NAME wlanapi.notification SOURCE t_notification.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wlanapi ${LIBERNT_BINARY_DIR}/dll/win32/wlanapi
              ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
     OPTIONS -O0 LIBS pthread)
+host_c_test(NAME wlanapi.notification_stop SOURCE t_notification_stop.c COMPONENT wlanapi LIBS pthread)

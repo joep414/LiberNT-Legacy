@@ -72,6 +72,25 @@ WlanNotifUnlink(PWLAN_NOTIF_REG target)
     }
 }
 
+/* Tell the service which sources to queue for the handle. */
+static DWORD
+WlanNotifSetSource(HANDLE hClientHandle, DWORD dwNotifSource, PDWORD pdwPrev)
+{
+    DWORD dwResult = ERROR_SUCCESS;
+
+    RpcTryExcept
+    {
+        dwResult = _RpcRegisterNotification(hClientHandle, dwNotifSource, pdwPrev);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        dwResult = RpcExceptionCode();
+    }
+    RpcEndExcept;
+
+    return dwResult;
+}
+
 /*
  * Worker: drains notifications from the service and dispatches the callback.
  * The teardown path joins this thread before freeing reg; the parked async
@@ -82,7 +101,7 @@ WlanNotifThread(LPVOID lpParameter)
 {
     PWLAN_NOTIF_REG reg = (PWLAN_NOTIF_REG)lpParameter;
 
-    for (;;)
+    while (InterlockedCompareExchange(&reg->Running, 1, 1))
     {
         PWLAN_NOTIFICATION_DATA pData = NULL;
         WLAN_NOTIFICATION_CALLBACK Callback;
@@ -105,8 +124,6 @@ WlanNotifThread(LPVOID lpParameter)
              * a teardown started meanwhile. */
             if (pData != NULL)
                 WlanFreeMemory(pData);
-            if (!InterlockedCompareExchange(&reg->Running, 1, 1))
-                break;
             continue;
         }
 
@@ -136,30 +153,18 @@ WlanNotifThread(LPVOID lpParameter)
 }
 
 /*
- * Release the parked getter, join the worker, then free reg.
+ * Stop the worker, set the source to NONE, join the worker, then free reg.
+ * The service answers one call on a handle at a time, so the worker must stop
+ * polling before the call that sets the source: that call waits for its turn.
  * Caller must NOT hold NotifLock; reg must already be unlinked.
  */
-static VOID
-WlanNotifTeardown(PWLAN_NOTIF_REG reg, HANDLE hClientHandle, BOOL handleStillValid)
+static DWORD
+WlanNotifTeardown(PWLAN_NOTIF_REG reg, HANDLE hClientHandle, PDWORD pdwPrev)
 {
-    InterlockedExchange(&reg->Running, 0);
+    DWORD dwResult;
 
-    /* If the handle is still open, setting the source to NONE makes the
-     * service release the parked getter; otherwise the close path does. */
-    if (handleStillValid)
-    {
-        DWORD dwPrev = 0;
-        RpcTryExcept
-        {
-            (void)_RpcRegisterNotification(hClientHandle,
-                                           WLAN_NOTIFICATION_SOURCE_NONE,
-                                           &dwPrev);
-        }
-        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
-        RpcEndExcept;
-    }
+    InterlockedExchange(&reg->Running, 0);
+    dwResult = WlanNotifSetSource(hClientHandle, WLAN_NOTIFICATION_SOURCE_NONE, pdwPrev);
 
     if (reg->hThread != NULL)
     {
@@ -168,6 +173,7 @@ WlanNotifTeardown(PWLAN_NOTIF_REG reg, HANDLE hClientHandle, BOOL handleStillVal
     }
 
     HeapFree(GetProcessHeap(), 0, reg);
+    return dwResult;
 }
 
 DWORD
@@ -185,42 +191,32 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
 
     UNREFERENCED_PARAMETER(bIgnoreDuplicate);
 
-    /* Register the requested sources with the service (gates the async getter). */
-    RpcTryExcept
+    if (dwNotifSource == WLAN_NOTIFICATION_SOURCE_NONE || funcCallback == NULL)
     {
-        dwResult = _RpcRegisterNotification(hClientHandle, dwNotifSource, &dwPrev);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = RpcExceptionCode();
-    }
-    RpcEndExcept;
+        /* Deregister: unlink, then drain + free the worker outside the lock. */
+        AcquireSRWLockExclusive(&NotifLock);
+        reg = WlanNotifFind(hClientHandle);
+        if (reg != NULL)
+            WlanNotifUnlink(reg);
+        ReleaseSRWLockExclusive(&NotifLock);
 
+        if (reg != NULL)
+            dwResult = WlanNotifTeardown(reg, hClientHandle, &dwPrev);
+        else
+            dwResult = WlanNotifSetSource(hClientHandle, WLAN_NOTIFICATION_SOURCE_NONE, &dwPrev);
+
+        if (dwResult == ERROR_SUCCESS && pdwPrevNotifSource != NULL)
+            *pdwPrevNotifSource = dwPrev;
+        return dwResult;
+    }
+
+    /* Register the requested sources with the service (gates the async getter). */
+    dwResult = WlanNotifSetSource(hClientHandle, dwNotifSource, &dwPrev);
     if (dwResult != ERROR_SUCCESS)
         return dwResult;
 
     AcquireSRWLockExclusive(&NotifLock);
     reg = WlanNotifFind(hClientHandle);
-
-    if (dwNotifSource == WLAN_NOTIFICATION_SOURCE_NONE || funcCallback == NULL)
-    {
-        /* Deregister: unlink, then drain + free the worker outside the lock. */
-        if (reg != NULL)
-        {
-            WlanNotifUnlink(reg);
-            ReleaseSRWLockExclusive(&NotifLock);
-            /* Service source already set to NONE by the RPC call above. */
-            WlanNotifTeardown(reg, hClientHandle, FALSE);
-        }
-        else
-        {
-            ReleaseSRWLockExclusive(&NotifLock);
-        }
-
-        if (pdwPrevNotifSource != NULL)
-            *pdwPrevNotifSource = dwPrev;
-        return ERROR_SUCCESS;
-    }
 
     if (reg == NULL)
     {
@@ -268,6 +264,7 @@ VOID
 WlanStopNotificationThread(HANDLE hClientHandle)
 {
     PWLAN_NOTIF_REG reg;
+    DWORD dwPrev = 0;
 
     AcquireSRWLockExclusive(&NotifLock);
     reg = WlanNotifFind(hClientHandle);
@@ -276,5 +273,5 @@ WlanStopNotificationThread(HANDLE hClientHandle)
     ReleaseSRWLockExclusive(&NotifLock);
 
     if (reg != NULL)
-        WlanNotifTeardown(reg, hClientHandle, TRUE);
+        WlanNotifTeardown(reg, hClientHandle, &dwPrev);
 }
