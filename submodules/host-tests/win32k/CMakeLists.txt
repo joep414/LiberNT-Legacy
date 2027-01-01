@@ -66,6 +66,7 @@ host_c_test(NAME win32k.copybits_overlap SOURCE t_copybits_overlap.c COMPONENT w
 host_c_test(NAME win32k.clip_empty SOURCE t_clip_empty.c COMPONENT win32k)
 host_c_test(NAME win32k.eng_synchronize SOURCE t_eng_synchronize.c COMPONENT win32k)
 host_c_test(NAME win32k.eng_managed_surface SOURCE t_eng_managed_surface.c COMPONENT win32k)
+host_c_test(NAME win32k.pixel_format SOURCE t_pixel_format.c COMPONENT win32k)
 host_c_test(NAME win32k.driver_blits SOURCE t_driver_blits.c COMPONENT win32k)
 host_c_test(NAME win32k.eng_sort SOURCE t_eng_sort.c COMPONENT win32k)
 host_c_test(NAME win32k.text_out SOURCE t_text_out.c COMPONENT win32k)

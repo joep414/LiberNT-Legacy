@@ -130,8 +130,10 @@ NtGdiSetPixelFormat(
     PDC pdc;
     PPDEVOBJ ppdev;
     HWND hWnd;
-    PWNDOBJ pWndObj;
+    PWND pWnd;
+    PWNDOBJ pWndObj = NULL;
     SURFOBJ *pso = NULL;
+    INT ipfdDevMax;
     BOOL Ret = FALSE;
 
     DPRINT("Setting pixel format from win32k!\n");
@@ -145,10 +147,13 @@ NtGdiSetPixelFormat(
 
     if (!pdc->ipfdDevMax)
         IntGetipfdDevMax(pdc);
+    ipfdDevMax = pdc->ipfdDevMax;
+    ppdev = pdc->ppdev;
+    PDEVOBJ_vReference(ppdev);
 
     /* The USER lock may not be acquired while a GDI exclusive lock is held
-     * (ASSERT_NOGDILOCKS in UserEnterExclusive) — drop the DC around the
-     * window work and re-lock it afterwards. */
+     * (ASSERT_NOGDILOCKS in UserEnterExclusive), and the driver acquires it
+     * again when it creates the WNDOBJ of the window from its callback. */
     DC_UnlockDc(pdc);
 
     UserEnterExclusive();
@@ -160,64 +165,40 @@ NtGdiSetPixelFormat(
          * index belongs to the ICD, not the display driver, and a KMDOD
          * display exposes no native GDI formats at all (ipfdDevMax == 0) —
          * yet the ICD still creates a real GL context on this window. */
-        PWND pWnd = UserGetWindowObject(hWnd);
+        pWnd = UserGetWindowObject(hWnd);
         if (pWnd != NULL)
         {
             IntCompositionMarkOpenGL(pWnd);
             DceReleaseCompositionDc(hdc);
         }
     }
-    UserLeave();
 
-    pdc = DC_LockDc(hdc);
-    if (!pdc)
-    {
-        EngSetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    if ( ipfd < 1 ||
-        ipfd > pdc->ipfdDevMax )
+    if (ipfd < 1 || ipfd > ipfdDevMax)
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
-        goto Exit;
     }
-
-    if (!hWnd)
+    else if (hWnd == NULL)
     {
         EngSetLastError(ERROR_INVALID_WINDOW_STYLE);
-        goto Exit;
     }
-
-    ppdev = pdc->ppdev;
-
-    /*
-        WndObj is needed so exit on NULL pointer.
-    */
-    if (pWndObj)
-        pso = pWndObj->psoOwner;
-    else
-    {
-        EngSetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        goto Exit;
-    }
-
-    if (ppdev->flFlags & PDEV_META_DEVICE)
+    else if (ppdev->flFlags & PDEV_META_DEVICE)
     {
         UNIMPLEMENTED;
-        goto Exit;
     }
-
-    if (ppdev->DriverFunctions.SetPixelFormat)
+    else if (ppdev->DriverFunctions.SetPixelFormat)
     {
-        Ret = ppdev->DriverFunctions.SetPixelFormat(
-                                                pso,
-                                                ipfd,
-                                                hWnd);
+        EngAcquireSemaphore(ppdev->hsemDevLock);
+        if (pWndObj != NULL)
+            pso = pWndObj->psoOwner;
+        else if (ppdev->pSurface != NULL)
+            pso = &ppdev->pSurface->SurfObj;
+        if (pso != NULL)
+            Ret = ppdev->DriverFunctions.SetPixelFormat(pso, ipfd, hWnd);
+        EngReleaseSemaphore(ppdev->hsemDevLock);
     }
 
-Exit:
-    DC_UnlockDc(pdc);
+    UserLeave();
+    PDEVOBJ_vRelease(ppdev);
     return Ret;
 }
 
@@ -229,8 +210,7 @@ NtGdiSwapBuffers(
     PDC pdc;
     PPDEVOBJ ppdev;
     HWND hWnd;
-    PWNDOBJ pWndObj;
-    SURFOBJ *pso = NULL;
+    PWNDOBJ pWndObj = NULL;
     BOOL Ret = FALSE;
 
     pdc = DC_LockDc(hdc);
@@ -239,43 +219,33 @@ NtGdiSwapBuffers(
         EngSetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
+    ppdev = pdc->ppdev;
+    PDEVOBJ_vReference(ppdev);
+    DC_UnlockDc(pdc);
 
     UserEnterExclusive();
     hWnd = UserGethWnd(hdc, &pWndObj);
-    UserLeave();
-
-    if (!hWnd)
+    if (hWnd == NULL)
     {
         EngSetLastError(ERROR_INVALID_WINDOW_STYLE);
-        goto Exit;
     }
-
-    ppdev = pdc->ppdev;
-
-    /*
-        WndObj is needed so exit on NULL pointer.
-    */
-    if (pWndObj)
-        pso = pWndObj->psoOwner;
-    else
+    else if (pWndObj == NULL)
     {
         EngSetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        goto Exit;
     }
-
-    if (ppdev->flFlags & PDEV_META_DEVICE)
+    else if (ppdev->flFlags & PDEV_META_DEVICE)
     {
         UNIMPLEMENTED;
-        goto Exit;
     }
-
-    if (ppdev->DriverFunctions.SwapBuffers)
+    else if (ppdev->DriverFunctions.SwapBuffers)
     {
-        Ret = ppdev->DriverFunctions.SwapBuffers(pso, pWndObj);
+        EngAcquireSemaphore(ppdev->hsemDevLock);
+        Ret = ppdev->DriverFunctions.SwapBuffers(pWndObj->psoOwner, pWndObj);
+        EngReleaseSemaphore(ppdev->hsemDevLock);
     }
 
-Exit:
-    DC_UnlockDc(pdc);
+    UserLeave();
+    PDEVOBJ_vRelease(ppdev);
     return Ret;
 }
 
