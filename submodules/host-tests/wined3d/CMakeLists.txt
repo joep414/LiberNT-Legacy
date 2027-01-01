@@ -13,6 +13,11 @@ host_c_test(NAME wined3d.ddraw_scene SOURCE t_ddraw_scene.c COMPONENT ddraw DEFI
 host_c_test(NAME wined3d.ddraw_palette SOURCE t_ddraw_palette.c COMPONENT ddraw DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.ddraw_display_mode SOURCE t_ddraw_display_mode.c COMPONENT ddraw DEFINES ${RuntimeDefines}
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/utils.c)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ddraw_surface_create.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/surface.c
+    FUNCTIONS is_render_target wined3d_resource_desc_from_ddraw ddraw_surface_sysmem_pitch ddraw_texture_init)
+host_c_test(NAME wined3d.ddraw_surface_create SOURCE t_ddraw_surface_create.c COMPONENT ddraw DEFINES ${RuntimeDefines}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ddraw_surface_create.h ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/utils.c
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME wined3d.output_mode SOURCE t_output_mode.c COMPONENT d3dwine DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.patch SOURCE t_patch.c COMPONENT d3dwine DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.xddm_stream SOURCE t_xddm_stream.c COMPONENT d3dwine DEFINES ${RuntimeDefines})

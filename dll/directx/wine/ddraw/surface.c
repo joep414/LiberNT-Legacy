@@ -6977,9 +6977,19 @@ static HRESULT ddraw_texture_init(struct ddraw_texture *texture, struct ddraw *d
                 return hr;
 
             wined3d_desc.bind_flags &= ~WINED3D_BIND_SHADER_RESOURCE;
-            if (FAILED(hr = wined3d_texture_create(wined3d_device, &wined3d_desc,
+            hr = wined3d_texture_create(wined3d_device, &wined3d_desc,
                     layers, levels, WINED3D_TEXTURE_CREATE_GET_DC_LENIENT, NULL,
-                    texture, &ddraw_texture_wined3d_parent_ops, &wined3d_texture)))
+                    texture, &ddraw_texture_wined3d_parent_ops, &wined3d_texture);
+            if (hr == WINED3DERR_INVALIDCALL && (wined3d_desc.bind_flags & WINED3D_BIND_RENDER_TARGET)
+                    && !(desc->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))
+            {
+                /* The display can use a format that the driver doesn't render to, e.g. a palette. */
+                wined3d_desc.bind_flags &= ~WINED3D_BIND_RENDER_TARGET;
+                hr = wined3d_texture_create(wined3d_device, &wined3d_desc,
+                        layers, levels, WINED3D_TEXTURE_CREATE_GET_DC_LENIENT, NULL,
+                        texture, &ddraw_texture_wined3d_parent_ops, &wined3d_texture);
+            }
+            if (FAILED(hr))
                 return hr;
         }
     }

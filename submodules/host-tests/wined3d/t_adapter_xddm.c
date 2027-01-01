@@ -1422,6 +1422,10 @@ static void test_sizes(void)
     HOST_CHECK(create(WINED3DFMT_B5G6R5_UNORM, sample, 0, 256, 32, 1, &texture) == WINED3D_OK);
     HOST_CHECK(create(WINED3DFMT_B5G6R5_UNORM, sample, 0, 256, 16, 1, &texture) == WINED3DERR_INVALIDCALL);
     HOST_CHECK(create(WINED3DFMT_B5G6R5_UNORM, sample, 0, 256, 1024, 1, &texture) == WINED3DERR_INVALIDCALL);
+    HOST_CHECK(create(WINED3DFMT_P8_UINT, WINED3D_BIND_RENDER_TARGET, 0, 640, 480, 1, &texture) == WINED3DERR_INVALIDCALL);
+    Accounting = 0;
+    HOST_CHECK(create(WINED3DFMT_P8_UINT, 0, 0, 640, 480, 1, &texture) == WINED3D_OK);
+    Accounting = WINED3DUSAGE_VIDMEM_ACCOUNTING;
     finish();
 }
 
