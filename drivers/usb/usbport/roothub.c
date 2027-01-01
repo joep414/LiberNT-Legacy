@@ -12,9 +12,14 @@
 #define USBPORT_ROOT_HUB_CONFIGURATION 0x23
 #define USBPORT_ROOT_HUB_INTERVAL      0x0A
 
-/* Milliseconds after which the ports of the controller, and those of its companions as well, have power */
+/* Milliseconds after which the ports of the controller have power */
 #define USBPORT_OWN_POWER_TIME 10
-#define USBPORT_ALL_POWER_TIME 100
+
+/*
+ * Milliseconds after which the ports of the companions have power as well, and a device can be reset. USB 2.0, 7.1.7.3:
+ * a device has 100 ms to attach, and its connection has to be stable for 100 ms more.
+ */
+#define USBPORT_ALL_POWER_TIME 200
 
 static
 VOID

@@ -799,7 +799,8 @@ static VOID TestChirp(VOID)
                     Mode == 2 ? "SetPower1 SetPower2 SetPower3 wait wait Chirp1 Chirp2 Chirp3 " :
                     Mode == 3 ? "SetPower1 SetPower2 SetPower3 wait c1:SetPower1 c1:SetPower2 c2:SetPower1 c2:SetPower2 wait " :
                     "SetPower1 SetPower2 SetPower3 wait c1:SetPower1 c1:SetPower2 c2:SetPower1 c2:SetPower2 wait Chirp1 Chirp2 Chirp3 ", "chirp");
-        HOST_CHECK_MSG(WaitedTime >= 110 * 10000 && !References && !PoolBlocks, "chirp: %d references, %d blocks", (int)References, (int)PoolBlocks);
+        HOST_CHECK_MSG(LastWait >= 200 * 10000 && WaitedTime >= 210 * 10000, "chirp: a port is reset %lld ms after its power", (long long)LastWait / 10000);
+        HOST_CHECK_MSG(!References && !PoolBlocks, "chirp: %d references, %d blocks", (int)References, (int)PoolBlocks);
         HOST_CHECK_MSG(!Unlocked, "chirp: %u calls for a port without the locks of the root hub", (unsigned)Unlocked);
     }
 }
