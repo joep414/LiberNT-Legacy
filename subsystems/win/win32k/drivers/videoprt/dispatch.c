@@ -1250,6 +1250,51 @@ VideoPortInitWin32kCallbacks(
 
 static
 NTSTATUS
+VpGetWin32kAgpServices(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_writes_bytes_(BufferLength) PWIN32K_AGP_SERVICES Services,
+    _In_ ULONG BufferLength,
+    _Out_ PULONG_PTR Information)
+{
+    PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    VIDEO_PORT_AGP_INTERFACE Interface;
+    NTSTATUS Status;
+
+    *Information = 0;
+    if (BufferLength < sizeof(*Services))
+        return STATUS_BUFFER_TOO_SMALL;
+
+    RtlZeroMemory(&Interface, sizeof(Interface));
+    Interface.Size = sizeof(Interface);
+    Interface.Version = VIDEO_PORT_AGP_INTERFACE_VERSION_1;
+
+    KeWaitForMutexObject(&DeviceExtension->DeviceLock, Executive, KernelMode, FALSE, NULL);
+    if (DeviceExtension->Common.Fdo && VpGetAdapterState(DeviceExtension) == VpAdapterStarted)
+        Status = IntAgpGetInterface(&DeviceExtension->MiniPortDeviceExtension, (PINTERFACE)&Interface);
+    else
+        Status = STATUS_DEVICE_NOT_READY;
+    KeReleaseMutex(&DeviceExtension->DeviceLock, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Services->Context = Interface.Context;
+    Services->Reference = Interface.InterfaceReference;
+    Services->Dereference = Interface.InterfaceDereference;
+    Services->Agp.AgpReservePhysical = Interface.AgpReservePhysical;
+    Services->Agp.AgpReleasePhysical = Interface.AgpReleasePhysical;
+    Services->Agp.AgpCommitPhysical = Interface.AgpCommitPhysical;
+    Services->Agp.AgpFreePhysical = Interface.AgpFreePhysical;
+    Services->Agp.AgpReserveVirtual = Interface.AgpReserveVirtual;
+    Services->Agp.AgpReleaseVirtual = Interface.AgpReleaseVirtual;
+    Services->Agp.AgpCommitVirtual = Interface.AgpCommitVirtual;
+    Services->Agp.AgpFreeVirtual = Interface.AgpFreeVirtual;
+    Services->Agp.AllocationLimit = Interface.AgpAllocationLimit;
+    *Information = sizeof(*Services);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 VideoPortForwardDeviceControl(
     IN PDEVICE_OBJECT DeviceObject,
     IN PIRP Irp)
@@ -1315,7 +1360,8 @@ VpIsWin32kRequest(
     return IoControlCode == IOCTL_VIDEO_ENUM_MONITOR_PDO ||
            IoControlCode == IOCTL_VIDEO_INIT_WIN32K_CALLBACKS ||
            IoControlCode == IOCTL_VIDEO_USE_DEVICE_IN_SESSION ||
-           IoControlCode == IOCTL_VIDEO_PREPARE_FOR_EARECOVERY;
+           IoControlCode == IOCTL_VIDEO_PREPARE_FOR_EARECOVERY ||
+           IoControlCode == IOCTL_VIDEO_GET_WIN32K_AGP_SERVICES;
 }
 
 /*
@@ -1451,6 +1497,14 @@ IntVideoPortDispatchDeviceControl(
                                                  Irp->AssociatedIrp.SystemBuffer,
                                                  IrpStack->Parameters.DeviceIoControl.InputBufferLength,
                                                  &Irp->IoStatus.Information);
+            break;
+
+        case IOCTL_VIDEO_GET_WIN32K_AGP_SERVICES:
+            INFO_(VIDEOPRT, "- IOCTL_VIDEO_GET_WIN32K_AGP_SERVICES\n");
+            Status = VpGetWin32kAgpServices(DeviceObject,
+                                            Irp->AssociatedIrp.SystemBuffer,
+                                            IrpStack->Parameters.DeviceIoControl.OutputBufferLength,
+                                            &Irp->IoStatus.Information);
             break;
 
         case IOCTL_VIDEO_PREPARE_FOR_EARECOVERY:

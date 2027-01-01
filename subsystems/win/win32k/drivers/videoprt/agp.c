@@ -202,6 +202,7 @@ IntAgpReservePhysical(
 
    DeviceExtension = VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension);
    AgpBusInterface = &DeviceExtension->AgpInterface;
+   *PhysicalContext = NULL;
 
    /* Translate memory caching type */
    if (Caching == VpNonCached)
@@ -243,6 +244,7 @@ IntAgpReservePhysical(
 
    /* Fill the rest of the AGP mapping */
    AgpMapping->NumberOfPages = Pages;
+   AgpMapping->CacheType = MemCachingType;
 
    *PhysicalContext = (PVOID)AgpMapping;
    return AgpMapping->PhysicalAddress;
@@ -256,80 +258,20 @@ IntAgpCommitVirtual(
    IN ULONG Pages,
    IN ULONG Offset)
 {
-   PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping;
-   PVOID BaseAddress = NULL;
-   PHYSICAL_ADDRESS PhysicalAddress;
-   NTSTATUS Status;
+   PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping = VirtualContext;
 
-   TRACE_(VIDEOPRT, "AgpCommitVirtual - VirtualContext: 0x%x Pages: %d, Offset: 0x%x\n",
+   TRACE_(VIDEOPRT, "AgpCommitVirtual - VirtualContext: 0x%p Pages: %lu, Offset: 0x%lx\n",
           VirtualContext, Pages, Offset);
 
-   VirtualMapping = (PVIDEO_PORT_AGP_VIRTUAL_MAPPING)VirtualContext;
-
-   /* I think the NT API provides no way of reserving a part of the address space
-    * and setting it up to map into a specified range of physical memory later.
-    * This means that we will have to release some of the reserved virtual memory
-    * and map the physical memory into it using MapViewOfSection.
-    *
-    * - blight (2004-12-21)
-    */
-
-   if (VirtualMapping->ProcessHandle == NULL)
+   if (Pages == 0 ||
+       Offset >= VirtualMapping->NumberOfPages ||
+       Pages > VirtualMapping->NumberOfPages - Offset)
    {
-      /* FIXME: not implemented */
-   }
-   else /* ProcessHandle != NULL */
-   {
-      /* Release some virtual memory */
-      SIZE_T Size = Pages * PAGE_SIZE;
-      ULONG OffsetInBytes = Offset * PAGE_SIZE;
-      BaseAddress = (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                       OffsetInBytes);
-      PhysicalAddress = VirtualMapping->AgpMapping->PhysicalAddress;
-      PhysicalAddress.QuadPart += OffsetInBytes;
-
-      Status = ZwFreeVirtualMemory(VirtualMapping->ProcessHandle,
-                                   &BaseAddress,
-                                   &Size, MEM_RELEASE);
-      if (!NT_SUCCESS(Status))
-      {
-         WARN_(VIDEOPRT, "Warning: ZwFreeVirtualMemory() failed: Status = 0x%x\n", Status);
-         return NULL;
-      }
-      ASSERT(Size == Pages * PAGE_SIZE);
-      ASSERT(BaseAddress == (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                               OffsetInBytes));
-
-      /* Map the physical memory into the released virtual memory area */
-      Status = IntVideoPortMapPhysicalMemory(VirtualMapping->ProcessHandle,
-                                             PhysicalAddress,
-                                             Size,
-                                             PAGE_READWRITE,
-                                             &BaseAddress);
-      if (!NT_SUCCESS(Status))
-      {
-         WARN_(VIDEOPRT, "Warning: IntVideoPortMapPhysicalMemory() failed: Status = 0x%x\n", Status);
-         /* Reserve the released virtual memory area again */
-         Status = ZwAllocateVirtualMemory(VirtualMapping->ProcessHandle,
-                                          &BaseAddress, 0, &Size, MEM_RESERVE,
-                                          PAGE_NOACCESS);
-         if (!NT_SUCCESS(Status))
-         {
-            WARN_(VIDEOPRT, "Warning: ZwAllocateVirtualMemory() failed: Status = 0x%x\n", Status);
-            /* FIXME: What to do now?? */
-            ASSERT(0);
-            return NULL;
-         }
-         ASSERT(Size == Pages * PAGE_SIZE);
-         ASSERT(BaseAddress == (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                               OffsetInBytes));
-         return NULL;
-      }
-      ASSERT(BaseAddress == (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                               OffsetInBytes));
+      WARN_(VIDEOPRT, "Range outside of the reservation of %lu pages\n", VirtualMapping->NumberOfPages);
+      return NULL;
    }
 
-   return BaseAddress;
+   return (PUCHAR)VirtualMapping->MappedAddress + ((SIZE_T)Offset << PAGE_SHIFT);
 }
 
 VOID NTAPI
@@ -339,51 +281,8 @@ IntAgpFreeVirtual(
    IN ULONG Pages,
    IN ULONG Offset)
 {
-   PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping;
-   PVOID BaseAddress = NULL;
-   NTSTATUS Status;
-
-   TRACE_(VIDEOPRT, "AgpFreeVirtual - VirtualContext: 0x%x Pages: %d, Offset: 0x%x\n",
+   TRACE_(VIDEOPRT, "AgpFreeVirtual - VirtualContext: 0x%p Pages: %lu, Offset: 0x%lx\n",
           VirtualContext, Pages, Offset);
-
-   VirtualMapping = (PVIDEO_PORT_AGP_VIRTUAL_MAPPING)VirtualContext;
-
-   if (VirtualMapping->ProcessHandle == NULL)
-   {
-      /* FIXME: not implemented */
-   }
-   else /* ProcessHandle != NULL */
-   {
-      /* Unmap the section view */
-      SIZE_T Size = Pages * PAGE_SIZE;
-      ULONG OffsetInBytes = Offset * PAGE_SIZE;
-      BaseAddress = (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                       OffsetInBytes);
-
-      Status = ZwUnmapViewOfSection(VirtualMapping->ProcessHandle, BaseAddress);
-      if (!NT_SUCCESS(Status))
-      {
-         WARN_(VIDEOPRT, "Warning: ZwUnmapViewOfSection() failed: Status = 0x%x\n", Status);
-         /* FIXME: What to do now?? */
-         ASSERT(0);
-         return;
-      }
-
-      /* And reserve the virtual memory area again */
-      Status = ZwAllocateVirtualMemory(VirtualMapping->ProcessHandle,
-                                       &BaseAddress, 0, &Size, MEM_RESERVE,
-                                       PAGE_NOACCESS);
-      if (!NT_SUCCESS(Status))
-      {
-         WARN_(VIDEOPRT, "Warning: ZwAllocateVirtualMemory() failed: Status = 0x%x\n", Status);
-         /* FIXME: What to do now?? */
-         ASSERT(0);
-         return;
-      }
-      ASSERT(Size == Pages * PAGE_SIZE);
-      ASSERT(BaseAddress == (PVOID)((ULONG_PTR)VirtualMapping->MappedAddress +
-                                               OffsetInBytes));
-   }
 }
 
 VOID NTAPI
@@ -391,32 +290,35 @@ IntAgpReleaseVirtual(
    IN PVOID HwDeviceExtension,
    IN PVOID VirtualContext)
 {
-   PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping;
+   PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping = VirtualContext;
+   HANDLE ProcessHandle;
    NTSTATUS Status;
 
-   TRACE_(VIDEOPRT, "AgpReleaseVirtual - VirtualContext: 0x%x\n", VirtualContext);
+   TRACE_(VIDEOPRT, "AgpReleaseVirtual - VirtualContext: 0x%p\n", VirtualContext);
 
-   VirtualMapping = (PVIDEO_PORT_AGP_VIRTUAL_MAPPING)VirtualContext;
-
-   /* Release the virtual memory */
-   if (VirtualMapping->ProcessHandle == NULL)
+   if (VirtualMapping->Process == NULL)
    {
-      /* FIXME: not implemented */
+      MmUnmapIoSpace(VirtualMapping->MappedAddress, (SIZE_T)VirtualMapping->NumberOfPages << PAGE_SHIFT);
    }
-   else /* ProcessHandle != NULL */
+   else
    {
-      /* Release the allocated virtual memory */
-      SIZE_T Size = VirtualMapping->AgpMapping->NumberOfPages * PAGE_SIZE;
-      Status = ZwFreeVirtualMemory(VirtualMapping->ProcessHandle,
-                                   &VirtualMapping->MappedAddress,
-                                   &Size, MEM_RELEASE);
-      if (!NT_SUCCESS(Status))
+      Status = ObOpenObjectByPointer(VirtualMapping->Process,
+                                     OBJ_KERNEL_HANDLE,
+                                     NULL,
+                                     PROCESS_ALL_ACCESS,
+                                     *PsProcessType,
+                                     KernelMode,
+                                     &ProcessHandle);
+      if (NT_SUCCESS(Status))
       {
-         WARN_(VIDEOPRT, "Warning: ZwFreeVirtualMemory() failed: Status = 0x%x\n", Status);
+         Status = ZwUnmapViewOfSection(ProcessHandle, VirtualMapping->MappedAddress);
+         ZwClose(ProcessHandle);
       }
+      if (!NT_SUCCESS(Status))
+         WARN_(VIDEOPRT, "The view at 0x%p was not unmapped (Status = 0x%x)\n", VirtualMapping->MappedAddress, Status);
+      ObDereferenceObject(VirtualMapping->Process);
    }
 
-   /* Free resources */
    ExFreePoolWithTag(VirtualMapping, TAG_VIDEO_PORT);
 }
 
@@ -427,56 +329,72 @@ IntAgpReserveVirtual(
    IN  PVOID PhysicalContext,
    OUT PVOID *VirtualContext)
 {
-   PVIDEO_PORT_AGP_MAPPING AgpMapping;
+   PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension = VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension);
+   PVIDEO_PORT_AGP_MAPPING AgpMapping = PhysicalContext;
    PVIDEO_PORT_AGP_VIRTUAL_MAPPING VirtualMapping;
-   PVOID MappedAddress;
+   ULONG Size = AgpMapping->NumberOfPages << PAGE_SHIFT;
    NTSTATUS Status;
 
-   TRACE_(VIDEOPRT, "AgpReserveVirtual - ProcessHandle: 0x%x PhysicalContext: 0x%x\n",
+   TRACE_(VIDEOPRT, "AgpReserveVirtual - ProcessHandle: 0x%p PhysicalContext: 0x%p\n",
           ProcessHandle, PhysicalContext);
 
-   AgpMapping = (PVIDEO_PORT_AGP_MAPPING)PhysicalContext;
+   *VirtualContext = NULL;
+   ASSERT((ULONG64)AgpMapping->NumberOfPages << PAGE_SHIFT == Size);
 
-   /* Allocate an AGP virtual mapping structure */
+   if (!(DeviceExtension->AgpInterface.Capabilities & AGP_CAPABILITIES_MAP_PHYSICAL))
+   {
+      WARN_(VIDEOPRT, "The chipset does not let the processor use the aperture\n");
+      return NULL;
+   }
+
    VirtualMapping = ExAllocatePoolWithTag(PagedPool,
                                           sizeof(VIDEO_PORT_AGP_VIRTUAL_MAPPING),
                                           TAG_VIDEO_PORT);
    if (VirtualMapping == NULL)
-   {
-      WARN_(VIDEOPRT, "Out of memory! Couldn't allocate AGP virtual mapping structure!\n");
       return NULL;
-   }
    RtlZeroMemory(VirtualMapping, sizeof(VIDEO_PORT_AGP_VIRTUAL_MAPPING));
+   VirtualMapping->NumberOfPages = AgpMapping->NumberOfPages;
 
-   /* Reserve a virtual memory area for the physical pages. */
    if (ProcessHandle == NULL)
    {
-      /* FIXME: What to do in this case? */
-      ExFreePoolWithTag(VirtualMapping, TAG_VIDEO_PORT);
-      return NULL;
+      VirtualMapping->MappedAddress = MmMapIoSpace(AgpMapping->PhysicalAddress, Size, AgpMapping->CacheType);
    }
-   else /* ProcessHandle != NULL */
+   else
    {
-      /* Reserve memory for usermode */
-      SIZE_T Size = AgpMapping->NumberOfPages * PAGE_SIZE;
-      MappedAddress = NULL;
-      Status = ZwAllocateVirtualMemory(ProcessHandle, &MappedAddress, 0, &Size,
-                                       MEM_RESERVE, PAGE_NOACCESS);
+      Status = ObReferenceObjectByHandle(ProcessHandle,
+                                         PROCESS_ALL_ACCESS,
+                                         *PsProcessType,
+                                         KernelMode,
+                                         (PVOID *)&VirtualMapping->Process,
+                                         NULL);
       if (!NT_SUCCESS(Status))
       {
-         ExFreePoolWithTag(VirtualMapping, TAG_VIDEO_PORT);
-         WARN_(VIDEOPRT, "ZwAllocateVirtualMemory() failed: Status = 0x%x\n", Status);
-         return NULL;
+         VirtualMapping->Process = NULL;
+      }
+      else
+      {
+         Status = IntVideoPortMapPhysicalMemory(ProcessHandle,
+                                                AgpMapping->PhysicalAddress,
+                                                Size,
+                                                PAGE_READWRITE |
+                                                (AgpMapping->CacheType == MmWriteCombined ? PAGE_WRITECOMBINE : PAGE_NOCACHE),
+                                                &VirtualMapping->MappedAddress);
+         if (!NT_SUCCESS(Status))
+            VirtualMapping->MappedAddress = NULL;
       }
    }
 
-   /* Fill the AGP virtual mapping */
-   VirtualMapping->AgpMapping = AgpMapping;
-   VirtualMapping->ProcessHandle = ProcessHandle;
-   VirtualMapping->MappedAddress = MappedAddress;
+   if (VirtualMapping->MappedAddress == NULL)
+   {
+      WARN_(VIDEOPRT, "%lu pages of the aperture could not be mapped\n", AgpMapping->NumberOfPages);
+      if (VirtualMapping->Process != NULL)
+         ObDereferenceObject(VirtualMapping->Process);
+      ExFreePoolWithTag(VirtualMapping, TAG_VIDEO_PORT);
+      return NULL;
+   }
 
-   *VirtualContext = (PVOID)VirtualMapping;
-   return MappedAddress;
+   *VirtualContext = VirtualMapping;
+   return VirtualMapping->MappedAddress;
 }
 
 
@@ -497,66 +415,105 @@ IntAgpSetRate(
 }
 
 
+static
+VOID NTAPI
+IntAgpInterfaceReference(
+   IN PVOID Context)
+{
+   PAGP_BUS_INTERFACE_STANDARD Bus = &VIDEO_PORT_GET_DEVICE_EXTENSION(Context)->AgpInterface;
+
+   ASSERT(Bus->Size != 0);
+   Bus->InterfaceReference(Bus->AgpContext);
+}
+
+static
+VOID NTAPI
+IntAgpInterfaceDereference(
+   IN PVOID Context)
+{
+   PAGP_BUS_INTERFACE_STANDARD Bus = &VIDEO_PORT_GET_DEVICE_EXTENSION(Context)->AgpInterface;
+
+   ASSERT(Bus->Size != 0);
+   Bus->InterfaceDereference(Bus->AgpContext);
+}
+
+VOID
+IntAgpReleaseInterface(
+   IN PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
+{
+   AGP_BUS_INTERFACE_STANDARD Bus = DeviceExtension->AgpInterface;
+
+   RtlZeroMemory(&DeviceExtension->AgpInterface, sizeof(DeviceExtension->AgpInterface));
+   if (Bus.Size != 0)
+      Bus.InterfaceDereference(Bus.AgpContext);
+}
+
+static
+NTSTATUS
+IntAgpQueryBusInterface(
+   IN PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
+{
+   static const struct { USHORT Version; USHORT Size; } Versions[] =
+   {
+      { AGP_BUS_INTERFACE_V2, AGP_BUS_INTERFACE_V2_SIZE },
+      { AGP_BUS_INTERFACE_V1, AGP_BUS_INTERFACE_V1_SIZE },
+   };
+   AGP_BUS_INTERFACE_STANDARD Bus;
+   IO_STATUS_BLOCK IoStatusBlock;
+   IO_STACK_LOCATION IoStack;
+   NTSTATUS Status = STATUS_NOT_SUPPORTED;
+   ULONG i;
+
+   if (DeviceExtension->AgpInterface.Size != 0)
+      return STATUS_SUCCESS;
+   if (DeviceExtension->NextDeviceObject == NULL)
+      return STATUS_UNSUCCESSFUL;
+
+   for (i = 0; i < RTL_NUMBER_OF(Versions); i++)
+   {
+      RtlZeroMemory(&Bus, sizeof(Bus));
+      Bus.Size = Versions[i].Size;
+      Bus.Version = Versions[i].Version;
+      RtlZeroMemory(&IoStack, sizeof(IoStack));
+      IoStack.Parameters.QueryInterface.Size = Bus.Size;
+      IoStack.Parameters.QueryInterface.Version = Bus.Version;
+      IoStack.Parameters.QueryInterface.Interface = (PINTERFACE)&Bus;
+      IoStack.Parameters.QueryInterface.InterfaceType = &GUID_AGP_BUS_INTERFACE_STANDARD;
+      Status = IopInitiatePnpIrp(DeviceExtension->NextDeviceObject, &IoStatusBlock, IRP_MN_QUERY_INTERFACE, &IoStack);
+      if (NT_SUCCESS(Status))
+      {
+         Bus.Size = Versions[i].Size;
+         DeviceExtension->AgpInterface = Bus;
+         INFO_(VIDEOPRT, "Got AGP bus interface version %u\n", Bus.Version);
+         return STATUS_SUCCESS;
+      }
+   }
+
+   WARN_(VIDEOPRT, "No AGP bus interface (Status 0x%x)\n", Status);
+   return Status;
+}
+
 NTSTATUS NTAPI
 IntAgpGetInterface(
    IN PVOID HwDeviceExtension,
    IN OUT PINTERFACE Interface)
 {
-   IO_STATUS_BLOCK IoStatusBlock;
-   IO_STACK_LOCATION IoStack;
+   PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension = VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension);
+   PVIDEO_PORT_AGP_INTERFACE_2 AgpInterface = (PVIDEO_PORT_AGP_INTERFACE_2)Interface;
    NTSTATUS Status;
-   PVIDEO_PORT_AGP_INTERFACE_2 AgpInterface;
-   PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension;
-   PAGP_BUS_INTERFACE_STANDARD AgpBusInterface;
 
-   DeviceExtension = VIDEO_PORT_GET_DEVICE_EXTENSION(HwDeviceExtension);
-   AgpBusInterface = &DeviceExtension->AgpInterface;
-   AgpInterface = (PVIDEO_PORT_AGP_INTERFACE_2)Interface;
+   ASSERT((Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_2 && Interface->Size >= sizeof(VIDEO_PORT_AGP_INTERFACE_2)) ||
+          (Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_1 && Interface->Size >= sizeof(VIDEO_PORT_AGP_INTERFACE)));
 
-   ASSERT(Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_2 ||
-          Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_1);
-   if (Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_2)
-   {
-       ASSERT(Interface->Size >= sizeof(VIDEO_PORT_AGP_INTERFACE_2));
-   }
-   else if (Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_1)
-   {
-       ASSERT(Interface->Size >= sizeof(VIDEO_PORT_AGP_INTERFACE));
-   }
+   Status = IntAgpQueryBusInterface(DeviceExtension);
+   if (!NT_SUCCESS(Status))
+      return Status;
+   if (Interface->Version >= VIDEO_PORT_AGP_INTERFACE_VERSION_2 && DeviceExtension->AgpInterface.SetRate == NULL)
+      return STATUS_NOT_SUPPORTED;
 
-   if (DeviceExtension->NextDeviceObject == NULL)
-   {
-      WARN_(VIDEOPRT, "DeviceExtension->NextDeviceObject is NULL!\n");
-      return STATUS_UNSUCCESSFUL;
-   }
-
-   /* Query the interface from the AGP bus driver */
-   if (DeviceExtension->AgpInterface.Size == 0)
-   {
-      AgpBusInterface->Size = sizeof(AGP_BUS_INTERFACE_STANDARD);
-      if (Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_1)
-         AgpBusInterface->Version = AGP_BUS_INTERFACE_V1;
-      else /* if (InterfaceVersion == VIDEO_PORT_AGP_INTERFACE_VERSION_2) */
-         AgpBusInterface->Version = AGP_BUS_INTERFACE_V2;
-      IoStack.Parameters.QueryInterface.Size = AgpBusInterface->Size;
-      IoStack.Parameters.QueryInterface.Version = AgpBusInterface->Version;
-      IoStack.Parameters.QueryInterface.Interface = (PINTERFACE)AgpBusInterface;
-      IoStack.Parameters.QueryInterface.InterfaceType =
-         &GUID_AGP_TARGET_BUS_INTERFACE_STANDARD;
-      Status = IopInitiatePnpIrp(DeviceExtension->NextDeviceObject,
-         &IoStatusBlock, IRP_MN_QUERY_INTERFACE, &IoStack);
-      if (!NT_SUCCESS(Status))
-      {
-         WARN_(VIDEOPRT, "IopInitiatePnpIrp() failed! (Status 0x%x)\n", Status);
-         return Status;
-      }
-      INFO_(VIDEOPRT, "Got AGP driver interface!\n");
-   }
-
-   /* FIXME: Not sure if we should wrap the reference/dereference functions */
-   AgpInterface->Context = AgpBusInterface->AgpContext;
-   AgpInterface->InterfaceReference = AgpBusInterface->InterfaceReference;
-   AgpInterface->InterfaceDereference = AgpBusInterface->InterfaceDereference;
+   AgpInterface->Context = HwDeviceExtension;
+   AgpInterface->InterfaceReference = IntAgpInterfaceReference;
+   AgpInterface->InterfaceDereference = IntAgpInterfaceDereference;
    AgpInterface->AgpReservePhysical = IntAgpReservePhysical;
    AgpInterface->AgpReleasePhysical = IntAgpReleasePhysical;
    AgpInterface->AgpCommitPhysical = IntAgpCommitPhysical;
@@ -565,12 +522,10 @@ IntAgpGetInterface(
    AgpInterface->AgpReleaseVirtual = IntAgpReleaseVirtual;
    AgpInterface->AgpCommitVirtual = IntAgpCommitVirtual;
    AgpInterface->AgpFreeVirtual = IntAgpFreeVirtual;
-   AgpInterface->AgpAllocationLimit = 0x1000000; /* FIXME: using 16 MB for now */
-
-   if (AgpInterface->Version >= VIDEO_PORT_AGP_INTERFACE_VERSION_2)
-   {
+   AgpInterface->AgpAllocationLimit = (ULONGLONG)SharedUserData->NumberOfPhysicalPages * PAGE_SIZE / 8;
+   if (Interface->Version >= VIDEO_PORT_AGP_INTERFACE_VERSION_2)
       AgpInterface->AgpSetRate = IntAgpSetRate;
-   }
 
+   IntAgpInterfaceReference(HwDeviceExtension);
    return STATUS_SUCCESS;
 }

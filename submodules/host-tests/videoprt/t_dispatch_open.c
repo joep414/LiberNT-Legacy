@@ -6,6 +6,7 @@
  */
 
 #include "subsystems/win/win32k/drivers/videoprt/dispatch.c"
+#include <libernt/win32kagp.h>
 #include <hostrt.h>
 
 PKPROCESS CsrProcess;
@@ -19,6 +20,7 @@ static ULONG Completed;
 static ULONG Initializations;
 static ULONG Enumerations;
 static LONG LockDepth;
+static NTSTATUS Open(const char *Name, BOOLEAN Fdo, VP_ADAPTER_STATE State);
 
 static VIDEO_PORT_DRIVER_EXTENSION Driver;
 static VIDEO_PORT_DEVICE_EXTENSION Adapter;
@@ -84,6 +86,81 @@ VP_STATUS NTAPI VideoPortEnumerateChildren(PVOID HwDeviceExtension, PVOID Reserv
 VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
 {
     Completed++;
+}
+
+static LONG AgpReferences;
+static NTSTATUS AgpStatus;
+
+static VOID NTAPI AgpReference(PVOID Context) { HOST_CHECK(Context == &Adapter.MiniPortDeviceExtension); AgpReferences++; }
+static VOID NTAPI AgpDereference(PVOID Context) { HOST_CHECK(Context == &Adapter.MiniPortDeviceExtension); AgpReferences--; }
+static VOID NTAPI AgpReleasePhysical(PVOID Context, PVOID Reservation) { HOST_CHECK(Context == Reservation); }
+
+NTSTATUS NTAPI IntAgpGetInterface(PVOID HwDeviceExtension, PINTERFACE Interface)
+{
+    PVIDEO_PORT_AGP_INTERFACE Agp = (PVIDEO_PORT_AGP_INTERFACE)Interface;
+
+    HOST_CHECK_MSG(LockDepth == 1, "the AGP interface is asked for with the device lock held");
+    HOST_CHECK(Interface->Version == VIDEO_PORT_AGP_INTERFACE_VERSION_1 && Interface->Size == sizeof(*Agp));
+    if (!NT_SUCCESS(AgpStatus))
+        return AgpStatus;
+    Agp->Context = HwDeviceExtension;
+    Agp->InterfaceReference = AgpReference;
+    Agp->InterfaceDereference = AgpDereference;
+    Agp->AgpReleasePhysical = AgpReleasePhysical;
+    Agp->AgpAllocationLimit = 0x123456789ull;
+    AgpReference(Agp->Context);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS AskAgp(KPROCESSOR_MODE Mode, PWIN32K_AGP_SERVICES Services, ULONG Length, PULONG_PTR Information)
+{
+    struct { IRP Irp; IO_STACK_LOCATION Stack[2]; } Request;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Irp.CurrentLocation = 1;
+    Request.Irp.StackCount = 1;
+    Request.Irp.Tail.Overlay.CurrentStackLocation = &Request.Stack[0];
+    Request.Irp.RequestorMode = Mode;
+    Request.Irp.AssociatedIrp.SystemBuffer = Services;
+    Request.Irp.IoStatus.Information = 99;
+    Request.Stack[0].MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    Request.Stack[0].Parameters.DeviceIoControl.IoControlCode = IOCTL_VIDEO_GET_WIN32K_AGP_SERVICES;
+    Request.Stack[0].Parameters.DeviceIoControl.OutputBufferLength = Length;
+    Status = IntVideoPortDispatchDeviceControl(&AdapterDevice, &Request.Irp);
+    HOST_CHECK(Request.Irp.IoStatus.Status == Status && LockDepth == 0);
+    *Information = Request.Irp.IoStatus.Information;
+    return Status;
+}
+
+static VOID TestAgpServices(VOID)
+{
+    WIN32K_AGP_SERVICES Services;
+    ULONG_PTR Information;
+
+    HOST_CHECK(Open("agp", TRUE, VpAdapterStarted) == STATUS_SUCCESS);
+    RtlFillMemory(&Services, sizeof(Services), 0xee);
+    HOST_CHECK_MSG(AskAgp(UserMode, &Services, sizeof(Services), &Information) == STATUS_ACCESS_DENIED,
+                   "a program does not get the AGP services");
+    HOST_CHECK(Information == 0 && AgpReferences == 0 && *(PUCHAR)&Services == 0xee);
+    HOST_CHECK_MSG(AskAgp(KernelMode, &Services, sizeof(Services) - 1, &Information) == STATUS_BUFFER_TOO_SMALL,
+                   "a short buffer is refused");
+    HOST_CHECK(Information == 0 && AgpReferences == 0 && *(PUCHAR)&Services == 0xee);
+    AgpStatus = STATUS_NOT_SUPPORTED;
+    HOST_CHECK_MSG(AskAgp(KernelMode, &Services, sizeof(Services), &Information) == STATUS_NOT_SUPPORTED,
+                   "a display without AGP has no services");
+    HOST_CHECK(Information == 0 && AgpReferences == 0);
+    AgpStatus = STATUS_SUCCESS;
+    HOST_CHECK_MSG(AskAgp(KernelMode, &Services, sizeof(Services), &Information) == STATUS_SUCCESS, "win32k gets the services");
+    HOST_CHECK(Information == sizeof(Services) && AgpReferences == 1);
+    HOST_CHECK(Services.Context == &Adapter.MiniPortDeviceExtension && Services.Reference == AgpReference &&
+               Services.Dereference == AgpDereference && Services.Agp.AgpReleasePhysical == AgpReleasePhysical &&
+               Services.Agp.AllocationLimit == 0x123456789ull);
+    Services.Dereference(Services.Context);
+    HOST_CHECK(AskAgp(KernelMode, &Services, sizeof(Services), &Information) == STATUS_SUCCESS && AgpReferences == 1);
+    VpSetAdapterState(&Adapter, VpAdapterRemoved);
+    HOST_CHECK_MSG(AskAgp(KernelMode, &Services, sizeof(Services), &Information) == STATUS_DEVICE_NOT_READY && AgpReferences == 1,
+                   "a removed adapter has no services");
 }
 
 static BOOLEAN NTAPI HwInitialize(PVOID HwDeviceExtension)
@@ -186,6 +263,8 @@ int main(void)
     HOST_CHECK_MSG(Adapter.DeviceOpened == 0, "a closed adapter counts %u opens", Adapter.DeviceOpened);
     Status = OpenAgain();
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Initializations == 2, "the first open after the last close initializes the adapter");
+
+    TestAgpServices();
 
     return HOST_CHECK_DONE();
 }

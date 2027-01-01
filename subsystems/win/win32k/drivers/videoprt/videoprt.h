@@ -28,6 +28,7 @@
 #include <miniport.h>
 #include <video.h>
 #include <ntagp.h>
+#include <libernt/win32kagp.h>
 #include <dderror.h>
 #include <windef.h>
 #include <wdmguid.h>
@@ -68,12 +69,13 @@ typedef struct _VIDEO_PORT_AGP_MAPPING
    ULONG NumberOfPages;
    PVOID MapHandle;
    PHYSICAL_ADDRESS PhysicalAddress;
+   MEMORY_CACHING_TYPE CacheType;
 } VIDEO_PORT_AGP_MAPPING, *PVIDEO_PORT_AGP_MAPPING;
 
 typedef struct _VIDEO_PORT_AGP_VIRTUAL_MAPPING
 {
-   PVIDEO_PORT_AGP_MAPPING AgpMapping;
-   HANDLE ProcessHandle;
+   ULONG NumberOfPages;
+   PEPROCESS Process;
    PVOID MappedAddress;
 } VIDEO_PORT_AGP_VIRTUAL_MAPPING, *PVIDEO_PORT_AGP_VIRTUAL_MAPPING;
 
@@ -230,6 +232,10 @@ NTSTATUS NTAPI
 IntAgpGetInterface(
    IN PVOID HwDeviceExtension,
    IN OUT PINTERFACE Interface);
+
+VOID
+IntAgpReleaseInterface(
+   IN PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension);
 
 /* child.c */
 

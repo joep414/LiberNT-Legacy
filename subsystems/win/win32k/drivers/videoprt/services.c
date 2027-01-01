@@ -113,6 +113,7 @@ VideoPortGetAgpServices(
       return FALSE;
    }
 
+   Interface.InterfaceDereference(Interface.Context);
    RtlCopyMemory(AgpServices, &Interface.AgpReservePhysical, sizeof(VIDEO_PORT_AGP_SERVICES));
    return TRUE;
 }

@@ -679,6 +679,7 @@ IntVideoPortDeleteUnstartedAdapter(
     ASSERT(IsListEmpty(&DeviceExtension->ChildDeviceList));
 
     IntVideoPortRemoveDeviceMapLink(DeviceExtension);
+    IntAgpReleaseInterface(DeviceExtension);
 
     if (DeviceExtension->AllocatedResources != NULL)
     {
