@@ -70,6 +70,10 @@ MmMapIoSpaceEx(
 
     ASSERT(Va != 0);
     ASSERT(BYTE_OFFSET(Va) == BYTE_OFFSET(PhysicalAddress.QuadPart));
+
+    if (CacheType == MiCacheWriteCombined)
+        MiArchPrepareWriteCombine((ULONG64)PhysicalAddress.QuadPart, NumberOfBytes);
+
     return (PVOID)(ULONG_PTR)Va;
 }
 

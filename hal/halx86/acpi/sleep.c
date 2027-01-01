@@ -436,13 +436,15 @@ HalpSleepMtrrsMatch(
 
 static
 VOID
-HalpSleepRestoreMtrrs(
+HalpSleepRestoreMemoryTypes(
     _In_ PHALP_SLEEP_PROCESSOR Save)
 {
+    BOOLEAN RestoreMtrrs = HalpSleepMtrr && !HalpSleepMtrrsMatch(Save);
+    BOOLEAN RestorePat = HalpSleepPat && __readmsr(MSR_PAGE_ATTRIBUTE_TABLE) != Save->Pat;
     ULONG_PTR Cr0, Cr4;
     ULONG Index;
 
-    if (!HalpSleepMtrr || HalpSleepMtrrsMatch(Save))
+    if (!RestoreMtrrs && !RestorePat)
         return;
 
     Cr4 = __readcr4();
@@ -453,15 +455,20 @@ HalpSleepRestoreMtrrs(
     __wbinvd();
     __writecr3(__readcr3());
 
-    __writemsr(MSR_MTRR_DEF_TYPE, Save->MtrrDefType & ~0xC00ULL);
-    if (HalpSleepFixedMtrrs)
+    if (RestoreMtrrs)
     {
-        for (Index = 0; Index < MTRR_FIXED_COUNT; Index++)
-            __writemsr(HalpFixedMtrrMsrs[Index], Save->MtrrFixed[Index]);
+        __writemsr(MSR_MTRR_DEF_TYPE, Save->MtrrDefType & ~0xC00ULL);
+        if (HalpSleepFixedMtrrs)
+        {
+            for (Index = 0; Index < MTRR_FIXED_COUNT; Index++)
+                __writemsr(HalpFixedMtrrMsrs[Index], Save->MtrrFixed[Index]);
+        }
+        for (Index = 0; Index < 2 * HalpSleepVariableMtrrs; Index++)
+            __writemsr(MSR_MTRR_PHYS_BASE0 + Index, Save->MtrrVariable[Index]);
+        __writemsr(MSR_MTRR_DEF_TYPE, Save->MtrrDefType);
     }
-    for (Index = 0; Index < 2 * HalpSleepVariableMtrrs; Index++)
-        __writemsr(MSR_MTRR_PHYS_BASE0 + Index, Save->MtrrVariable[Index]);
-    __writemsr(MSR_MTRR_DEF_TYPE, Save->MtrrDefType);
+    if (RestorePat)
+        __writemsr(MSR_PAGE_ATTRIBUTE_TABLE, Save->Pat);
 
     __wbinvd();
     __writecr3(__readcr3());
@@ -519,9 +526,7 @@ HalpSleepRestoreProcessor(
 #ifdef _M_AMD64
     __writemsr(MSR_EFER, Save->Efer);
 #endif
-    HalpSleepRestoreMtrrs(Save);
-    if (HalpSleepPat)
-        __writemsr(MSR_PAGE_ATTRIBUTE_TABLE, Save->Pat);
+    HalpSleepRestoreMemoryTypes(Save);
 #ifdef _M_AMD64
     __writemsr(MSR_STAR, Special->MsrStar);
     __writemsr(MSR_LSTAR, Special->MsrLStar);

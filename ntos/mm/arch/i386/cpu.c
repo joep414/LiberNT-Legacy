@@ -24,6 +24,14 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return MiSetDirectFrameCache(Frame, Count, Flags);
 }
 
+VOID
+MiArchPrepareWriteCombine(
+    _In_ ULONG64 PhysicalAddress,
+    _In_ ULONG64 Bytes)
+{
+    KiSetWriteCombineRange(PhysicalAddress, Bytes);
+}
+
 ULONG64
 MiArchBootFrameAlias(ULONG Frame)
 {

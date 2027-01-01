@@ -84,6 +84,17 @@ foreach(Arch i386 amd64)
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES TEST_CODE="${Arch}_invalidate_code.h"
         SOURCES ${CMAKE_CURRENT_BINARY_DIR}/${Arch}_invalidate_code.h)
 endforeach()
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_memory_type_state.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/i386/ke.h
+    BLOCKS "typedef struct _KI_MEMORY_TYPE_CHANGE" "} KI_MEMORY_TYPE_CHANGE, *PKI_MEMORY_TYPE_CHANGE;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_memory_type_change.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/mtrr.c
+    FUNCTIONS KiBeginMemoryTypeChange KiEndMemoryTypeChange)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i386_pat_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/i386/patpge.c
+    FUNCTIONS KiLoadPageAttributeTable KiInitializePAT)
+host_c_test(NAME ke.i386_pat SOURCE t_i386_pat.c COMPONENT ntoskrnl INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/i386_memory_type_state.h ${CMAKE_CURRENT_BINARY_DIR}/i386_memory_type_change.h
+            ${CMAKE_CURRENT_BINARY_DIR}/i386_pat_code.h)
+host_c_test(NAME ke.i386_mtrr_write_combine SOURCE t_i386_mtrr_write_combine.c COMPONENT ntoskrnl
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/i386_memory_type_state.h)
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)

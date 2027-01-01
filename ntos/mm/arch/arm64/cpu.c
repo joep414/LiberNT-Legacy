@@ -63,6 +63,15 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return MiSetDirectFrameCache(Frame, Count, Flags);
 }
 
+VOID
+MiArchPrepareWriteCombine(
+    _In_ ULONG64 PhysicalAddress,
+    _In_ ULONG64 Bytes)
+{
+    UNREFERENCED_PARAMETER(PhysicalAddress);
+    UNREFERENCED_PARAMETER(Bytes);
+}
+
 ULONG64
 MiArchBootFrameAlias(ULONG Frame)
 {

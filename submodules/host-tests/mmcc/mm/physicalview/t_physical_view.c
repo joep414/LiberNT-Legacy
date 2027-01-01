@@ -12,10 +12,17 @@
 #define RAM 0x1000ULL
 
 static ULONG Flags, Maps;
-static ULONG64 FirstMapped;
+static ULONG64 FirstMapped, CombinedBase, CombinedBytes;
 
 static PHYSICAL_MEMORY_DESCRIPTOR Memory = { .NumberOfRuns = 1, .NumberOfPages = 0x1000, .Run = { { 0, 0x1000 } } };
 PPHYSICAL_MEMORY_DESCRIPTOR MmPhysicalMemoryBlock = &Memory;
+
+VOID
+MiArchPrepareWriteCombine(ULONG64 PhysicalAddress, ULONG64 Bytes)
+{
+    CombinedBase = PhysicalAddress;
+    CombinedBytes = Bytes;
+}
 
 NTSTATUS
 MiMapFramesUser(PMI_ADDRESS_SPACE Space, const MI_FRAME_NUMBER *Frames, ULONG PageCount, ULONG Protection, ULONG LeafFlags,
@@ -41,11 +48,17 @@ Check(const char *Case, ULONG64 Physical, ULONG Protect, ULONG Expected)
 
     Offset.QuadPart = Physical;
     Maps = 0;
+    CombinedBase = CombinedBytes = 0;
     Flags = ~0u;
     Status = MiMapPhysicalView(&Space, &Base, &Offset, &Size, 0, Protect);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Maps == 1 && Base == (PVOID)0x10000, "%s: 0x%08X", Case, Status);
     HOST_CHECK_MSG(FirstMapped == Physical >> PAGE_SHIFT, "%s: maps frame %#llx", Case, (unsigned long long)FirstMapped);
     HOST_CHECK_MSG(Flags == Expected, "%s: %#x, not %#x", Case, Flags, Expected);
+    if (Expected == MI_LEAF_WRITECOMBINE && Physical == DEVICE_MEMORY)
+        HOST_CHECK_MSG(CombinedBase == Physical && CombinedBytes == 2 * PAGE_SIZE, "%s: prepared %#llx bytes at %#llx", Case,
+                       (unsigned long long)CombinedBytes, (unsigned long long)CombinedBase);
+    else
+        HOST_CHECK_MSG(CombinedBytes == 0, "%s: prepared for write combining", Case);
 }
 
 int

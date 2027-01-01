@@ -2192,6 +2192,9 @@ MiMapPhysicalView(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    if (LeafFlags == MI_LEAF_WRITECOMBINE && !MiFrameIsRam(FirstFrame))
+        MiArchPrepareWriteCombine(FirstFrame << PAGE_SHIFT, Size);
+
     *BaseAddress = (PVOID)(ULONG_PTR)Base;
     *ViewSize = (SIZE_T)Size;
 

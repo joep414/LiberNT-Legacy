@@ -637,11 +637,36 @@ KiInitializePAT(
 );
 
 CODE_SEG("INIT")
+ULONG
+NTAPI
+KiGetCpuVendor(VOID);
+
+CODE_SEG("INIT")
 VOID
 NTAPI
 KiInitializeMTRR(
     IN BOOLEAN FinalCpu
 );
+
+typedef struct _KI_MEMORY_TYPE_CHANGE
+{
+    ULONG_PTR Cr0;
+    ULONG_PTR Cr4;
+    BOOLEAN Interrupts;
+} KI_MEMORY_TYPE_CHANGE, *PKI_MEMORY_TYPE_CHANGE;
+
+VOID
+KiBeginMemoryTypeChange(
+    _Out_ PKI_MEMORY_TYPE_CHANGE Change);
+
+VOID
+KiEndMemoryTypeChange(
+    _In_ PKI_MEMORY_TYPE_CHANGE Change);
+
+VOID
+KiSetWriteCombineRange(
+    _In_ ULONG64 PhysicalAddress,
+    _In_ ULONG64 NumberOfBytes);
 
 CODE_SEG("INIT")
 VOID

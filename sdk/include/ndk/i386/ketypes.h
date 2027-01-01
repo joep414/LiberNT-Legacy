@@ -235,6 +235,17 @@ typedef enum
 #define CR4_XMMEXCPT            0x400
 
 //
+// Page Attribute Table
+//
+#define MSR_PAT                 0x0277
+#define PAT_UC                  0ULL
+#define PAT_WC                  1ULL
+#define PAT_WT                  4ULL
+#define PAT_WP                  5ULL
+#define PAT_WB                  6ULL
+#define PAT_UCM                 7ULL
+
+//
 // EFlags
 //
 #define EFLAGS_CF               0x01L

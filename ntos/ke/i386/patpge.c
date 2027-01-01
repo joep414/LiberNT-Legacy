@@ -41,12 +41,31 @@ Ki386EnableGlobalPage(IN ULONG_PTR Context)
 }
 
 CODE_SEG("INIT")
+static
+ULONG_PTR
+NTAPI
+KiLoadPageAttributeTable(
+    _In_ ULONG_PTR Context)
+{
+    KI_MEMORY_TYPE_CHANGE Change;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    KiBeginMemoryTypeChange(&Change);
+    __writemsr(MSR_PAT,
+               (PAT_WB << 0) | (PAT_WC << 8) | (PAT_UCM << 16) | (PAT_UC << 24) |
+               (PAT_WB << 32) | (PAT_WC << 40) | (PAT_UCM << 48) | (PAT_UC << 56));
+    KiEndMemoryTypeChange(&Change);
+    return 0;
+}
+
+CODE_SEG("INIT")
 VOID
 NTAPI
 KiInitializePAT(VOID)
 {
-    /* FIXME: Support this */
-    DPRINT("PAT support detected but not yet taken advantage of\n");
+    KeIpiGenericCall(KiLoadPageAttributeTable, 0);
+    DPRINT1("Page attribute table: %I64x\n", __readmsr(MSR_PAT));
 }
 
 CODE_SEG("INIT")
