@@ -296,8 +296,9 @@ IopSetDriverDatabaseString(
     return IopSetDriverDatabaseValue(Key, ValueName, REG_SZ, (PVOID)Value, ((ULONG)wcslen(Value) + 1) * sizeof(WCHAR));
 }
 
+/* TRUE when all of it was copied */
 static
-VOID
+BOOLEAN
 IopCopyRegistryTree(
     _In_ HANDLE Source,
     _In_ HANDLE Destination,
@@ -307,6 +308,7 @@ IopCopyRegistryTree(
     PKEY_BASIC_INFORMATION KeyInformation;
     UNICODE_STRING Name;
     HANDLE SourceChild, DestinationChild;
+    BOOLEAN Complete = TRUE;
     ULONG Index, Length;
     NTSTATUS Status;
 
@@ -314,52 +316,65 @@ IopCopyRegistryTree(
     {
         Status = ZwEnumerateValueKey(Source, Index, KeyValueFullInformation, NULL, 0, &Length);
         if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_BUFFER_TOO_SMALL)
+        {
+            Complete &= Status == STATUS_NO_MORE_ENTRIES;
             break;
+        }
         ValueInformation = ExAllocatePool(PagedPool, Length);
         if (!ValueInformation)
-            break;
-        if (NT_SUCCESS(ZwEnumerateValueKey(Source, Index, KeyValueFullInformation, ValueInformation, Length, &Length)))
+            return FALSE;
+        Status = ZwEnumerateValueKey(Source, Index, KeyValueFullInformation, ValueInformation, Length, &Length);
+        if (NT_SUCCESS(Status))
         {
             Name.Buffer = ValueInformation->Name;
             Name.Length = Name.MaximumLength = (USHORT)ValueInformation->NameLength;
-            ZwSetValueKey(Destination,
-                          &Name,
-                          0,
-                          ValueInformation->Type,
-                          (PUCHAR)ValueInformation + ValueInformation->DataOffset,
-                          ValueInformation->DataLength);
+            Status = ZwSetValueKey(Destination,
+                                   &Name,
+                                   0,
+                                   ValueInformation->Type,
+                                   (PUCHAR)ValueInformation + ValueInformation->DataOffset,
+                                   ValueInformation->DataLength);
         }
+        Complete &= NT_SUCCESS(Status);
         ExFreePool(ValueInformation);
     }
 
     if (Depth >= 16)
-        return;
+        return FALSE;
 
     for (Index = 0; ; Index++)
     {
         Status = ZwEnumerateKey(Source, Index, KeyBasicInformation, NULL, 0, &Length);
         if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_BUFFER_TOO_SMALL)
+        {
+            Complete &= Status == STATUS_NO_MORE_ENTRIES;
             break;
+        }
         KeyInformation = ExAllocatePool(PagedPool, Length);
         if (!KeyInformation)
-            break;
-        if (NT_SUCCESS(ZwEnumerateKey(Source, Index, KeyBasicInformation, KeyInformation, Length, &Length)))
+            return FALSE;
+        Status = ZwEnumerateKey(Source, Index, KeyBasicInformation, KeyInformation, Length, &Length);
+        if (NT_SUCCESS(Status))
         {
             Name.Buffer = KeyInformation->Name;
             Name.Length = Name.MaximumLength = (USHORT)KeyInformation->NameLength;
-            if (NT_SUCCESS(IopOpenRegistryKeyEx(&SourceChild, Source, &Name, KEY_READ)))
+            Status = IopOpenRegistryKeyEx(&SourceChild, Source, &Name, KEY_READ);
+            if (NT_SUCCESS(Status))
             {
-                if (NT_SUCCESS(IopCreateRegistryKeyEx(&DestinationChild, Destination, &Name,
-                                                      KEY_ALL_ACCESS, REG_OPTION_NON_VOLATILE, NULL)))
+                Status = IopCreateRegistryKeyEx(&DestinationChild, Destination, &Name,
+                                                KEY_ALL_ACCESS, REG_OPTION_NON_VOLATILE, NULL);
+                if (NT_SUCCESS(Status))
                 {
-                    IopCopyRegistryTree(SourceChild, DestinationChild, Depth + 1);
+                    Complete &= IopCopyRegistryTree(SourceChild, DestinationChild, Depth + 1);
                     ZwClose(DestinationChild);
                 }
                 ZwClose(SourceChild);
             }
         }
+        Complete &= NT_SUCCESS(Status);
         ExFreePool(KeyInformation);
     }
+    return Complete;
 }
 
 static
@@ -702,7 +717,7 @@ IopApplyDriverDatabaseDriverKey(
 
     if (NT_SUCCESS(IopOpenRegistryKeyEx(&Source, Configuration, &DriverU, KEY_READ)))
     {
-        IopCopyRegistryTree(Source, DriverKey, 0);
+        Complete &= IopCopyRegistryTree(Source, DriverKey, 0);
         ZwClose(Source);
     }
 
@@ -875,6 +890,59 @@ IopApplyDriverDatabaseFilters(
     if (LowerLevels)
         ExFreePool(LowerLevels);
     ZwClose(Filters);
+}
+
+/* The driver database keeps the filters among the device's parameters, the PnP manager reads them from the device's own key.
+ * TRUE when that key holds all of them */
+static
+BOOLEAN
+IopApplyDriverDatabaseParameters(
+    _In_ HANDLE InstanceKey,
+    _In_ HANDLE Configuration)
+{
+    static const PCWSTR Names[] = { L"LowerFilters", L"UpperFilters" };
+    UNICODE_STRING DeviceU = RTL_CONSTANT_STRING(L"Device");
+    UNICODE_STRING ParametersU = RTL_CONSTANT_STRING(L"Device Parameters");
+    PKEY_VALUE_FULL_INFORMATION Value;
+    HANDLE Source, Parameters;
+    BOOLEAN Complete;
+    NTSTATUS Status;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Configuration != NULL);
+
+    Status = IopOpenRegistryKeyEx(&Source, Configuration, &DeviceU, KEY_READ);
+    if (!NT_SUCCESS(Status))
+        return Status == STATUS_OBJECT_NAME_NOT_FOUND;
+
+    Status = IopCreateRegistryKeyEx(&Parameters, InstanceKey, &ParametersU, KEY_ALL_ACCESS, REG_OPTION_NON_VOLATILE, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(Source);
+        return FALSE;
+    }
+    Complete = IopCopyRegistryTree(Source, Parameters, 0);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); Index++)
+    {
+        Status = IopGetRegistryValue(Source, (PWSTR)Names[Index], &Value);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            continue;
+        if (NT_SUCCESS(Status))
+        {
+            Status = IopSetDriverDatabaseValue(InstanceKey, Names[Index], Value->Type,
+                                               (PUCHAR)Value + Value->DataOffset, Value->DataLength);
+            ExFreePool(Value);
+        }
+        Complete &= NT_SUCCESS(Status);
+        Complete &= IopDeleteDriverDatabaseValue(Parameters, Names[Index]);
+    }
+
+    ZwClose(Parameters);
+    ZwClose(Source);
+    return Complete;
 }
 
 static
@@ -1568,13 +1636,10 @@ IopApplyDriverDatabaseMatch(
     _Inout_ PBOOLEAN Replace,
     _Out_ PBOOLEAN Settled)
 {
-    UNICODE_STRING DeviceU = RTL_CONSTANT_STRING(L"Device");
     UNICODE_STRING StringsU = RTL_CONSTANT_STRING(L"Strings");
-    UNICODE_STRING ParametersU = RTL_CONSTANT_STRING(L"Device Parameters");
     PIOP_DRIVER_DATABASE_CONFIGURATION Config;
     PKEY_VALUE_FULL_INFORMATION ConfigFlags;
     HANDLE Package = NULL, Descriptor = NULL, Configuration = NULL, Strings = NULL;
-    HANDLE Source, Destination;
     UNICODE_STRING GuidString;
     ULONG Index, Flags = 0;
     BOOLEAN Applied = FALSE, Complete = TRUE, Certain = TRUE, FinishSerial, IdsChanged = *Replace;
@@ -1683,16 +1748,7 @@ IopApplyDriverDatabaseMatch(
     else if (IopIsDriverDatabaseValueMissing(InstanceKey, L"ConfigFlags"))
         IopSetDriverDatabaseValue(InstanceKey, L"ConfigFlags", REG_DWORD, &Flags, sizeof(Flags));
 
-    if (NT_SUCCESS(IopOpenRegistryKeyEx(&Source, Configuration, &DeviceU, KEY_READ)))
-    {
-        if (NT_SUCCESS(IopCreateRegistryKeyEx(&Destination, InstanceKey, &ParametersU,
-                                              KEY_ALL_ACCESS, REG_OPTION_NON_VOLATILE, NULL)))
-        {
-            IopCopyRegistryTree(Source, Destination, 0);
-            ZwClose(Destination);
-        }
-        ZwClose(Source);
-    }
+    Complete &= IopApplyDriverDatabaseParameters(InstanceKey, Configuration);
     IopApplyDriverDatabaseSecurity(InstanceKey, Configuration);
 
     IopApplyDriverDatabaseFilters(InstanceKey, Configuration);

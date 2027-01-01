@@ -16,6 +16,7 @@
 #define CLASS_ONE  L"{4d36e97d-e325-11ce-bfc1-08002be10318}"
 #define INSTANCE   L"Instance"
 #define DRIVER_KEY CLASS_ONE L"\\0007"
+#define PARAMETERS INSTANCE L"\\Device Parameters"
 
 typedef struct _VALUE
 {
@@ -47,6 +48,9 @@ typedef struct _CASE
 
 #define IDS(s) s, sizeof(s)
 
+static const WCHAR UpperFilters[] = L"above\0top\0";
+static const WCHAR LowerFilters[] = L"below\0";
+
 static const CASE Cases[] =
 {
     { "an unknown ID in front",           IDS(L"NEW\0ONE\0"),  L"one.inf",  L"Section1", NULL,  TRUE,  3, L"first",  0 },
@@ -71,11 +75,13 @@ static const CASE Cases[] =
     { "still no driver",                  IDS(L"NEW\0"),       NULL,        NULL,        NULL,  FALSE, 3, NULL,      0 },
     { "a damaged database entry",         IDS(L"FIVE\0"),      L"one.inf",  L"Section1", NULL,  TRUE,  3, L"first",  CONFIGFLAG_REINSTALL },
     { "a driver of another class",        IDS(L"SEVEN\0"),     L"one.inf",  L"Section1", NULL,  TRUE,  3, L"second", 0 },
+    { "a driver with filters",            IDS(L"EIGHT\0"),     L"one.inf",  L"Section1", NULL,  TRUE,  3, L"second", 0 },
+    { "the same for the first time",      IDS(L"EIGHT\0"),     NULL,        NULL,        NULL,  FALSE, 3, L"second", 0 },
 };
 
 PDEVICE_NODE IopRootDeviceNode;
 BOOLEAN PnPBootDriversInitialized;
-static KEY Keys[48];
+static KEY Keys[64];
 static KEY Expected[RTL_NUMBER_OF(Keys)];
 static LONG ReadFailAfter, WriteFailAfter;
 static ULONG Opens, Closes;
@@ -149,6 +155,16 @@ static void SetValue(KEY *Key, PCWSTR Name, ULONG Type, const VOID *Data, ULONG 
 static void SetString(KEY *Key, PCWSTR Name, PCWSTR Text)
 {
     SetValue(Key, Name, REG_SZ, Text, (wcslen(Text) + 1) * sizeof(WCHAR));
+}
+
+static PCWSTR CountedName(PCUNICODE_STRING Name)
+{
+    static WCHAR Text[RTL_FIELD_SIZE(VALUE, Name) / sizeof(WCHAR)];
+
+    HOST_CHECK(Name->Length < sizeof(Text));
+    RtlCopyMemory(Text, Name->Buffer, Name->Length);
+    Text[Name->Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return Text;
 }
 
 static KEY *CheckHandle(HANDLE Handle)
@@ -251,7 +267,7 @@ NTSTATUS NTAPI ZwQueryKey(HANDLE Handle, KEY_INFORMATION_CLASS Class, PVOID Data
 
 NTSTATUS NTAPI ZwDeleteValueKey(HANDLE Handle, PUNICODE_STRING Name)
 {
-    VALUE *Value = FindValue(CheckHandle(Handle), Name->Buffer);
+    VALUE *Value = FindValue(CheckHandle(Handle), CountedName(Name));
 
     if (WriteFails())
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -266,14 +282,14 @@ NTSTATUS NTAPI ZwSetValueKey(HANDLE Handle, PUNICODE_STRING Name, ULONG Index, U
     (void)Index;
     if (WriteFails())
         return STATUS_INSUFFICIENT_RESOURCES;
-    SetValue(CheckHandle(Handle), Name->Buffer, Type, Data, Length);
+    SetValue(CheckHandle(Handle), CountedName(Name), Type, Data, Length);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI ZwQueryValueKey(HANDLE Handle, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Data,
                                ULONG Length, PULONG Result)
 {
-    VALUE *Value = FindValue(CheckHandle(Handle), Name->Buffer);
+    VALUE *Value = FindValue(CheckHandle(Handle), CountedName(Name));
     PKEY_VALUE_PARTIAL_INFORMATION Partial = Data;
 
     HOST_CHECK(Class == KeyValuePartialInformation);
@@ -449,6 +465,11 @@ static void Prepare(const CASE *Case)
     AddDriver(L"SIX", L"six.inf", L"Section6", L"third", FALSE);
     AddDriver(L"SEVEN", L"seven.inf", L"Section7", L"second", FALSE);
     AddDriver(L"FIVE", L"five.inf", L"Section5", L"second", TRUE);
+    AddDriver(L"EIGHT", L"eight.inf", L"Section8", L"second", FALSE);
+    Key = AddKey(DATABASE L"\\DriverPackages\\eight.inf\\Configurations\\Section8\\Device");
+    SetValue(Key, L"UpperFilters", REG_MULTI_SZ, UpperFilters, sizeof(UpperFilters));
+    SetValue(Key, L"LowerFilters", REG_MULTI_SZ, LowerFilters, sizeof(LowerFilters));
+    SetString(Key, L"Parameter", L"kept");
     SetValue(AddKey(SERVICES L"first"), L"Start", REG_DWORD, &Case->Start, sizeof(Case->Start));
     SetValue(AddKey(SERVICES L"second"), L"Start", REG_DWORD, &OnDemand, sizeof(OnDemand));
     SetValue(AddKey(SERVICES L"third"), L"Start", REG_DWORD, &Boot, sizeof(Boot));
@@ -552,12 +573,34 @@ static BOOLEAN IsExpected(void)
     return TRUE;
 }
 
+static BOOLEAN HoldsList(PCWSTR Name, const WCHAR *List, ULONG Length)
+{
+    VALUE *Value = FindValue(FindKey(INSTANCE), Name);
+
+    return Value && Value->Type == REG_MULTI_SZ && Value->Length == Length && !memcmp(Value->Data, List, Length);
+}
+
+/* The PnP manager loads the filters named in the device's own key and looks nowhere else */
+static void CheckFilters(const CASE *Case)
+{
+    KEY *Parameters = FindKey(PARAMETERS);
+
+    if (_wcsicmp(Case->Ids, L"EIGHT"))
+        return;
+    HOST_CHECK_MSG(HoldsList(L"UpperFilters", UpperFilters, sizeof(UpperFilters)), "%s: no upper filters", Case->Name);
+    HOST_CHECK_MSG(HoldsList(L"LowerFilters", LowerFilters, sizeof(LowerFilters)), "%s: no lower filters", Case->Name);
+    HOST_CHECK(Parameters && FindValue(Parameters, L"Parameter"));
+    HOST_CHECK_MSG(Parameters && !FindValue(Parameters, L"UpperFilters") && !FindValue(Parameters, L"LowerFilters"),
+                   "%s: the filters are parameters", Case->Name);
+}
+
 static void CheckCase(const CASE *Case)
 {
     Prepare(Case);
     Return();
     HOST_CHECK_MSG(HasService(Case->Service), "%s: the device has the wrong driver", Case->Name);
     HOST_CHECK_MSG(InstanceFlags() == Case->Flags, "%s: flags %x", Case->Name, (unsigned)InstanceFlags());
+    CheckFilters(Case);
     if (HasService(L"first"))
         CheckKept(Case, "no failure", 0);
     RtlCopyMemory(Expected, Keys, sizeof(Expected));
