@@ -10,6 +10,14 @@
 
 VOID DxgkGpuVaReapRetiredPageTables(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { }
 
+VOID
+DxgkAgpQueryAperture(PDXGKRNL_ADAPTER A, PPHYSICAL_ADDRESS Base, PULONGLONG Bytes)
+{
+    UNREFERENCED_PARAMETER(A);
+    Base->QuadPart = 0;
+    *Bytes = 0;
+}
+
 #define MAX_PINS 16
 
 typedef struct _PIN

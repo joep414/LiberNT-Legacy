@@ -25,7 +25,30 @@ static PDEVICE_OBJECT Fdo;
 static PDXGKRNL_ADAPTER Adapter;
 static NTSTATUS LowerStatus, KmdStatus, SuspendStatus, ResumeStatus, PrepareStatus;
 static ULONG LowerCalls, KmdCalls, Invalidations, Completions;
+static BOOLEAN AgpReady, AgpHeld;
 
+VOID DxgkAgpInitialize(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(!Target->MiniportContext);
+    AgpReady = TRUE;
+    AgpHeld = FALSE;
+}
+VOID DxgkAgpStart(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(AgpReady && Target->MiniportContext == &Miniport && Target->PhysicalDeviceObject == &Pdo);
+    AgpHeld = TRUE;
+}
+VOID DxgkAgpStop(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(AgpReady);
+    AgpHeld = FALSE;
+}
+PHYSICAL_ADDRESS DxgkAgpHighestAddress(PDXGKRNL_ADAPTER Target, PHYSICAL_ADDRESS Highest)
+{
+    HOST_CHECK(AgpHeld);
+    Highest.QuadPart = 0xFFFFFFFF;
+    return Highest;
+}
 NTSTATUS DxgkContextInit(VOID) { return STATUS_SUCCESS; }
 VOID DxgkDebugInit(VOID) { }
 VOID DxgkDisplayInitializeGlobals(VOID) { }

@@ -152,6 +152,15 @@ host_c_test(NAME dxgkrnl.destroy_allocation_reset SOURCE t_destroy_allocation_re
 host_c_test(NAME dxgkrnl.hung_device_work SOURCE t_hung_device_work.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.closed_device_reset SOURCE t_closed_device_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.cancel_device_packets SOURCE t_cancel_device_packets.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.agp SOURCE t_agp.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.agp_adapter SOURCE t_agp_adapter.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.agp_paging SOURCE t_agp_paging.c COMPONENT dxgkrnl
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.agp_segment SOURCE t_agp_segment.c COMPONENT dxgkrnl
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/submit_reservation_core.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c)
 host_c_test(NAME dxgkrnl.failed_aperture_map SOURCE t_failed_aperture_map.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.failed_device_paging SOURCE t_failed_device_paging.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.exiting_process_gate SOURCE t_exiting_process_gate.c COMPONENT dxgkrnl)

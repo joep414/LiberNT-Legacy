@@ -37,7 +37,8 @@ VOID DxgkSyncObjectReleaseTrackedSignal(PVOID Reference, BOOLEAN Completed, UINT
 NTSTATUS DxgkVidMmPrepareForStop(PDXGKRNL_ADAPTER Adapter) { return STATUS_SUCCESS; }
 static UINT EarlyReaps;
 VOID DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { EarlyReaps += Force && !Adapter->MiniportDeviceStopped; }
-VOID DxgkVidMmTeardownAdapter(PDXGKRNL_ADAPTER Adapter) { }
+static ULONG AgpTeardowns;
+VOID DxgkVidMmTeardownAdapter(PDXGKRNL_ADAPTER Adapter) { AgpTeardowns += AgpHeld; }
 VOID DxgkVidMmTrackedWorkEnded(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION *Allocations, UINT Count) { HOST_CHECK(Count == 0); }
 VOID DxgkVidPnDestroyDisplayModeCache(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidPnForgetOffDesktopModes(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId) { }
@@ -201,9 +202,26 @@ static VOID TestPendingBus(const char *Name, BOOLEAN Dma, BOOLEAN CanReset)
     free(Irp);
 }
 
+static VOID TestAgp(VOID)
+{
+    StartWithDma(FALSE, TRUE);
+    DxgkAgpStart(Adapter);
+    AgpTeardowns = 0;
+    HOST_CHECK(DxgkAdapterStop(Adapter) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(AgpTeardowns == 1 && !AgpHeld, "a stopped adapter keeps the aperture: %u teardowns", (unsigned)AgpTeardowns);
+
+    StartWithDma(TRUE, FALSE);
+    StopStatus = STATUS_UNSUCCESSFUL;
+    DxgkAgpStart(Adapter);
+    AgpTeardowns = 0;
+    DxgkAdapterRemove(Adapter);
+    HOST_CHECK_MSG(AgpTeardowns != 0 && !AgpHeld, "a removed adapter keeps the aperture: %u teardowns", (unsigned)AgpTeardowns);
+}
+
 int main(void)
 {
     PsInitialSystemProcess = PsGetCurrentProcess();
+    TestAgp();
     StartWithDma(FALSE, TRUE);
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS);
     HOST_CHECK(Closed() && !PnpFailed() && !Invalidations && KmdCalls == 1 && !Resets && Adapter->DevicePowerState == PowerDeviceD3);

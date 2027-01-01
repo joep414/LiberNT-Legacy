@@ -436,6 +436,37 @@ VidMmSegmentIsAperture(
     return (BOOLEAN)(Segment->Flags.Aperture || Segment->Flags.Agp);
 }
 
+static BOOLEAN
+DxgkpVidMmAllocationInAgp(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+
+    return Adapter != NULL &&
+           Adapter->Segments != NULL &&
+           Allocation->SegmentId >= 1 &&
+           Allocation->SegmentId <= Adapter->SegmentCount &&
+           ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1].Flags.Agp;
+}
+
+/* The table is the bus driver's: neither a GPU reset nor a stopped miniport clears it */
+static NTSTATUS
+DxgkpVidMmUnmapAgp(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ULONGLONG OffsetInPages = Allocation->SegmentOffset / PAGE_SIZE;
+    ULONGLONG NumberOfPages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(Allocation->SystemMemory, Allocation->Size);
+
+    PAGED_CODE();
+    ASSERT(Allocation->ApertureMapped);
+    ASSERT(Allocation->SystemMemory != NULL);
+    ASSERT(DxgkpVidMmAllocationInAgp(Allocation));
+
+    DxgkVidMmNoteApertureOp(Allocation->Adapter, FALSE, Allocation->SegmentId, OffsetInPages,
+                            NumberOfPages, Allocation->MiniportHandle, Allocation);
+    return DxgkAgpUnmap(Allocation->Adapter, OffsetInPages, NumberOfPages);
+}
+
 /*
  * DxgkpVidMmFlushCpuCache
  *
@@ -600,6 +631,33 @@ DxgkpVidMmFlushCpuCache(
         if (Size != 0)
             Current += Length;
     }
+}
+
+BOOLEAN
+DxgkVidMmBackingIsCpuCached(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ASSERT(Allocation->SystemMemory != NULL);
+
+    return Allocation->Cached ||
+           Allocation->SysMemMdl != NULL ||
+           (Allocation->SysMemPagesMdl == NULL && !Allocation->SysMemContiguousWc);
+}
+
+/* AGP reads of system memory do not look into the CPU cache */
+static VOID
+DxgkpVidMmCleanAgpBacking(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ ULONGLONG Offset,
+    _In_ ULONGLONG Length)
+{
+    ASSERT(Length <= Allocation->Size && Offset <= Allocation->Size - Length);
+
+    if (Allocation->SysMemMdl != NULL)
+        KeInvalidateAllCaches();
+    else if (DxgkVidMmBackingIsCpuCached(Allocation))
+        DxgkpVidMmFlushCpuCache((PUCHAR)Allocation->SystemMemory + (SIZE_T)Offset, (SIZE_T)Length);
+    KeMemoryBarrier();
 }
 
 static BOOLEAN
@@ -1645,6 +1703,7 @@ DxgkVidMmCreateDmaBufferBacking(
     ULONG Index;
     PVOID CpuAddress;
     BOOLEAN Pinned = FALSE;
+    BOOLEAN Cached = TRUE;
     NTSTATUS Status, CleanupStatus;
 
     PAGED_CODE();
@@ -1666,6 +1725,8 @@ DxgkVidMmCreateDmaBufferBacking(
             !Segment->Flags.PitchAlignment)
         {
             CpuAccessibleSet |= 1UL << Index;
+            if (Segment->Flags.Agp)
+                Cached = FALSE;
         }
     }
     if (CpuAccessibleSet == 0)
@@ -1686,7 +1747,7 @@ DxgkVidMmCreateDmaBufferBacking(
     Info.SupportedReadSegmentSet = CpuAccessibleSet;
     Info.SupportedWriteSegmentSet = CpuAccessibleSet;
     Info.Flags.CpuVisible = TRUE;
-    Info.Flags.Cached = TRUE;
+    Info.Flags.Cached = Cached;
     Info.FlagsWddm2.AccessedPhysically = TRUE;
     Status = DxgkpVidMmCreateSystemAllocation(Adapter, NULL, &Info, &Handle, &Allocation);
     if (NT_SUCCESS(Status))
@@ -4992,6 +5053,10 @@ DxgkpVidMmAttachKeptBacking(
 }
 
 static VOID
+DxgkpVidMmForgetApertureMapping(
+    _In_ PDXGKVMM_ALLOCATION Allocation);
+
+static VOID
 DxgkpVidMmFinalizeAllocation(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
@@ -5043,12 +5108,7 @@ DxgkpVidMmFinalizeAllocation(
     }
     else
     {
-        if (Allocation->ApertureMdl != NULL)
-        {
-            IoFreeMdl(Allocation->ApertureMdl);
-            Allocation->ApertureMdl = NULL;
-        }
-        Allocation->ApertureMapped = FALSE;
+        DxgkpVidMmForgetApertureMapping(Allocation);
         (VOID)DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
         if (Allocation->CpuAddress != NULL)
             DxgkVidMmUnmapAllocationCpu(Allocation);
@@ -6020,6 +6080,7 @@ DxgkVidMmInitializeAdapter(
     PHYSICAL_ADDRESS                BoundaryAddress;
     ULONG                           SegmentCount;
     ULONG                           i;
+    ULONGLONG                       AgpBytes;
 
     DPRINT("DxgkVidMmInitializeAdapter: Adapter %p\n", Adapter);
 
@@ -6062,7 +6123,7 @@ DxgkVidMmInitializeAdapter(
      * drivers below WDDM 2.0 implement QUERYSEGMENT3 (with the distinct
      * DXGK_QUERYSEGMENTOUT3/DXGK_SEGMENTDESCRIPTOR3 layouts); older drivers
      * implement the original QUERYSEGMENT.  Legacy and v3 receive the
-     * zeroed AGP aperture input because the AGP/GART service is unavailable;
+     * AGP aperture, or zeroes on an adapter without one;
      * pSegmentDescriptor == NULL tells the miniport to write only NbSegment.
      * ----------------------------------------------------------------------- */
     UsingSeg4 = DxgkCapsCoreInterfaceVersionAtLeast(
@@ -6079,6 +6140,9 @@ DxgkVidMmInitializeAdapter(
     RtlZeroMemory(&QueryIn, sizeof(QueryIn));
     RtlZeroMemory(&QueryIn4, sizeof(QueryIn4));
     SegOut4.SegmentDescriptorStride = Seg4Stride;
+    DxgkAgpQueryAperture(Adapter, &QueryIn.AgpApertureBase, &AgpBytes);
+    QueryIn.AgpApertureSize.QuadPart = (LONGLONG)AgpBytes;
+    QueryIn.AgpFlags.Agp = AgpBytes != 0;
 
     for (;;)
     {
@@ -6303,6 +6367,17 @@ DxgkVidMmInitializeAdapter(
         else
             VIDMM_READ_SEGMENT_DESC(DXGK_SEGMENTDESCRIPTOR);
 
+        if (Seg->Flags.Value == (1UL << 1) && !UsingSeg4)
+        {
+            Status = DxgkAgpClaimSegment(Adapter, &Seg->BaseAddress, &Seg->Size);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkVidMmInitializeAdapter: no AGP aperture for segment %lu: 0x%08lx\n", i, Status);
+                goto FailSegmentInitialization;
+            }
+            Seg->CommitLimit = min(Seg->CommitLimit, Seg->Size);
+        }
+
         /*
          * CommitLimit is defined only for aperture segments.  Native
          * miniports commonly leave it zero for local-memory segments; use
@@ -6312,19 +6387,13 @@ DxgkVidMmInitializeAdapter(
             (VidMmSegmentIsAperture(Seg) &&
              (Seg->CommitLimit > Seg->Size || Seg->Flags.PopulatedFromSystemMemory)) ||
             (Seg->Flags.LocalBudgetGroup && Seg->Flags.NonLocalBudgetGroup) ||
-            (Seg->Flags.Agp && Seg->Flags.Value != (1UL << 1)) ||
+            (Seg->Flags.Agp && (UsingSeg4 || Seg->Flags.Value != (1UL << 1))) ||
             (DxgkCapsCoreInterfaceVersionInRange(Adapter->MiniportContext->InitData.s.Version,
                                                   DXGK_CAPS_CORE_LEVEL_WDDM_1_0,
                                                   DXGK_CAPS_CORE_LEVEL_WDDM_2_0) &&
              Seg->Flags.Reserved != 0))
         {
             DPRINT1("DxgkVidMmInitializeAdapter: invalid segment %lu size=0x%I64x commit=0x%I64x flags=0x%lx\n", i, Seg->Size, Seg->CommitLimit, Seg->Flags.Value);
-            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-            goto FailSegmentInitialization;
-        }
-        if (Seg->Flags.Agp)
-        {
-            DPRINT1("DxgkVidMmInitializeAdapter: AGP segment %lu requires an unavailable GART service\n", i);
             Status = STATUS_DEVICE_CONFIGURATION_ERROR;
             goto FailSegmentInitialization;
         }
@@ -13182,6 +13251,13 @@ DxgkVidMmInvalidateReferencedAllocationCache(
         goto CleanupLock;
     }
 
+    if (Segment != NULL && Segment->Flags.Agp)
+    {
+        DxgkpVidMmCleanAgpBacking(Allocation, Offset, Length);
+        Status = STATUS_SUCCESS;
+        goto CleanupLock;
+    }
+
     CurrentOffset = Offset;
     Remaining = Length;
     while (Remaining != 0)
@@ -15808,6 +15884,8 @@ DxgkpVidMmReleaseApertureMapping(
     {
         if (Segment == NULL || !VidMmSegmentIsAperture(Segment) || Segment->DummyPageVa == NULL || Allocation->SystemMemory == NULL)
             Status = STATUS_INVALID_DEVICE_STATE;
+        else if (Segment->Flags.Agp)
+            Status = DxgkpVidMmUnmapAgp(Allocation);
         else if (Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
             Status = STATUS_DEVICE_NOT_READY;
         else if (DXGK_CB_FULL(Adapter, DxgkDdiBuildPagingBuffer) == NULL)
@@ -15950,6 +16028,7 @@ DxgkpVidMmFillAperturePagingOperation(
                    : DxgkPagingOpUnmapAperture;
     Op->hMiniportDevice = Allocation->MiniportDeviceHandle;
     Op->hMiniportAllocation = Allocation->MiniportHandle;
+    Op->Allocation = Allocation;
     Op->DestinationSegmentId = Allocation->SegmentId;
     Op->OffsetInPages = (SIZE_T)(Allocation->SegmentOffset / PAGE_SIZE);
     Op->NumberOfPages =
@@ -16889,6 +16968,8 @@ static VOID
 DxgkpVidMmForgetApertureMapping(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
+    if (Allocation->ApertureMapped && DxgkpVidMmAllocationInAgp(Allocation))
+        (VOID)DxgkpVidMmUnmapAgp(Allocation);
     if (Allocation->ApertureMdl != NULL)
     {
         IoFreeMdl(Allocation->ApertureMdl);
@@ -17175,6 +17256,11 @@ DxgkpVidMmCleanAllocationForSubmissionLockedImpl(
         return STATUS_SUCCESS;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
         return STATUS_INVALID_DEVICE_STATE;
+    if (Segment->Flags.Agp)
+    {
+        DxgkpVidMmCleanAgpBacking(Allocation, 0, Allocation->Size);
+        return STATUS_SUCCESS;
+    }
 
     for (Offset = 0; Offset < Allocation->Size;)
     {
@@ -19778,6 +19864,7 @@ DxgkVidMmSubmitAperturePagingPacket(
     PAGED_CODE();
     if (Adapter == NULL || Device == NULL || Allocation == NULL || hSignalSyncObject == 0)
         return STATUS_INVALID_PARAMETER;
+    ASSERT(!DxgkpVidMmAllocationInAgp(Allocation));
     if (DXGK_CB_FULL(Adapter, DxgkDdiBuildPagingBuffer) == NULL)
         return STATUS_NOT_SUPPORTED;
 

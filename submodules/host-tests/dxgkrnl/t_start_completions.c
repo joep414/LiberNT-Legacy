@@ -34,6 +34,7 @@ static NTSTATUS APIENTRY StartMiniport(const PVOID Context, PDXGK_START_INFO Sta
                                        PULONG Sources, PULONG Children)
 {
     HOST_CHECK_MSG(Links == 1, "the miniport starts after %u calls of its DxgkDdiLinkDevice", (unsigned)Links);
+    HOST_CHECK_MSG(AgpHeld, "the miniport allocates AGP memory while it starts");
     *Sources = 0;
     *Children = 0;
     return STATUS_SUCCESS;
@@ -59,7 +60,11 @@ static NTSTATUS APIENTRY RemoveMiniport(const PVOID Context)
 NTSTATUS DxgkpMms2DestroyAdapter(DXGMMS2_ADAPTER_HANDLE Mms2Adapter) { return STATUS_SUCCESS; }
 
 NTSTATUS DxgkPnpEnableHotPlugDetection(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
-NTSTATUS DxgkVidMmInitializeAdapter(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmInitializeAdapter(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK_MSG(AgpHeld, "the miniport reports its AGP segment");
+    return STATUS_SUCCESS;
+}
 NTSTATUS VidSchInitialize(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
 NTSTATUS DxgkCreatePagingSystemContext(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
 VOID DxgkAcpiEventsStart(PDXGKRNL_ADAPTER Target) { }
@@ -133,6 +138,7 @@ int main(void)
     Status = DxgkAdapterStart(Adapter, NULL, NULL);
     HOST_CHECK_MSG(IdentityResets == 1, "the start reset the submission identities %u times", (unsigned)IdentityResets);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Adapter->State == DxgkAdapterStateStarted, "the adapter did not start, 0x%08x", (unsigned)Status);
+    HOST_CHECK_MSG(AgpHeld && Adapter->HighestAcceptableAddress.QuadPart == 0xFFFFFFFF, "memory stays within reach of the AGP bus");
     HOST_CHECK_MSG(PoolsPrepared == 1, "the start prepared the page tables %u times", (unsigned)PoolsPrepared);
 
     LinkStatus = STATUS_UNSUCCESSFUL;

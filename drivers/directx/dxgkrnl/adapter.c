@@ -4193,14 +4193,37 @@ DxgkDescribeDmaBufferForFlush(
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+DxgkpDmaBufferNeedsAgpFlush(
+    _In_ const DXGKRNL_DMA_BUFFER *DmaBuffer)
+{
+    const DXGKRNL_ADAPTER *Adapter = DmaBuffer->OwnerAdapter;
+    const DXGKRNL_SEGMENT *Segments = Adapter->Segments;
+
+    if (Segments == NULL ||
+        DmaBuffer->SegmentId == 0 ||
+        DmaBuffer->SegmentId > Adapter->SegmentCount ||
+        !Segments[DmaBuffer->SegmentId - 1].Flags.Agp)
+    {
+        return FALSE;
+    }
+
+    return DmaBuffer->BackingKind == DxgkDmaBackingContiguousMemory ||
+           DxgkVidMmBackingIsCpuCached(DmaBuffer->BackingAllocation);
+}
+
 VOID
 NTAPI
 DxgkFlushDescribedDmaBuffer(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
     _In_opt_ PMDL Mdl)
 {
     if (Mdl == NULL)
         return;
     KeFlushIoBuffers(Mdl, FALSE, TRUE);
+    if (DxgkpDmaBufferNeedsAgpFlush(DmaBuffer))
+        KeInvalidateRangeAllCaches(MmGetMdlVirtualAddress(Mdl), MmGetMdlByteCount(Mdl));
     IoFreeMdl(Mdl);
     KeMemoryBarrier();
 }
@@ -4223,7 +4246,7 @@ DxgkFlushDmaBufferForSubmission(
     NTSTATUS Status = DxgkDescribeDmaBufferForFlush(DmaBuffer, &Mdl);
 
     if (NT_SUCCESS(Status))
-        DxgkFlushDescribedDmaBuffer(Mdl);
+        DxgkFlushDescribedDmaBuffer(DmaBuffer, Mdl);
     return Status;
 }
 
@@ -10048,6 +10071,7 @@ DxgkCbGetDeviceInformation(
     PPHYSICAL_MEMORY_RANGE Range;
     ULONGLONG TotalSystemMemory = 0;
     ULONGLONG HighestPhysicalAddress = 0;
+    ULONGLONG AgpBytes;
     BOOLEAN FoundPhysicalRange = FALSE;
 
     PAGED_CODE();
@@ -10064,6 +10088,8 @@ DxgkCbGetDeviceInformation(
     DeviceInformation->PhysicalDeviceObject = Adapter->PhysicalDeviceObject;
     DeviceInformation->DeviceRegistryPath = Adapter->DeviceRegistryPath;
     DeviceInformation->TranslatedResourceList = Adapter->TranslatedResources;
+    DxgkAgpQueryAperture(Adapter, &DeviceInformation->AgpApertureBase, &AgpBytes);
+    DeviceInformation->AgpApertureSize = (SIZE_T)AgpBytes;
 
     {
         /* Report the resource list once per adapter: a miniport that rejects
@@ -12555,7 +12581,7 @@ DxgkCbIndicateChildStatus(
  * DxgkCbQueryServices
  *
  * Returns only service interfaces backed by an actual dxgkrnl provider.
- * Debug-report, AGP, and the former ReactOS selector-1 bus extension remain
+ * Debug-report and the former ReactOS selector-1 bus extension remain
  * unavailable rather than publishing callback tables with no consumer.
  */
 #if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
@@ -13508,8 +13534,7 @@ DxgkCbQueryServices(
 
     if (ServicesType == DxgkServicesAgp)
     {
-        if (Interface->Version == 1 && Interface->Size == sizeof(DXGK_AGP_INTERFACE))
-            Status = STATUS_UNSUCCESSFUL;
+        Status = DxgkAgpQueryServices(Adapter, (PDXGK_AGP_INTERFACE)Interface);
         goto Done;
     }
 
@@ -16067,6 +16092,7 @@ DxgkpAdapterStartWorker(
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
     RestartsFailedAdapter = InterlockedExchange(&Adapter->DeviceFailed, 0) != 0;
     Adapter->DevicePowerState = PowerDeviceD0;
+    DxgkAgpStart(Adapter);
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
                  Adapter->MiniportDeviceContext,
@@ -16292,7 +16318,7 @@ DxgkpAdapterStartWorker(
                 {
                     /* The topology count is defined only for multi-engine miniports. */
                     Adapter->NodeCount = Caps->SchedulingCaps.MultiEngineAware ? Caps->GpuEngineTopology.NbAsymetricProcessingNodes : 1;
-                    Adapter->HighestAcceptableAddress = Caps->HighestAcceptableAddress;
+                    Adapter->HighestAcceptableAddress = DxgkAgpHighestAddress(Adapter, Caps->HighestAcceptableAddress);
                     DXGKRNL_TRACE("DxgkAdapterStart: driver caps: HighestAcceptableAddress=0x%I64x nodes=%lu scheduling=0x%08x\n",
                                 (ULONGLONG)Caps->HighestAcceptableAddress.QuadPart, Adapter->NodeCount, Caps->SchedulingCaps.Value);
                     GpuMmuDeclared = DxgkAdapterStartDeclaresGpuMmu(Caps->MemoryManagementCaps.Value);
@@ -17901,6 +17927,7 @@ DxgkpAdapterStopInternal(
     /* Pooled segment-backed DMA buffers retain VidMm allocations and pins. */
     DxgkpDrainDmaBufferCache(Adapter);
     DxgkVidMmTeardownAdapter(Adapter);
+    DxgkAgpStop(Adapter);
 
     DxgkpClearPostDisplayOwner(Adapter);
 
@@ -18148,6 +18175,7 @@ DxgkAdapterRemove(
     DxgkpDrainDmaBufferCache(Adapter);
     DxgkVidMmTeardownAdapter(Adapter);
     (VOID)DxgkCleanupAdapterDevices(Adapter);
+    DxgkAgpStop(Adapter);
     DxgkpReleaseAdapterResources(Adapter);
     DxgkpReleasePostDisplayMapping(Adapter);
     DxgkpCompletePostDisplayHandoff(Adapter, STATUS_DEVICE_REMOVED, TRUE);
@@ -19580,6 +19608,7 @@ DxgkpAddDeviceRegistered(
 
     Adapter = DXGKRNL_ADAPTER_FROM_DEVOBJ(Fdo);
     RtlZeroMemory(Adapter, sizeof(*Adapter));
+    DxgkAgpInitialize(Adapter);
 
     Adapter->MiniportContext         = MpCtx;
     Adapter->FunctionalDeviceObject  = Fdo;

@@ -10,6 +10,7 @@ list(APPEND SOURCE
     dxgmms2_client.c
     iommu.c
     adapter.c
+    agp.c
     acpievent.c
     xddm.c
     adapter_map_core.c

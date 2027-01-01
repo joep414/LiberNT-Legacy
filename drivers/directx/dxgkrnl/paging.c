@@ -484,6 +484,105 @@ DxgkpPagingNode(
     return Adapter->PhysicalAdapterCaps.PagingNodeIndex;
 }
 
+static BOOLEAN
+DxgkpPagingSegmentIsAgp(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SegmentId)
+{
+    PDXGKRNL_SEGMENT Segments = (PDXGKRNL_SEGMENT)Adapter->Segments;
+
+    return Segments != NULL &&
+           SegmentId >= 1 &&
+           SegmentId <= Adapter->SegmentCount &&
+           Segments[SegmentId - 1].Flags.Agp;
+}
+
+static BOOLEAN
+DxgkpPagingOpIsAgp(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ CONST DXGKRNL_PAGING_OP *Op)
+{
+    return (Op->Type == DxgkPagingOpMapAperture || Op->Type == DxgkPagingOpUnmapAperture) &&
+           DxgkpPagingSegmentIsAgp(Adapter, Op->DestinationSegmentId);
+}
+
+static NTSTATUS
+DxgkpPagingExecuteAgp(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ CONST DXGKRNL_PAGING_OP *Op,
+    _In_ BOOLEAN Map)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DxgkpPagingOpIsAgp(Adapter, Op));
+    ASSERT(!Map || (Op->SourceMdl != NULL && Op->MdlOffset == 0));
+
+    DxgkVidMmNoteApertureOp(Adapter,
+                            Map,
+                            Op->DestinationSegmentId,
+                            Op->OffsetInPages,
+                            Op->NumberOfPages,
+                            Op->hMiniportAllocation,
+                            Op->Allocation);
+    Status = Map ? DxgkAgpMap(Adapter, Op->OffsetInPages, Op->NumberOfPages, Op->SourceMdl)
+                 : DxgkAgpUnmap(Adapter, Op->OffsetInPages, Op->NumberOfPages);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpPagingExecuteAgp: %s of %Iu pages at 0x%Ix failed 0x%08lX\n",
+                    Map ? "map" : "unmap", Op->NumberOfPages, Op->OffsetInPages, Status);
+    return Status;
+}
+
+/* The bus driver drops the pages at once, so the GPU must be done with all of them */
+static NTSTATUS
+DxgkpPagingWaitAgpUnmaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
+    _In_ ULONG OperationCount)
+{
+    ULONG AgpMaps = 0, AgpUnmaps = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (Index = 0; Index < OperationCount; ++Index)
+    {
+        if (!DxgkpPagingOpIsAgp(Adapter, &Operations[Index]))
+            continue;
+        if (Operations[Index].Type == DxgkPagingOpMapAperture)
+        {
+            AgpMaps++;
+            continue;
+        }
+        AgpUnmaps++;
+        ASSERT(Operations[Index].Allocation != NULL);
+        Status = DxgkpPagingWaitAllocationIdle(Adapter, &Operations[Index], 0);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    ASSERT(AgpMaps == 0 || AgpUnmaps == 0);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+DxgkpPagingFinishAgpUnmaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
+    _In_ ULONG OperationCount)
+{
+    ULONG Index;
+
+    PAGED_CODE();
+    for (Index = 0; Index < OperationCount; ++Index)
+    {
+        if (Operations[Index].Type == DxgkPagingOpUnmapAperture &&
+            DxgkpPagingOpIsAgp(Adapter, &Operations[Index]))
+        {
+            (VOID)DxgkpPagingExecuteAgp(Adapter, &Operations[Index], FALSE);
+        }
+    }
+}
+
 /*
  * DxgkDdiBuildPagingBuffer may configure the aperture while it builds the
  * packet, so a map that never reaches the GPU can still be in effect.
@@ -510,6 +609,11 @@ DxgkpPagingUndoApertureMaps(
         ASSERT(Segments != NULL);
         ASSERT(Map->DestinationSegmentId >= 1);
         ASSERT(Map->DestinationSegmentId <= Adapter->SegmentCount);
+        if (DxgkpPagingOpIsAgp(Adapter, Map))
+        {
+            (VOID)DxgkpPagingExecuteAgp(Adapter, Map, FALSE);
+            continue;
+        }
         Unmap = *Map;
         Unmap.Type = DxgkPagingOpUnmapAperture;
         Unmap.DummyPage = Segments[Map->DestinationSegmentId - 1].DummyPage;
@@ -641,6 +745,10 @@ DxgkPagingExecuteBatch(
         }
     }
 
+    Status = DxgkpPagingWaitAgpUnmaps(Adapter, Operations, OperationCount);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
+
     BufferBytes = DxgkpPagingBufferBytes(Adapter);
     if (OperationCount <=
         DXGKP_PAGING_MAX_BUFFER_BYTES / PAGE_SIZE
@@ -689,6 +797,18 @@ DxgkPagingExecuteBatch(
             ULONG Pass;
             BOOLEAN Complete = FALSE;
             BOOLEAN Idle;
+
+            if (DxgkpPagingOpIsAgp(Adapter, &Operations[OperationIndex]))
+            {
+                if (Operations[OperationIndex].Type == DxgkPagingOpMapAperture)
+                {
+                    Status = DxgkpPagingExecuteAgp(Adapter, &Operations[OperationIndex], TRUE);
+                    if (!NT_SUCCESS(Status))
+                        goto Cleanup;
+                    BuiltOperations = OperationIndex + 1;
+                }
+                continue;
+            }
 
             for (Pass = 0; Pass < DXGKP_PAGING_MAX_PASSES; ++Pass)
             {
@@ -991,7 +1111,9 @@ DxgkPagingExecuteBatch(
     Status = STATUS_SUCCESS;
 
 Cleanup:
-    if (!NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status))
+        DxgkpPagingFinishAgpUnmaps(Adapter, Operations, OperationCount);
+    else
         DxgkpPagingUndoApertureMaps(Adapter, Operations, BuiltOperations);
     if (DmaBuffer != NULL)
         DxgkFreeDmaBuffer(DmaBuffer);
@@ -1123,6 +1245,21 @@ DxgkPagingExecute(
         Adapter->PagingSystemContext->hMiniportContext == NULL)
     {
         return STATUS_DEVICE_NOT_READY;
+    }
+
+    if (DxgkpPagingOpIsAgp(Adapter, Op))
+    {
+        return DxgkPagingExecuteBatch(Adapter,
+                                      Device,
+                                      Op,
+                                      1,
+                                      NULL,
+                                      0,
+                                      hSignalSyncObject,
+                                      SignalFenceValue,
+                                      NULL,
+                                      OutPagingFenceId,
+                                      NULL);
     }
 
 #if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
@@ -1527,12 +1664,17 @@ DxgkpPagingUnmapApertureBuffer(
 
     RtlZeroMemory(&Op, sizeof(Op));
     Op.Type = DxgkPagingOpUnmapAperture;
-    Op.hMiniportDevice = Adapter->PagingSystemDevice->hMiniportDevice;
     Op.DestinationSegmentId = DmaBuffer->SegmentId;
     Op.OffsetInPages = (SIZE_T)(((ULONGLONG)DmaBuffer->SegmentAddress.QuadPart -
                                  (ULONGLONG)Segment->BaseAddress.QuadPart) / PAGE_SIZE);
     Op.NumberOfPages = ROUND_TO_PAGES(DmaBuffer->Capacity) / PAGE_SIZE;
     Op.DummyPage = Segment->DummyPage;
+    if (DxgkpPagingOpIsAgp(Adapter, &Op))
+    {
+        (VOID)DxgkpPagingExecuteAgp(Adapter, &Op, FALSE);
+        return;
+    }
+    Op.hMiniportDevice = Adapter->PagingSystemDevice->hMiniportDevice;
     DmaBuffer->PrivateDataUsed = 0;
     RtlZeroMemory(&BuildArgs, sizeof(BuildArgs));
     DxgkpPagingPrepareBuildBuffer(Adapter, DmaBuffer, DmaBuffer->VirtualAddress, &BuildArgs);
@@ -1597,7 +1739,7 @@ DxgkpPagingDrainAperturePool(
         if (PagingBuffer == NULL)
             break;
         InitializeListHead(&PagingBuffer->CacheListEntry);
-        if (Unmap)
+        if (Unmap || DxgkpPagingSegmentIsAgp(Adapter, PagingBuffer->SegmentId))
             DxgkpPagingUnmapApertureBuffer(Adapter, PagingBuffer);
         DxgkpPagingReleaseApertureBuffer(Adapter, PagingBuffer);
         InterlockedDecrement(&Adapter->PagingAperturePoolCount);
@@ -1674,6 +1816,16 @@ DxgkpPagingAddApertureBuffer(
     Op.OffsetInPages = (SIZE_T)(Offset / PAGE_SIZE);
     Op.NumberOfPages = MapBytes / PAGE_SIZE;
     Op.SourceMdl = Mdl;
+    if (DxgkpPagingOpIsAgp(Adapter, &Op))
+    {
+        Status = DxgkpPagingExecuteAgp(Adapter, &Op, TRUE);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpPagingReleaseApertureBuffer(Adapter, DmaBuffer);
+            return Status;
+        }
+        goto Mapped;
+    }
     RtlZeroMemory(&BuildArgs, sizeof(BuildArgs));
     DxgkpPagingPrepareBuildBuffer(Adapter,
                                   DmaBuffer,
@@ -1701,6 +1853,7 @@ DxgkpPagingAddApertureBuffer(
         return STATUS_NOT_SUPPORTED;
     }
 
+Mapped:
     DmaBuffer->PrivateDataUsed = 0;
     DmaBuffer->PagingPoolOwned = TRUE;
     InterlockedIncrement(&Adapter->PagingAperturePoolCount);

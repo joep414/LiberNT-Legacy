@@ -168,7 +168,7 @@ NTSTATUS DxgkDescribeDmaBufferForFlush(PDXGKRNL_DMA_BUFFER Buffer, PMDL *Mdl)
     *Mdl = (PMDL)Buffer;
     return STATUS_SUCCESS;
 }
-VOID DxgkFlushDescribedDmaBuffer(PMDL Mdl) { --FlushMaps; Clean((PDXGKRNL_DMA_BUFFER)Mdl); }
+VOID DxgkFlushDescribedDmaBuffer(PDXGKRNL_DMA_BUFFER DmaBuffer, PMDL Mdl) { --FlushMaps; HOST_CHECK(Mdl == (PMDL)DmaBuffer); Clean(DmaBuffer); }
 VOID DxgkReleaseDescribedDmaBuffer(PMDL Mdl) { if (Mdl) --FlushMaps; }
 
 static NTSTATUS APIENTRY Patch(HANDLE Handle, const DXGKARG_PATCH *Args)

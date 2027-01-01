@@ -1366,6 +1366,10 @@ DxgkVidMmMapVirtualPresentAllocation(
     _In_ BOOLEAN Write,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
+BOOLEAN
+DxgkVidMmBackingIsCpuCached(
+    _In_ PDXGKVMM_ALLOCATION Allocation);
+
 NTSTATUS
 DxgkVidMmCreateDmaBufferBacking(
     _In_ PDXGKRNL_ADAPTER Adapter,

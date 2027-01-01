@@ -4928,7 +4928,7 @@ VidSchSubmitCommandTrackedMeasured(
             if (!NT_SUCCESS(Status))
                 KeBugCheckEx(0x119, 0x3, (ULONG_PTR)Status, (ULONG_PTR)Packet, (ULONG_PTR)Engine);
         }
-        DxgkFlushDescribedDmaBuffer(FlushMdl);
+        DxgkFlushDescribedDmaBuffer(DmaBuffer, FlushMdl);
         VidSchpEndPagingPreparation(Adapter, HeldCall, NULL);
         /* Work that an adapter teardown has taken out of the queue is not found any more. */
         Status = Sched->MarkPacketReady(Sched->SchedulerHandle, Engine->SchedulerOrdinal, (ULONGLONG)(ULONG_PTR)Packet);

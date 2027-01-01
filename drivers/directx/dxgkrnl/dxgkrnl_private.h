@@ -89,6 +89,7 @@
  * transitively but the include guard prevents redefinition.
  */
 #include <dispmprt.h>
+#include <ntagp.h>
 #include <d3dkmthk.h>
 #include <libernt/drivers/directx/dxgmms2.h>
 #include "d3dkmt.h"
@@ -732,6 +733,16 @@ typedef struct _DXGKP_VSYNC_SAMPLE
  */
 #define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
 
+typedef struct _DXGKRNL_AGP
+{
+    AGP_BUS_INTERFACE_STANDARD Bus;
+    PVOID MapHandle;
+    FAST_MUTEX Lock;
+    LIST_ENTRY Pools;
+    ULONG Pages;
+    ULONG SegmentPages;
+} DXGKRNL_AGP, *PDXGKRNL_AGP;
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -1241,6 +1252,8 @@ struct _DXGKRNL_ADAPTER
     /* Parent-owned interface for this adapter's PCI configuration space. */
     BUS_INTERFACE_STANDARD      PciBusInterface;
     BOOLEAN                     PciBusInterfaceValid;
+
+    DXGKRNL_AGP                 Agp;
 
     /*
      * Power state tracking.
@@ -4379,6 +4392,53 @@ DxgkpQueryPdoInterface(
     _Out_writes_bytes_(Size) PINTERFACE Interface);
 
 VOID
+DxgkAgpInitialize(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkAgpStart(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkAgpStop(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkAgpQueryAperture(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PPHYSICAL_ADDRESS Base,
+    _Out_ PULONGLONG AvailableBytes);
+
+NTSTATUS
+DxgkAgpClaimSegment(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PPHYSICAL_ADDRESS Base,
+    _Out_ PULONGLONG Bytes);
+
+PHYSICAL_ADDRESS
+DxgkAgpHighestAddress(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PHYSICAL_ADDRESS Highest);
+
+NTSTATUS
+DxgkAgpMap(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONGLONG OffsetInPages,
+    _In_ ULONGLONG NumberOfPages,
+    _In_ PMDL Mdl);
+
+NTSTATUS
+DxgkAgpUnmap(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONGLONG OffsetInPages,
+    _In_ ULONGLONG NumberOfPages);
+
+NTSTATUS
+DxgkAgpQueryServices(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGK_AGP_INTERFACE Interface);
+
+VOID
 DxgkVidPnInitializeHotPlugWorker(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -5669,6 +5729,7 @@ DxgkDescribeDmaBufferForFlush(
 VOID
 NTAPI
 DxgkFlushDescribedDmaBuffer(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
     _In_opt_ PMDL Mdl);
 
 VOID
