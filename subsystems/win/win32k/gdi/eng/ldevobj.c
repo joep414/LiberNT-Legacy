@@ -787,19 +787,28 @@ LDEVOBJ_bGetClosestMode(
 {
     PDEVMODEW pdmCurrent, pdmBest = NULL;
     ULONGLONG Size, BestSize = 0;
-    ULONG i, Depth, Rate, BestDepth = 0, BestRate = 0;
+    ULONG i, Turned, Depth, Rate, BestTurned = 0, BestDepth = 0, BestRate = 0;
 
-    /* The size counts first, then the depth, then the refresh rate */
+    /* The size counts first, then the orientation, then the depth, then the refresh rate.
+     * A mode and its turned copy are equally close to a size that is larger than both. */
 #define DM_DIFF(field) (RequestedMode->field == 0 ? 0 : RequestedMode->field > pdmCurrent->field ? (RequestedMode->field - pdmCurrent->field) : (pdmCurrent->field - RequestedMode->field))
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
         pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
         Size = (ULONGLONG)DM_DIFF(dmPelsWidth) + DM_DIFF(dmPelsHeight);
+        Turned = pdmCurrent->dmDisplayOrientation != RequestedMode->dmDisplayOrientation;
         Depth = DM_DIFF(dmBitsPerPel);
         Rate = DM_DIFF(dmDisplayFrequency);
-        if (pdmBest != NULL && (Size > BestSize || (Size == BestSize && (Depth > BestDepth || (Depth == BestDepth && Rate > BestRate)))))
+        if (pdmBest != NULL &&
+            (Size > BestSize ||
+             (Size == BestSize &&
+              (Turned > BestTurned ||
+               (Turned == BestTurned && (Depth > BestDepth || (Depth == BestDepth && Rate > BestRate)))))))
+        {
             continue;
+        }
         BestSize = Size;
+        BestTurned = Turned;
         BestDepth = Depth;
         BestRate = Rate;
         pdmBest = pdmCurrent;

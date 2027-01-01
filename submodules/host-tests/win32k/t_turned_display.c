@@ -235,6 +235,32 @@ static VOID TestStored(VOID)
     }
 }
 
+/* A monitor can prefer a size the display lacks; a mode and its turned copy are then equally close to that size */
+static VOID TestUnlistedSize(VOID)
+{
+    DEVMODEW Asked, *Selected;
+    ULONG Orientation;
+
+    for (Orientation = DMDO_DEFAULT; Orientation <= DMDO_270; Orientation++)
+    {
+        Start(1, 1);
+        Stored[0].dmDisplayOrientation = Orientation;
+        Stored[0].dmPelsWidth = Orientation % 2 ? 2160 : 3840;
+        Stored[0].dmPelsHeight = Orientation % 2 ? 3840 : 2160;
+        RtlZeroMemory(&Asked, sizeof(Asked));
+        Asked.dmSize = sizeof(Asked);
+        Selected = NULL;
+        HOST_CHECK(LDEVOBJ_bProbeAndCaptureDevmode(&Devices[0], &Asked, &Selected, TRUE));
+        if (Selected == NULL)
+            continue;
+        HOST_CHECK_MSG(Selected->dmDisplayOrientation == Orientation && Selected->dmPelsWidth == (Orientation % 2 ? Short : Long) &&
+                       Selected->dmPelsHeight == (Orientation % 2 ? Long : Short),
+                       "a size the display lacks, orientation %u: %ux%u in orientation %u", Orientation, (ULONG)Selected->dmPelsWidth,
+                       (ULONG)Selected->dmPelsHeight, (ULONG)Selected->dmDisplayOrientation);
+        ExFreePoolWithTag(Selected, GDITAG_DEVMODE);
+    }
+}
+
 /* A change that names neither a size nor an orientation keeps both */
 static VOID TestPartial(VOID)
 {
@@ -273,6 +299,7 @@ int main(void)
     TestDuplicate(3, 5);
     TestSupplied();
     TestStored();
+    TestUnlistedSize();
     TestPartial();
     return HOST_CHECK_DONE();
 }
