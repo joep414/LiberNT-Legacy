@@ -616,7 +616,10 @@ static VOID TestRefusals(VOID)
     {
         { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbHighSpeed, 0, 0 }, { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbFullSpeed, 0, 0 },
         { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbHighSpeed, 3, 0 }, { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbHighSpeed, 4, 4 },
-        { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbFullSpeed, 32, 32 }
+        { USBPORT_TRANSFER_TYPE_INTERRUPT, UsbFullSpeed, 32, 32 },
+        { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbHighSpeed, 0, 0 }, { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbHighSpeed, 3, 0 },
+        { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbHighSpeed, 8, 1 }, { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbHighSpeed, 32, 4 },
+        { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbFullSpeed, 2, 0 }, { USBPORT_TRANSFER_TYPE_ISOCHRONOUS, UsbLowSpeed, 1, 0 }
     };
     USBPORT_ENDPOINT_PROPERTIES Properties;
     TEST_PIPE Pipe, Good;
@@ -632,11 +635,8 @@ static VOID TestRefusals(VOID)
         memset(&Requirements, 0xCC, sizeof(Requirements));
         Properties.TransferType = i;
         Packet->QueryEndpointRequirements(Extension, &Properties, &Requirements);
-        if (i == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-            HOST_CHECK(!Requirements.HeaderBufferSize && !Requirements.MaxTransferSize);
-        else
-            HOST_CHECK_MSG(Requirements.MaxTransferSize >= 0x1000 && Requirements.MaxTransferSize <= 0x400000, "type %u: transfers of %#x bytes",
-                           i, Requirements.MaxTransferSize);
+        HOST_CHECK_MSG(Requirements.MaxTransferSize >= 0x1000 && Requirements.MaxTransferSize <= 0x400000, "type %u: transfers of %#x bytes",
+                       i, Requirements.MaxTransferSize);
     }
 
     for (i = 0; i < RTL_NUMBER_OF(Bad); i++)
@@ -646,9 +646,9 @@ static VOID TestRefusals(VOID)
     }
 
     /* Without memory */
-    for (i = 0; i < 6; i++)
+    for (i = 0; i < 8; i++)
     {
-        HOST_CHECK(TryOpen(&Pipe, USBPORT_TRANSFER_TYPE_CONTROL + i / 2, UsbHighSpeed, TRUE, 64, 1, 0) == MP_STATUS_SUCCESS);
+        HOST_CHECK(TryOpen(&Pipe, USBPORT_TRANSFER_TYPE_ISOCHRONOUS + i / 2, UsbHighSpeed, TRUE, 64, 1, 0) == MP_STATUS_SUCCESS);
         Properties = Pipe.Properties;
         if (i & 1)
             Properties.BufferVA = 0;

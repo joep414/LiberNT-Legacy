@@ -15,7 +15,7 @@ USBPORT_REGISTRATION_PACKET EhciPacket =
     .MiniPortBusBandwidth = TOTAL_USB20_BUS_BANDWIDTH,
     .MiniPortExtensionSize = sizeof(EHCI_HOST),
     .MiniPortEndpointSize = sizeof(EHCI_PIPE),
-    .MiniPortTransferSize = sizeof(EHCI_JOB),
+    .MiniPortTransferSize = max(sizeof(EHCI_JOB), sizeof(EHCI_ISO_JOB)),
     .MiniPortResourcesSize = sizeof(EHCI_MEMORY),
 
     .StartController = EhciStartController,
@@ -45,8 +45,8 @@ USBPORT_REGISTRATION_PACKET EhciPacket =
     .SetEndpointStatus = EhciSetEndpointStatus,
     .SetEndpointDataToggle = EhciSetEndpointDataToggle,
 
-    /* TODO: isochronous transfers */
     .SubmitTransfer = EhciSubmitTransfer,
+    .SubmitIsoTransfer = EhciSubmitIsoTransfer,
     .AbortTransfer = EhciAbortTransfer,
     .PollEndpoint = EhciPollEndpoint,
 

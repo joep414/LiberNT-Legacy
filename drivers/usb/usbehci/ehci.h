@@ -22,6 +22,9 @@
 /* The frame list repeats itself after so many frames */
 #define EHCI_ROUND 32
 
+/* The address of the translator in the controller itself, for which the port driver gives no hub */
+#define EHCI_NO_HUB MAXUSHORT
+
 /* In microseconds */
 #define EHCI_MICROFRAME 125
 
@@ -42,6 +45,47 @@ typedef struct _EHCI_JOB
     USBD_STATUS Status;
     BOOLEAN IsOver;
 } EHCI_JOB, *PEHCI_JOB;
+
+/* An isochronous transfer. The packets before NextPacket have a slot, or are lost */
+typedef struct _EHCI_ISO_JOB
+{
+    LIST_ENTRY Link;
+    PUSBPORT_TRANSFER_PARAMETERS Ticket;
+    PUSBPORT_ISO_BLOCK Block;
+    ULONG NextPacket;
+    /* Those without results yet */
+    ULONG PendingSlots;
+    /* Of the scatter/gather list. It has the data of NextPacket, or comes before it */
+    ULONG Element;
+    ULONG Transferred;
+} EHCI_ISO_JOB, *PEHCI_ISO_JOB;
+
+/* One frame of an isochronous endpoint. The specification wants 32 bytes of alignment, and no page boundary inside */
+typedef union _EHCI_ISO_SLOT
+{
+    struct
+    {
+        volatile union
+        {
+            ULONG Link;
+            EHCI_ITD Fast;
+            EHCI_SITD Split;
+        };
+        ULONG Address;
+        /* In the same frame */
+        union _EHCI_ISO_SLOT *Next;
+        /* NULL once the results are taken */
+        PEHCI_ISO_JOB Job;
+        ULONG Frame;
+        USHORT FirstPacket;
+        UCHAR PacketCount;
+        UCHAR FirstMicroframe;
+        BOOLEAN IsLinked;
+    };
+    UCHAR Unused[128];
+} EHCI_ISO_SLOT, *PEHCI_ISO_SLOT;
+
+C_ASSERT(sizeof(EHCI_ISO_SLOT) == 128);
 
 typedef enum _EHCI_PLACE
 {
@@ -71,6 +115,17 @@ typedef struct _EHCI_PIPE
     BOOLEAN IsIn;
     BOOLEAN IsActive;
     BOOLEAN IsRemoved;
+
+    /* An isochronous endpoint has no queue head, and its memory is a ring of slots. The numbers are those of the first slot that the
+       controller can still have, of the first one without results, and of the next free one */
+    struct
+    {
+        PEHCI_ISO_SLOT Slots;
+        ULONG FirstUsed;
+        ULONG FirstPending;
+        ULONG NextFree;
+        USBPORT_ENDPOINT_PROPERTIES Properties;
+    } Iso;
 } EHCI_PIPE, *PEHCI_PIPE;
 
 typedef enum _EHCI_PHASE
@@ -132,6 +187,10 @@ typedef struct _EHCI_HOST
     /* The pipes for every Period-th frame from Offset on are at Period + Offset */
     LIST_ENTRY Nodes[2 * EHCI_ROUND];
     ULONG FramePipes;
+
+    /* The isochronous slots of each frame, in the order in which the frame list leads to them */
+    LIST_ENTRY IsoPipes;
+    PEHCI_ISO_SLOT IsoFrames[FRAME_LIST_LENGTH];
 
     ULONG PortCount;
     ULONG DebugPort;
@@ -213,6 +272,18 @@ BOOLEAN EhciPlaceInFrames(PEHCI_PIPE Pipe, PUSBPORT_ENDPOINT_PROPERTIES Properti
 VOID EhciEnterFrames(PEHCI_HOST Host, PEHCI_PIPE Pipe);
 VOID EhciLeaveFrames(PEHCI_HOST Host, PEHCI_PIPE Pipe);
 VOID EhciAwaitNextFrame(PEHCI_HOST Host);
+
+/* iso.c */
+VOID EhciQueryIsoRequirements(PUSBPORT_ENDPOINT_PROPERTIES Properties, PUSBPORT_ENDPOINT_REQUIREMENTS Requirements);
+MPSTATUS EhciOpenIso(PEHCI_PIPE Pipe, PUSBPORT_ENDPOINT_PROPERTIES Properties);
+MPSTATUS EhciChangeIso(PEHCI_HOST Host, PEHCI_PIPE Pipe, PUSBPORT_ENDPOINT_PROPERTIES Properties);
+volatile ULONG *EhciFindQueueLink(PEHCI_HOST Host, ULONG Index);
+VOID EhciEnterIso(PEHCI_HOST Host, PEHCI_PIPE Pipe);
+VOID EhciLeaveIso(PEHCI_HOST Host, PEHCI_PIPE Pipe);
+VOID EhciEmptyIso(PEHCI_HOST Host);
+VOID EhciAbortIso(PEHCI_HOST Host, PEHCI_PIPE Pipe, PEHCI_ISO_JOB Job, PULONG Length);
+VOID EhciPollIso(PEHCI_HOST Host, PEHCI_PIPE Pipe);
+MPSTATUS NTAPI EhciSubmitIsoTransfer(PVOID Extension, PVOID Endpoint, PUSBPORT_TRANSFER_PARAMETERS Parameters, PVOID Transfer, PUSBPORT_ISO_BLOCK Block);
 
 /* pipe.c */
 VOID NTAPI EhciQueryEndpointRequirements(PVOID Extension, PUSBPORT_ENDPOINT_PROPERTIES Properties, PUSBPORT_ENDPOINT_REQUIREMENTS Requirements);

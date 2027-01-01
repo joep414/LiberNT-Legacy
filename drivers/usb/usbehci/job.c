@@ -278,14 +278,11 @@ static PEHCI_QTD FindBegunSlot(PEHCI_PIPE Pipe, PEHCI_JOB Job)
 }
 
 /* The pipe is out of its schedule */
-VOID NTAPI EhciAbortTransfer(PVOID Extension, PVOID Endpoint, PVOID Transfer, PULONG Length)
+static VOID AbortJob(PEHCI_PIPE Pipe, PEHCI_JOB Job, PULONG Length)
 {
-    PEHCI_PIPE Pipe = Endpoint;
-    PEHCI_JOB Job = Transfer, Current = EhciFindCurrentJob(Pipe), Before;
+    PEHCI_JOB Current = EhciFindCurrentJob(Pipe), Before;
     volatile EHCI_WORK *Work = &Pipe->Head->Work;
     PEHCI_QTD Begun = Current ? FindBegunSlot(Pipe, Current) : NULL;
-
-    UNREFERENCED_PARAMETER(Extension);
 
     if (Job == Current)
     {
@@ -304,11 +301,18 @@ VOID NTAPI EhciAbortTransfer(PVOID Extension, PVOID Endpoint, PVOID Transfer, PU
     *Length = Job->Transferred;
 }
 
-VOID NTAPI EhciPollEndpoint(PVOID Extension, PVOID Endpoint)
+VOID NTAPI EhciAbortTransfer(PVOID Extension, PVOID Endpoint, PVOID Transfer, PULONG Length)
 {
-    PEHCI_HOST Host = Extension;
     PEHCI_PIPE Pipe = Endpoint;
 
+    if (Pipe->Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
+        EhciAbortIso(Extension, Pipe, Transfer, Length);
+    else
+        AbortJob(Pipe, Transfer, Length);
+}
+
+static VOID CompleteJobs(PEHCI_HOST Host, PEHCI_PIPE Pipe)
+{
     while (!IsListEmpty(&Pipe->Jobs))
     {
         PEHCI_JOB Job = JobOf(Pipe->Jobs.Flink);
@@ -320,6 +324,17 @@ VOID NTAPI EhciPollEndpoint(PVOID Extension, PVOID Endpoint)
         Host->LastUse = KeQueryInterruptTime();
         EhciPacket.UsbPortCompleteTransfer(Host, Pipe, Job->Ticket, Job->Status, Job->Transferred);
     }
+}
+
+VOID NTAPI EhciPollEndpoint(PVOID Extension, PVOID Endpoint)
+{
+    PEHCI_HOST Host = Extension;
+    PEHCI_PIPE Pipe = Endpoint;
+
+    if (Pipe->Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
+        EhciPollIso(Host, Pipe);
+    else
+        CompleteJobs(Host, Pipe);
     if (Host->IsRunning && EhciIsServiceDue(Host))
         EhciServeSchedules(Host);
 }

@@ -86,6 +86,7 @@ host_c_test(NAME usb.usbport_config SOURCE t_usbport_config.c COMPONENT usbport 
 host_c_test(NAME usb.usbport_new_device SOURCE t_usbport_new_device.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbehci_transfer SOURCE t_usbehci_transfer.c)
 host_c_test(NAME usb.usbehci_endpoint SOURCE t_usbehci_endpoint.c)
+host_c_test(NAME usb.usbehci_isoch SOURCE t_usbehci_isoch.c)
 host_c_test(NAME usb.usbehci_controller SOURCE t_usbehci_controller.c)
 host_c_test(NAME usb.usbehci_roothub SOURCE t_usbehci_roothub.c)
 host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)

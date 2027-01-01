@@ -10,9 +10,6 @@
 /* A device that has nothing to say is asked again only after so many turns of the ring */
 #define NAK_RELOAD 4
 
-/* The address of the translator in the controller itself, for which the port driver gives no hub */
-#define NO_HUB MAXUSHORT
-
 static const struct
 {
     ULONG Slots;
@@ -31,6 +28,11 @@ static ULONG MemorySize(ULONG Type)
     return sizeof(EHCI_QH) + Kinds[Type].Slots * PerSlot;
 }
 
+static BOOLEAN IsIso(PEHCI_PIPE Pipe)
+{
+    return Pipe->Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS;
+}
+
 static BOOLEAN IsKnownType(ULONG Type)
 {
     return Type < RTL_NUMBER_OF(Kinds) && Kinds[Type].Slots;
@@ -42,6 +44,11 @@ VOID NTAPI EhciQueryEndpointRequirements(PVOID Extension, PUSBPORT_ENDPOINT_PROP
 
     UNREFERENCED_PARAMETER(Extension);
 
+    if (Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
+    {
+        EhciQueryIsoRequirements(Properties, Requirements);
+        return;
+    }
     Requirements->HeaderBufferSize = IsKnownType(Type) ? MemorySize(Type) : 0;
     Requirements->MaxTransferSize = IsKnownType(Type) ? Kinds[Type].LongestTransfer : 0;
 }
@@ -70,7 +77,7 @@ static BOOLEAN Describe(PEHCI_PIPE Pipe, PUSBPORT_ENDPOINT_PROPERTIES Properties
     {
         Endpoint |= (Properties->DeviceSpeed == UsbLowSpeed ? QH_LOW_SPEED : QH_FULL_SPEED) | (HasStages ? QH_C : 0);
         Schedule = QH_MULT(Burst) | QH_PORT((ULONG)Properties->TtPortNumber);
-        if (Properties->HubAddr != NO_HUB)
+        if (Properties->HubAddr != EHCI_NO_HUB)
             Schedule |= QH_HUB((ULONG)Properties->HubAddr);
     }
 
@@ -89,6 +96,8 @@ MPSTATUS NTAPI EhciOpenEndpoint(PVOID Extension, PUSBPORT_ENDPOINT_PROPERTIES Pr
 
     UNREFERENCED_PARAMETER(Extension);
 
+    if (Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
+        return EhciOpenIso(Pipe, Properties);
     if (!IsKnownType(Type))
         return MP_STATUS_NOT_SUPPORTED;
     if (!Properties->BufferVA || Properties->BufferLength < MemorySize(Type))
@@ -117,6 +126,8 @@ static MPSTATUS Change(PEHCI_HOST Host, PEHCI_PIPE Pipe, PUSBPORT_ENDPOINT_PROPE
     const BOOLEAN IsInFrames = Pipe->Type == USBPORT_TRANSFER_TYPE_INTERRUPT && Pipe->Place == EhciScheduled;
     BOOLEAN IsGood;
 
+    if (IsIso(Pipe))
+        return EhciChangeIso(Host, Pipe, Properties);
     if (IsInFrames)
     {
         EhciLeaveFrames(Host, Pipe);
@@ -143,7 +154,12 @@ static VOID TakeAway(PEHCI_HOST Host, PEHCI_PIPE Pipe)
 {
     if (!Host->IsRunning || Pipe->Place == EhciOutside)
         return;
-    if (Pipe->Type == USBPORT_TRANSFER_TYPE_INTERRUPT)
+    if (IsIso(Pipe))
+    {
+        EhciLeaveIso(Host, Pipe);
+        EhciAwaitNextFrame(Host);
+    }
+    else if (Pipe->Type == USBPORT_TRANSFER_TYPE_INTERRUPT)
     {
         EhciLeaveFrames(Host, Pipe);
         EhciAwaitNextFrame(Host);
@@ -163,6 +179,11 @@ VOID NTAPI EhciCloseEndpoint(PVOID Extension, PVOID Endpoint, BOOLEAN IsLastPeri
 
 static VOID BringBack(PEHCI_HOST Host, PEHCI_PIPE Pipe)
 {
+    if (IsIso(Pipe))
+    {
+        EhciEnterIso(Host, Pipe);
+        return;
+    }
     if (Pipe->Type == USBPORT_TRANSFER_TYPE_INTERRUPT)
     {
         EhciEnterFrames(Host, Pipe);
@@ -173,6 +194,7 @@ static VOID BringBack(PEHCI_HOST Host, PEHCI_PIPE Pipe)
         EhciUseSchedule(Host, USBCMD_ASE);
 }
 
+/* A pause does not take isochronous packets out of their frames, they have their time */
 VOID NTAPI EhciSetEndpointState(PVOID Extension, PVOID Endpoint, ULONG State)
 {
     PEHCI_HOST Host = Extension;
@@ -180,10 +202,12 @@ VOID NTAPI EhciSetEndpointState(PVOID Extension, PVOID Endpoint, ULONG State)
 
     Pipe->IsActive = State == USBPORT_ENDPOINT_ACTIVE;
     Pipe->IsRemoved = State == USBPORT_ENDPOINT_REMOVE;
-    if (!Host->IsRunning)
+    if (!Host->IsRunning || (IsIso(Pipe) && State == USBPORT_ENDPOINT_PAUSED))
         return;
     if (Pipe->IsActive)
         BringBack(Host, Pipe);
+    else if (IsIso(Pipe))
+        EhciLeaveIso(Host, Pipe);
     else if (Pipe->Type == USBPORT_TRANSFER_TYPE_INTERRUPT)
         EhciLeaveFrames(Host, Pipe);
     else
@@ -203,14 +227,14 @@ ULONG NTAPI EhciGetEndpointState(PVOID Extension, PVOID Endpoint)
     return Pipe->IsActive ? USBPORT_ENDPOINT_ACTIVE : USBPORT_ENDPOINT_PAUSED;
 }
 
-/* The next request of a control endpoint ends its error, so that one never halts */
+/* The next request of a control endpoint ends its error, so that one never halts. No error stops an isochronous one */
 ULONG NTAPI EhciGetEndpointStatus(PVOID Extension, PVOID Endpoint)
 {
     PEHCI_PIPE Pipe = Endpoint;
 
     UNREFERENCED_PARAMETER(Extension);
 
-    if (Pipe->Type == USBPORT_TRANSFER_TYPE_CONTROL || !(Pipe->Head->Work.Token & QTD_HALTED))
+    if (Pipe->Type == USBPORT_TRANSFER_TYPE_CONTROL || IsIso(Pipe) || !(Pipe->Head->Work.Token & QTD_HALTED))
         return USBPORT_ENDPOINT_RUN;
     return USBPORT_ENDPOINT_HALT;
 }
@@ -234,7 +258,7 @@ VOID NTAPI EhciSetEndpointStatus(PVOID Extension, PVOID Endpoint, ULONG Status)
     PEHCI_PIPE Pipe = Endpoint;
     PEHCI_JOB Job;
 
-    if (Status != USBPORT_ENDPOINT_RUN)
+    if (Status != USBPORT_ENDPOINT_RUN || IsIso(Pipe))
         return;
     Job = EhciFindCurrentJob(Pipe);
     if (Job && (Job->Ticket->TransferFlags & USBPORT_TRANSFER_FLAG_DUMP))
@@ -243,13 +267,13 @@ VOID NTAPI EhciSetEndpointStatus(PVOID Extension, PVOID Endpoint, ULONG Status)
         Pipe->Head->Work.Token &= ~QTD_HALTED;
 }
 
-/* The slots of a control endpoint bring their own */
+/* The slots of a control endpoint bring their own, and an isochronous one has none */
 VOID NTAPI EhciSetEndpointDataToggle(PVOID Extension, PVOID Endpoint, ULONG Toggle)
 {
     PEHCI_PIPE Pipe = Endpoint;
-    const ULONG Token = Pipe->Head->Work.Token & ~QTD_TOGGLE;
 
     UNREFERENCED_PARAMETER(Extension);
 
-    Pipe->Head->Work.Token = Token | (Toggle ? QTD_TOGGLE : 0);
+    if (!IsIso(Pipe))
+        Pipe->Head->Work.Token = (Pipe->Head->Work.Token & ~QTD_TOGGLE) | (Toggle ? QTD_TOGGLE : 0);
 }

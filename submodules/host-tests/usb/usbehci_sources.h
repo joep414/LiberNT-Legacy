@@ -10,6 +10,7 @@
 #include "drivers/usb/usbehci/events.c"
 #include "drivers/usb/usbehci/ring.c"
 #include "drivers/usb/usbehci/frames.c"
+#include "drivers/usb/usbehci/iso.c"
 #include "drivers/usb/usbehci/pipe.c"
 #include "drivers/usb/usbehci/job.c"
 #include "drivers/usb/usbehci/ports.c"

@@ -104,7 +104,19 @@ typedef struct _HW_PIPE
     ULONG Packets, EmptyPackets, ToggleErrors, OrderErrors, Visits, VisitFrames[32], VisitMicroframes[8];
     UCHAR Setup[8];
     ULONG Setups, StatusStages, DataSent, DataReceived;
+    /* Isochronous: transactions in a microframe, and the bytes that the device sends in a packet, or 0 for a full one */
+    ULONG Transactions, IsoLength;
 } HW_PIPE, *PHW_PIPE;
+
+/* The isochronous packets that went over the bus. The microframe is that of the (first) start split */
+typedef struct _HW_ISO_PACKET
+{
+    PHW_PIPE Pipe;
+    ULONG Microframe, Length;
+} HW_ISO_PACKET;
+
+static HW_ISO_PACKET HwIsoLog[16384];
+static ULONG HwIsoCount;
 
 static HW_PIPE HwPipes[64];
 static ULONG HwPipeCount;
@@ -498,14 +510,207 @@ static VOID HwRunAsync(VOID)
     }
 }
 
+/* The device sends or gets a part of a packet. The data is in pages of which only the numbers of these two are used */
+static VOID HwCopyIso(PHW_PIPE Pipe, ULONG FirstPage, ULONG SecondPage, ULONG Offset, ULONG Length)
+{
+    ULONG Position, Address, i;
+    UCHAR Value;
+
+    for (i = 0; i < Length; i++)
+    {
+        Position = Offset + i;
+        Address = Position < 0x1000 ? (FirstPage & ~0xFFF) + Position : (SecondPage & ~0xFFF) + Position - 0x1000;
+        Value = HwPattern(Pipe->Address + Pipe->Endpoint, Pipe->In ? Pipe->Sent++ : Pipe->Received++);
+        if (Pipe->In)
+            *(PUCHAR)HwMap(Address) = Value;
+        else if (*(PUCHAR)HwMap(Address) != Value)
+            Pipe->OrderErrors++;
+    }
+}
+
+static VOID HwLogIso(PHW_PIPE Pipe, ULONG Microframe, ULONG Length)
+{
+    if (HwIsoCount == RTL_NUMBER_OF(HwIsoLog))
+        HostFail("too many isochronous packets");
+    HwIsoLog[HwIsoCount].Pipe = Pipe;
+    HwIsoLog[HwIsoCount].Microframe = Microframe;
+    HwIsoLog[HwIsoCount++].Length = Length;
+    Pipe->Packets++;
+}
+
+static VOID HwInterruptOnCompletion(VOID)
+{
+    HwSetOp(OP_STATUS, HwOp(OP_STATUS) | 1);
+    HwInterrupts++;
+}
+
+/* The answer of the next packet: HW_ANSWER_DATA, or an error that the test wants */
+static ULONG HwIsoAnswer(PHW_PIPE Pipe)
+{
+    if (Pipe->Answer == HW_ANSWER_DATA || Pipe->Packets < Pipe->AnswerAfter || !Pipe->AnswerCount)
+        return HW_ANSWER_DATA;
+    Pipe->AnswerCount--;
+    return Pipe->Answer;
+}
+
+/* One transaction of an isochronous descriptor, EHCI 3.3 and 4.7 */
+static VOID HwExecuteIso(PULONG Itd, ULONG Microframe)
+{
+    ULONG Transaction = Itd[1 + (Microframe & 7)], Page = (Transaction >> 12) & 7, Offset = Transaction & 0xFFF;
+    ULONG Length = (Transaction >> 16) & 0xFFF, Status = 0, i;
+    PHW_PIPE Pipe;
+
+    if (!(Transaction & 0x80000000))
+        return;
+    HwTransactions++;
+    for (i = 16; i < 23; i++)
+    {
+        if (Itd[i])
+            HwBad("an isochronous buffer above 4 GB");
+    }
+
+    Pipe = HwFindPipe(Itd[9] & 0x7F, (Itd[9] >> 8) & 0xF, (Itd[10] >> 11) & 1);
+    if (!Pipe)
+    {
+        HwBad("an isochronous descriptor for an endpoint that does not exist");
+        return;
+    }
+    if (Pipe->Speed != 2 || Pipe->MaxPacket != (Itd[10] & 0x7FF) || Pipe->Transactions != (Itd[11] & 3))
+        HwBad("the isochronous descriptor does not describe the endpoint");
+    if (Length > Pipe->MaxPacket * Pipe->Transactions)
+        HwBad("an isochronous packet is too long");
+    if (Page + (Offset + Length > 0x1000) > 6)
+        HwBad("an isochronous descriptor is longer than its seven pages");
+
+    switch (HwIsoAnswer(Pipe))
+    {
+        case HW_ANSWER_ERROR: Status = 0x10000000; break;
+        case HW_ANSWER_BABBLE: Status = 0x20000000; break;
+        case HW_ANSWER_BUFFER: Status = 0x40000000; break;
+    }
+    if (!Status)
+    {
+        if (Pipe->In && Pipe->IsoLength)
+            Length = min(Length, Pipe->IsoLength);
+        HwCopyIso(Pipe, Itd[9 + Page], Page < 6 ? Itd[10 + Page] : 0, Offset, Length);
+    }
+    HwLogIso(Pipe, Microframe, Status ? 0 : Length);
+
+    Transaction = (Transaction & 0x0000FFFF) | (Length << 16) | Status;
+    KeMemoryBarrier();
+    Itd[1 + (Microframe & 7)] = Transaction;
+    if (Transaction & 0x8000)
+        HwInterruptOnCompletion();
+}
+
+/* The start or the complete split of a microframe, EHCI 3.4 and 4.12.3. Bit 1 of the token tells that the start was there */
+static VOID HwExecuteSplitIso(PULONG Sitd, ULONG Microframe)
+{
+    ULONG Token = Sitd[3], Bit = 1u << (Microframe & 7), Left = (Token >> 16) & 0x3FF, Count = Sitd[5] & 7, Part, Offset;
+    BOOLEAN In = Sitd[1] >> 31, IsStart = (Sitd[2] & Bit) != 0;
+    ULONG Status = 0;
+    PHW_PIPE Pipe;
+
+    if (!(Token & 0x80) || !((Sitd[2] | Sitd[2] >> 8) & Bit))
+        return;
+    HwTransactions++;
+    if (!(Sitd[6] & 1) || Sitd[7] || Sitd[8])
+        HwBad("a back pointer, or a split isochronous buffer above 4 GB");
+
+    Pipe = HwFindPipe(Sitd[1] & 0x7F, (Sitd[1] >> 8) & 0xF, In);
+    if (!Pipe)
+    {
+        HwBad("a split isochronous descriptor for an endpoint that does not exist");
+        return;
+    }
+    if (Pipe->Speed || ((Sitd[1] >> 16) & 0x7F) != Pipe->Hub || ((Sitd[1] >> 24) & 0x7F) != Pipe->Port)
+        HwBad("the split isochronous descriptor names another translator port");
+    if ((Sitd[2] & 0xFF) != Pipe->StartMask || ((Sitd[2] >> 8) & 0xFF) != Pipe->CompleteMask)
+        HwBad("the microframe masks are not those of the isochronous endpoint");
+    if (Left > Pipe->MaxPacket)
+        HwBad("a split isochronous packet is too long");
+
+    if (IsStart && !(Token & 2))
+    {
+        if (!In && (Count != max((Left + 187) / 188, 1) || ((Sitd[5] >> 3) & 3) != (Left > 188)))
+            HwBad("the start splits do not fit the length of the packet");
+        switch (HwIsoAnswer(Pipe))
+        {
+            case HW_ANSWER_ERROR: Status = 0x08; break;
+            case HW_ANSWER_BABBLE: Status = 0x10; break;
+            case HW_ANSWER_BUFFER: Status = 0x20; break;
+            case HW_ANSWER_MISSED: Status = 0x04; break;
+            case HW_ANSWER_STALL: Status = 0x40; break;
+        }
+        HwLogIso(Pipe, Microframe, Status ? 0 : In && Pipe->IsoLength ? min(Left, Pipe->IsoLength) : Left);
+        Pipe->DataSent = 0;
+    }
+    else if (!(Token & 2) || (In && IsStart))
+    {
+        return;
+    }
+
+    if (!Status && In && IsStart)
+    {
+        Sitd[3] = Token | 2;
+        return;
+    }
+    if (!Status)
+    {
+        Part = min(Left, 188);
+        if (In && Pipe->IsoLength)
+            Part = min(Part, Pipe->IsoLength - min(Pipe->DataSent, Pipe->IsoLength));
+        /* Bit 30 tells that the controller is in the second page */
+        Offset = Sitd[4] & 0xFFF;
+        if (Token & 0x40000000)
+            HwCopyIso(Pipe, Sitd[5], 0, Offset, Part);
+        else
+            HwCopyIso(Pipe, Sitd[4], Sitd[5], Offset, Part);
+        if (Offset + Part >= 0x1000)
+            Token |= 0x40000000;
+        Sitd[4] = (Sitd[4] & ~0xFFF) | ((Offset + Part) & 0xFFF);
+        Left -= Part;
+        Pipe->DataSent += Part;
+        Token = (Token & ~0x03FF0000) | (Left << 16) | 2;
+        if (!In)
+            Sitd[5]--;
+        if (In ? Left && (!Pipe->IsoLength || Pipe->DataSent < Pipe->IsoLength) : Count > 1)
+        {
+            Sitd[3] = Token;
+            return;
+        }
+        if (!In && Left)
+            HwBad("a split isochronous packet goes out without its end");
+    }
+
+    KeMemoryBarrier();
+    Sitd[3] = (Token & ~0x82) | Status;
+    if (Token & 0x80000000)
+        HwInterruptOnCompletion();
+}
+
 static VOID HwRunPeriodic(ULONG Microframe)
 {
     PULONG List = HwMap(HwOp(OP_PERIODIC));
     ULONG Link = List[(Microframe >> 3) & 1023], Count = 0, i;
+    BOOLEAN HasQueue = FALSE;
     PULONG Qh;
 
     while (!(Link & 1))
     {
+        if (!(Link & 2) && !HasQueue && ++Count <= 200)
+        {
+            Qh = HwMap(Link & ~0x1F);
+            if ((Link & 0xFFF) > 0x1000 - 92)
+                HwBad("an isochronous descriptor crosses a page");
+            if (Link & 4)
+                HwExecuteSplitIso(Qh, Microframe);
+            else
+                HwExecuteIso(Qh, Microframe);
+            Link = Qh[0];
+            continue;
+        }
+        HasQueue = TRUE;
         if ((Link & 6) != 2 || ++Count > 200)
         {
             HwBad("the periodic schedule is broken");
@@ -787,6 +992,12 @@ static VOID NTAPI PortCompleteTransfer(PVOID Ext, PVOID Endpoint, PVOID Paramete
     Transfer->IsQueued = FALSE;
 }
 
+static ULONG NTAPI PortCompleteIsoTransfer(PVOID Ext, PVOID Endpoint, PVOID Parameters, ULONG Length)
+{
+    PortCompleteTransfer(Ext, Endpoint, Parameters, USBD_STATUS_SUCCESS, Length);
+    return Length;
+}
+
 static ULONG NTAPI PortInvalidateController(PVOID Ext, ULONG Type)
 {
     if (Type == USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT)
@@ -873,6 +1084,7 @@ NTSTATUS NTAPI USBPORT_RegisterUSBPortDriver(PDRIVER_OBJECT DriverObject, ULONG 
     Packet->UsbPortInvalidateRootHub = PortInvalidateRootHub;
     Packet->UsbPortInvalidateEndpoint = PortInvalidateEndpoint;
     Packet->UsbPortCompleteTransfer = PortCompleteTransfer;
+    Packet->UsbPortCompleteIsoTransfer = PortCompleteIsoTransfer;
     Packet->UsbPortGetMappedVirtualAddress = PortMap;
     Packet->UsbPortRequestAsyncCallback = PortRequestCallback;
     Packet->UsbPortReadWriteConfigSpace = PortConfigSpace;
@@ -985,6 +1197,27 @@ static ULONG OpenAt = MAXULONG;
 
 static BOOLEAN ExactBuffers;
 
+/* Of a high speed isochronous endpoint: transactions in a microframe, and bInterval when it is not that of the period */
+static ULONG OpenTransactions = 1, OpenInterval;
+
+/* The port driver has found a place for the endpoint, here it is not the first one */
+static VOID PlaceIsoPipe(PUSBPORT_ENDPOINT_PROPERTIES Properties, BOOLEAN In)
+{
+    ULONG Splits = max((Properties->MaxPacketSize + 187) / 188, 1);
+
+    if (Properties->DeviceSpeed == UsbHighSpeed)
+    {
+        Properties->TransactionPerMicroframe = (UCHAR)OpenTransactions;
+        Properties->TotalMaxPacketSize = (USHORT)(Properties->MaxPacketSize * OpenTransactions);
+        Properties->Reserved4 = (UCHAR)(OpenInterval ? OpenInterval : (ULONG)__builtin_ctz(Properties->Period | 32) + 1);
+        Properties->InterruptScheduleMask = (UCHAR)(1 << (min(max(Properties->Period, 1), 8) - 1));
+        return;
+    }
+    Properties->Reserved4 = 1;
+    Properties->InterruptScheduleMask = (UCHAR)(In ? 0x02 : ((1 << Splits) - 1) << 1);
+    Properties->SplitCompletionMask = (UCHAR)(In ? ((1 << min(Splits + 2, 5)) - 1) << 3 : 0);
+}
+
 /* The miniport decides where in the memory of an endpoint it is */
 static PULONG QueueHeadOf(PTEST_PIPE Pipe)
 {
@@ -1037,6 +1270,8 @@ static MPSTATUS TryOpen(PTEST_PIPE Pipe, ULONG Type, USB_DEVICE_SPEED Speed, BOO
             Pipe->Properties.SplitCompletionMask = 0x38;
         }
     }
+    if (Type == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
+        PlaceIsoPipe(&Pipe->Properties, In);
 
     Packet->QueryEndpointRequirements(Extension, &Pipe->Properties, &Requirements);
     HOST_CHECK(Requirements.HeaderBufferSize && Requirements.HeaderBufferSize <= PA_PIPE_SIZE - 0x1000);
@@ -1053,6 +1288,7 @@ static MPSTATUS TryOpen(PTEST_PIPE Pipe, ULONG Type, USB_DEVICE_SPEED Speed, BOO
     Pipe->Hw->Speed = Speed == UsbHighSpeed ? 2 : Speed == UsbLowSpeed ? 1 : 0;
     Pipe->Hw->In = In;
     Pipe->Hw->MaxPacket = MaxPacket;
+    Pipe->Hw->Transactions = Pipe->Properties.TransactionPerMicroframe;
     Pipe->Hw->Hub = Speed == UsbHighSpeed ? 0 : 9;
     Pipe->Hw->Port = Speed == UsbHighSpeed ? 0 : 4;
     Pipe->Hw->StartMask = Pipe->Properties.InterruptScheduleMask;

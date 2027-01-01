@@ -75,8 +75,35 @@
 #define USBLEGCTLSTS_CLEAR          (7u << 29)
 
 /* 3.1 and 3.6: what stands in a link of a schedule */
+#define LINK_ITD                    (0u << 1)
 #define LINK_QH                     (1u << 1)
+#define LINK_SITD                   (2u << 1)
 #define LINK_END                    (1u << 0)
+
+/* 3.3: a frame of a high speed isochronous endpoint. The controller writes the length that it has received */
+#define ITD_PAGE(Number)            ((Number) << 12)
+#define ITD_IOC                     (1u << 15)
+#define ITD_BYTES(Count)            ((Count) << 16)
+#define ITD_BYTES_DONE(Transaction) (((Transaction) >> 16) & 0xFFF)
+#define ITD_XACT_ERROR              (1u << 28)
+#define ITD_BABBLE                  (1u << 29)
+#define ITD_BUFFER_ERROR            (1u << 30)
+#define ITD_ACTIVE                  (1u << 31)
+#define ITD_IN                      (1u << 11)
+#define ITD_PAGES                   7
+
+/* 3.4: a frame of a full speed isochronous endpoint behind a translator. The controller counts the bytes down */
+#define SITD_PORT(Number)           ((Number) << 24)
+#define SITD_IN                     (1u << 31)
+#define SITD_ERRORS                 0x7Cu
+#define SITD_BABBLE                 (1u << 4)
+#define SITD_BUFFER_ERROR           (1u << 5)
+#define SITD_ACTIVE                 (1u << 7)
+#define SITD_BYTES(Count)           ((Count) << 16)
+#define SITD_BYTES_LEFT(Token)      (((Token) >> 16) & 0x3FF)
+#define SITD_IOC                    (1u << 31)
+#define SITD_BEGIN                  (1u << 3)
+#define SITD_START_BYTES            188
 
 /* 3.5.3: the token of a transfer descriptor, and of a queue head */
 #define QTD_PING                    (1u << 0)
@@ -117,6 +144,26 @@
 #define QH_MULT(Count)              ((Count) << 30)
 
 #define FRAME_LIST_LENGTH           1024
+#define MICROFRAMES                 8
+
+typedef struct _EHCI_ITD
+{
+    ULONG Link;
+    ULONG Transaction[MICROFRAMES];
+    ULONG Page[ITD_PAGES];
+    ULONG PageHigh[ITD_PAGES];
+} EHCI_ITD;
+
+typedef struct _EHCI_SITD
+{
+    ULONG Link;
+    ULONG Endpoint;
+    ULONG Schedule;
+    ULONG Token;
+    ULONG Page[2];
+    ULONG Back;
+    ULONG PageHigh[2];
+} EHCI_SITD;
 
 /* The part that a descriptor and a queue head have in common, the controller copies it from one to the other */
 typedef struct _EHCI_WORK
@@ -148,6 +195,8 @@ typedef struct _EHCI_QH
 } EHCI_QH;
 typedef volatile EHCI_QH *PEHCI_QH;
 
+C_ASSERT(sizeof(EHCI_ITD) == 92);
+C_ASSERT(sizeof(EHCI_SITD) == 36);
 C_ASSERT(sizeof(EHCI_WORK) == 52);
 C_ASSERT(sizeof(EHCI_QTD) == 64);
 C_ASSERT(FIELD_OFFSET(EHCI_QH, Work) == 16);

@@ -7,8 +7,6 @@
 
 #include "ehci.h"
 
-#define MICROFRAMES 8
-
 static VOID LinkFrames(PEHCI_HOST Host)
 {
     ULONG First[2 * EHCI_ROUND], Period, Offset, i;
@@ -35,7 +33,7 @@ static VOID LinkFrames(PEHCI_HOST Host)
         }
     }
     for (i = 0; i < FRAME_LIST_LENGTH; i++)
-        EhciSetLink(&Host->FrameList[i], First[EHCI_ROUND + i % EHCI_ROUND]);
+        EhciSetLink(EhciFindQueueLink(Host, i), First[EHCI_ROUND + i % EHCI_ROUND]);
 }
 
 VOID EhciMakeFrames(PEHCI_HOST Host)
@@ -44,6 +42,7 @@ VOID EhciMakeFrames(PEHCI_HOST Host)
 
     for (i = 0; i < RTL_NUMBER_OF(Host->Nodes); i++)
         InitializeListHead(&Host->Nodes[i]);
+    InitializeListHead(&Host->IsoPipes);
     LinkFrames(Host);
 }
 
@@ -56,6 +55,7 @@ VOID EhciEmptyFrames(PEHCI_HOST Host)
         while (!IsListEmpty(&Host->Nodes[i]))
             CONTAINING_RECORD(RemoveHeadList(&Host->Nodes[i]), EHCI_PIPE, Link)->Place = EhciOutside;
     }
+    EhciEmptyIso(Host);
     Host->FramePipes = 0;
 }
 

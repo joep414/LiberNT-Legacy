@@ -4,6 +4,7 @@ list(APPEND SOURCE
     events.c
     frames.c
     host.c
+    iso.c
     job.c
     pipe.c
     ports.c
