@@ -292,7 +292,7 @@ VIDMEM_fpAllocateRectangular(
     _Out_ PDWORD pcjSize)
 {
     LPVMEMR pNode, pBest = NULL, apSpare[4] = {NULL}, pUsed;
-    DWORD dwXAlignment, dwYAlignment, xBest = 0, yBest = 0, xBase, yBase;
+    DWORD dwXAlignment, dwYAlignment, xBest = 0, yBest = 0, xBase;
     DWORD cxLeft, cxRight, cyTop, cyBottom, x, y, cx, cy;
     ULONGLONG ullWidth, ullX, ullY, ullWaste, ullBestWaste = MAXULONGLONG;
     ULONG cSpare = 0, i;
@@ -303,13 +303,13 @@ VIDMEM_fpAllocateRectangular(
     if (dwXAlignment == 0 || ullWidth > pHeap->cjWidth || cLines > pHeap->cLines)
         return 0;
 
+    /* Drivers count aligned lines from the start of the heap: one may hold a single surface and start at any line */
     xBase = (DWORD)(pHeap->fpStart % pHeap->vmh.stride);
-    yBase = (DWORD)(pHeap->fpStart / pHeap->vmh.stride);
 
     for (pNode = pHeap->vmh.freeList; pNode != NULL; pNode = pNode->next)
     {
         ullX = VIDMEM_ullAlignUp((ULONGLONG)xBase + pNode->x, dwXAlignment) - xBase;
-        ullY = VIDMEM_ullAlignUp((ULONGLONG)yBase + pNode->y, dwYAlignment) - yBase;
+        ullY = VIDMEM_ullAlignUp(pNode->y, dwYAlignment);
         if (pHeap->fpStart + ullY * pHeap->vmh.stride + ullX == 0)
             ullY += dwYAlignment;
         if (ullX + ullWidth > (ULONGLONG)pNode->x + pNode->cx ||

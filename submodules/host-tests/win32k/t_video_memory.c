@@ -167,7 +167,7 @@ static void TestRectangularBasics(void)
     Expect("rectangles use the display pitch", a == 4096 * 768 + 1024 && lPitch == 4096);
     sa.Rectangular.dwXAlignment = 256; sa.Rectangular.dwYAlignment = 16;
     b = Alloc(&vm, 1000, 33, &sa, &lPitch);
-    Expect("the rectangular alignments are respected", b != 0 && (b % 4096) % 256 == 0 && (b / 4096) % 16 == 0);
+    Expect("the rectangular alignments are respected", b != 0 && (b % 4096) % 256 == 0 && (b / 4096 - 768) % 16 == 0);
     Expect("a rectangle wider than the heap fails", Alloc(&vm, 3073, 1, NULL, NULL) == 0);
     Expect("a rectangle taller than the heap fails", Alloc(&vm, 4, 257, NULL, NULL) == 0);
     VIDMEM_vQueryUsage(vm.lpHeap, &cjTotal, &cjFree);
@@ -176,6 +176,13 @@ static void TestRectangularBasics(void)
     c = Alloc(&vm, 3072, 256, NULL, NULL);
     Expect("an empty rectangular heap is whole again", c == 4096 * 768 + 1024);
     VidMemFree(vm.lpHeap, c);
+    VIDMEM_vDeleteHeap(&vm);
+
+    /* One heap for each buffer of a flip chain, starting at any line */
+    vm = Rectangular(0x1010000, 2048, 768);
+    sa.Rectangular.dwXAlignment = sa.Rectangular.dwYAlignment = 128;
+    Expect("lines are aligned from the start of the heap", VIDMEM_bInitializeHeap(&vm, 4096) &&
+           Alloc(&vm, 2048, 768, &sa, &lPitch) == 0x1010000 && lPitch == 4096);
     VIDMEM_vDeleteHeap(&vm);
     Expect("rectangles leak nothing", Leaked() == 0 && cSemaphores == 0 && cHeld == 0);
 }
@@ -234,7 +241,7 @@ static void TestRandom(int bRect)
                 cx = (cx + 3) & ~3;
                 bOk &= l == 1024 && Mark(o % 1024, o / 1024, cx, cy, 0, 1);
                 if (sa.Rectangular.dwXAlignment) bOk &= (fp % 1024) % sa.Rectangular.dwXAlignment == 0;
-                if (sa.Rectangular.dwYAlignment) bOk &= (fp / 1024) % sa.Rectangular.dwYAlignment == 0;
+                if (sa.Rectangular.dwYAlignment) bOk &= (o / 1024) % sa.Rectangular.dwYAlignment == 0;
                 cjUsed += cx * cy;
             }
             else
