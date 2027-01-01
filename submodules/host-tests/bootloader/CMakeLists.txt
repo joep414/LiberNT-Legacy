@@ -6,6 +6,13 @@
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/legacy_boot_services.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/registry.c
+        BLOCKS "static const PCWSTR OslLegacyBootServices" "};" FUNCTIONS OslDisableLegacyBootServices)
+    add_executable(bootloader_legacy_boot_services t_legacy_boot_services.c ${CMAKE_CURRENT_BINARY_DIR}/legacy_boot_services.h)
+    target_compile_options(bootloader_legacy_boot_services PRIVATE -std=c11 -g -Wall)
+    target_include_directories(bootloader_legacy_boot_services PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.legacy_boot_services COMMAND bootloader_legacy_boot_services)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
         ${BOOTLOADER_CMLIB}/cmbigvalue.c

@@ -373,7 +373,7 @@ OslDisableLegacyBootServices(VOID)
         if (Value->Type == REG_DWORD &&
             CmpIsKeyValueSmall(&Length, Value->DataLength) &&
             Length == sizeof(ULONG) &&
-            Value->Data != SERVICE_DISABLED)
+            Value->Data < SERVICE_DEMAND_START)
         {
             Value->Data = SERVICE_DISABLED;
         }
