@@ -5,7 +5,7 @@ typedef struct _EDRIVEROBJ
 {
     BASEOBJECT baseobj;
     DRIVEROBJ drvobj;
-    PVOID reserved;
+    struct _LDEVOBJ *pldev;
 } EDRIVEROBJ, *PEDRIVEROBJ;
 
 typedef DRIVEROBJ *PDRIVEROBJ;

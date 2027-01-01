@@ -31,6 +31,7 @@ DRIVEROBJ_vCleanup(PVOID pObject)
     {
         NT_VERIFY(pFreeProc(&pedo->drvobj));
     }
+    EngUnloadImage(pedo->pldev);
 }
 
 /** Public interface **********************************************************/
@@ -60,6 +61,8 @@ EngCreateDriverObj(
     pedo->drvobj.pFreeProc = pFreeObjProc;
     pedo->drvobj.hdev = hdev;
     pedo->drvobj.dhpdev = ppdev->dhpdev;
+    pedo->pldev = ppdev->pldev;
+    LDEVOBJ_vReference(pedo->pldev);
 
     /* Unlock the object */
     DRIVEROBJ_UnlockObject(pedo);

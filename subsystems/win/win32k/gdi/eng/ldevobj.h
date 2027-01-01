@@ -55,6 +55,10 @@ LDEVOBJ_pLoadInternal(
     _In_ PFN_DrvEnableDriver pfnEnableDriver,
     _In_ ULONG ldevtype);
 
+VOID
+LDEVOBJ_vReference(
+    _Inout_ PLDEVOBJ pldev);
+
 PLDEVOBJ
 APIENTRY
 LDEVOBJ_pLoadDriver(
