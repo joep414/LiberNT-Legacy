@@ -1446,6 +1446,78 @@ QueryRegistryCallback(
 }
 
 /*
+ * A value name may lead through subkeys of the adapter key, as in "SubKey1\\Value1".
+ * Returns the path of the key that holds the value, and the name of the value in that key.
+ */
+static
+PWSTR
+IntVideoPortAllocateValueKeyPath(
+    _In_ PCUNICODE_STRING AdapterKey,
+    _In_ PCWSTR Name,
+    _Out_ PCWSTR *ValueName)
+{
+    PCWSTR Separator = wcsrchr(Name, L'\\');
+    SIZE_T KeyLength = AdapterKey->Length / sizeof(WCHAR);
+    SIZE_T SubkeyLength = (Separator != NULL) ? (SIZE_T)(Separator - Name) : 0;
+    PWSTR Path;
+
+    *ValueName = (Separator != NULL) ? Separator + 1 : Name;
+
+    Path = ExAllocatePoolWithTag(PagedPool, (KeyLength + 1 + SubkeyLength + 1) * sizeof(WCHAR), TAG_VIDEO_PORT);
+    if (Path == NULL)
+        return NULL;
+
+    RtlCopyMemory(Path, AdapterKey->Buffer, KeyLength * sizeof(WCHAR));
+    if (SubkeyLength != 0)
+    {
+        Path[KeyLength++] = L'\\';
+        RtlCopyMemory(&Path[KeyLength], Name, SubkeyLength * sizeof(WCHAR));
+    }
+    Path[KeyLength + SubkeyLength] = UNICODE_NULL;
+    return Path;
+}
+
+/* Writes a value of the adapter key, and creates the subkeys that lead to it */
+static
+NTSTATUS
+IntVideoPortWriteAdapterValue(
+    _In_ PCUNICODE_STRING AdapterKey,
+    _In_ PCWSTR Name,
+    _In_reads_bytes_(ValueLength) PVOID ValueData,
+    _In_ ULONG ValueLength)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PCWSTR ValueName;
+    PWSTR Path, Separator;
+
+    Path = IntVideoPortAllocateValueKeyPath(AdapterKey, Name, &ValueName);
+    if (Path == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Separator = &Path[AdapterKey->Length / sizeof(WCHAR)];
+    while (*Separator != UNICODE_NULL && NT_SUCCESS(Status))
+    {
+        for (++Separator; *Separator != UNICODE_NULL && *Separator != L'\\'; ++Separator);
+        if (*Separator == UNICODE_NULL)
+        {
+            Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, Path);
+        }
+        else
+        {
+            *Separator = UNICODE_NULL;
+            Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, Path);
+            *Separator = L'\\';
+        }
+    }
+
+    if (NT_SUCCESS(Status))
+        Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Path, ValueName, REG_BINARY, ValueData, ValueLength);
+
+    ExFreePoolWithTag(Path, TAG_VIDEO_PORT);
+    return Status;
+}
+
+/*
  * @unimplemented
  */
 
@@ -1474,7 +1546,6 @@ VideoPortGetRegistryParameters(
 
     QueryTable[0].QueryRoutine = QueryRegistryCallback;
     QueryTable[0].Flags = RTL_QUERY_REGISTRY_REQUIRED;
-    QueryTable[0].Name = ParameterName;
 
     {
         const UNICODE_STRING *registryPaths[] = {
@@ -1483,6 +1554,8 @@ VideoPortGetRegistryParameters(
         };
         ULONG idx;
         const UNICODE_STRING *winningPath = NULL;
+        PCWSTR ValueName;
+        PWSTR Path;
 
         Status = STATUS_UNSUCCESSFUL;
         for (idx = 0; idx < RTL_NUMBER_OF(registryPaths); ++idx)
@@ -1491,12 +1564,18 @@ VideoPortGetRegistryParameters(
             if (!candidate || candidate->Buffer == NULL || candidate->Length == 0)
                 continue;
 
-            TRACE_(VIDEOPRT, "Querying registry parameters at %wZ\n", candidate);
+            Path = IntVideoPortAllocateValueKeyPath(candidate, ParameterName, &ValueName);
+            if (Path == NULL)
+                return ERROR_NOT_ENOUGH_MEMORY;
+
+            TRACE_(VIDEOPRT, "Querying registry parameters at %S\n", Path);
+            QueryTable[0].Name = (PWSTR)ValueName;
             Status = RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
-                                            candidate->Buffer,
+                                            Path,
                                             QueryTable,
                                             &Context,
                                             NULL);
+            ExFreePoolWithTag(Path, TAG_VIDEO_PORT);
             if (NT_SUCCESS(Status))
             {
                 winningPath = candidate;
@@ -1544,12 +1623,7 @@ VideoPortSetRegistryParameters(
     TRACE_(VIDEOPRT, "VideoPortSetRegistryParameters ParameterName %S\n", ValueName);
     ASSERT_IRQL_LESS_OR_EQUAL(PASSIVE_LEVEL);
 
-    Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE,
-                                   DeviceExtension->RegistryPath.Buffer,
-                                   ValueName,
-                                   REG_BINARY,
-                                   ValueData,
-                                   ValueLength);
+    Status = IntVideoPortWriteAdapterValue(&DeviceExtension->RegistryPath, ValueName, ValueData, ValueLength);
     if (Status != NO_ERROR)
         WARN_(VIDEOPRT, "VideoPortSetRegistryParameters error 0x%x for legacy path %wZ\n",
               Status,
@@ -1557,12 +1631,7 @@ VideoPortSetRegistryParameters(
 
     if (DeviceExtension->NewRegistryPath.Buffer && DeviceExtension->NewRegistryPath.Length != 0)
     {
-        NTSTATUS NewStatus = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE,
-                                                   DeviceExtension->NewRegistryPath.Buffer,
-                                                   ValueName,
-                                                   REG_BINARY,
-                                                   ValueData,
-                                                   ValueLength);
+        NTSTATUS NewStatus = IntVideoPortWriteAdapterValue(&DeviceExtension->NewRegistryPath, ValueName, ValueData, ValueLength);
         if (!NT_SUCCESS(NewStatus))
         {
             WARN_(VIDEOPRT, "VideoPortSetRegistryParameters error 0x%x for Control\\Video path %wZ\n",
