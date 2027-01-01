@@ -256,6 +256,36 @@ static VOID TestTimeouts(VOID)
     }
 }
 
+/* Nobody else looks at an isochronous endpoint whose last packet was missed. The transfer itself goes on. */
+static VOID TestIsochronous(VOID)
+{
+    PUSBPORT_TRANSFER Transfer;
+    ULONG i;
+
+    for (i = 0; i < 4; i++)
+    {
+        BOOLEAN IsIsochronous = (i & 1) != 0, IsActive = (i & 2) != 0;
+
+        Start();
+        Transfer = Prepare();
+        if (IsIsochronous)
+            Endpoint->EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_ISOCHRONOUS;
+        Transfer->TimeOut = 0;
+        Transfer->Flags = IsActive ? USBPORT_TRANSFER_SUBMITTED : 0;
+        InsertTailList(IsActive ? &Endpoint->TransferList : &Endpoint->WaitingTransfers, &Transfer->TransferLink);
+        Signals = 0;
+
+        Expire();
+
+        HOST_CHECK_MSG((Endpoint->VisitLink.Flink != NULL) == (IsIsochronous && IsActive) && Signals == (IsIsochronous && IsActive),
+                       "case %u: %u visits of the endpoint", (unsigned)i, (unsigned)Signals);
+        HOST_CHECK(Transfer->Flags == (IsActive ? USBPORT_TRANSFER_SUBMITTED : 0) && !Endpoint->TimeoutPin && !HeldCount);
+        RemoveEntryList(&Transfer->TransferLink);
+        ExFreePoolWithTag(Transfer, USB_PORT_TAG);
+        USBPORT_StopControllerTimer(Extension);
+    }
+}
+
 /* The DPC stops at one of its steps until the other processor has come as far as it is told, or waits for the DPC */
 static ULONG StopPlace, StepsToWait;
 static volatile ULONG DpcSteps, StopSteps;
@@ -394,6 +424,7 @@ int main(void)
     TestStart();
     TestPowerStates();
     TestTimeouts();
+    TestIsochronous();
     TestStopRace();
     TestSuspendRace();
     Discard();

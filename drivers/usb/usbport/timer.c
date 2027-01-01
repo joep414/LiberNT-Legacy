@@ -67,7 +67,7 @@ USBPORT_TimeoutEndpoint(
     _In_ PUSBPORT_ENDPOINT Endpoint,
     _In_ ULONGLONG Now)
 {
-    BOOLEAN IsCancelled = FALSE, IsAborted = FALSE;
+    BOOLEAN IsCancelled = FALSE, IsAborted = FALSE, IsIsochronous;
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->FlushLock);
     KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointLock);
@@ -75,13 +75,17 @@ USBPORT_TimeoutEndpoint(
     USBPORT_TimeoutTransfers(Endpoint, &Endpoint->WaitingTransfers, Now, &IsCancelled, &IsAborted);
     USBPORT_TimeoutTransfers(Endpoint, &Endpoint->TransferList, Now, &IsCancelled, &IsAborted);
 
+    /* A controller that misses the frame of the last packet raises no interrupt for it */
+    IsIsochronous = Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS &&
+                    !IsListEmpty(&Endpoint->TransferList);
+
     KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointLock);
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->FlushLock);
 
     if (IsCancelled)
         USBPORT_FlushCancelList(Endpoint);
 
-    if (IsAborted)
+    if (IsAborted || IsIsochronous)
         USBPORT_InvalidateEndpointHandler(Endpoint->FdoDevice, Endpoint, USBPORT_VISIT_BY_THREAD);
 }
 
