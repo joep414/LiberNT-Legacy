@@ -6,7 +6,7 @@
 add_subdirectory(bootstrap)
 add_subdirectory(atomic)
 
-foreach(name IN ITEMS copymemory forcesectionclosed imagesectionwait mdlcache mdlmapuser)
+foreach(name IN ITEMS copymemory forcesectionclosed imagesectionwait lockcompletion mdlcache mdlmapuser)
     host_c_test(NAME mm.${name} SOURCE t_${name}.c COMPONENT ntoskrnl)
 endforeach()
 foreach(arch IN ITEMS amd64 arm64)

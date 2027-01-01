@@ -31,13 +31,17 @@ typedef struct _MI_RWLOCK
 
 #define MI_KM_EXCLUSIVE_SPINS           4096
 
+/*
+ * A guarded region, not a critical one: an I/O completion is a special kernel APC that stores its result in user memory,
+ * and the page fault of that store takes the lock of the address space again.
+ */
 FORCEINLINE
 VOID
 MiKmAcquireExclusive(PMI_RWLOCK Lock)
 {
     ULONG Spins = (KeNumberProcessors > 1) ? MI_KM_EXCLUSIVE_SPINS : 0;
 
-    KeEnterCriticalRegion();
+    KeEnterGuardedRegion();
     for (;;)
     {
         if (*(PVOID volatile *)&Lock->Readers.Ptr == NULL &&
@@ -79,10 +83,10 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_BLOCK_SUSPEND()              KeEnterCriticalRegion()
 #define MI_ALLOW_SUSPEND()              KeLeaveCriticalRegion()
 #define MI_RW_INIT(l)                   do { ExInitializePushLock(&(l)->Readers); KeInitializeGuardedMutex(&(l)->Writers); } while (0)
-#define MI_RW_ACQUIRE_SHARED(l)         do { KeEnterCriticalRegion(); ExAcquirePushLockShared(&(l)->Readers); } while (0)
-#define MI_RW_RELEASE_SHARED(l)         do { ExReleasePushLockShared(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)
+#define MI_RW_ACQUIRE_SHARED(l)         do { KeEnterGuardedRegion(); ExAcquirePushLockShared(&(l)->Readers); } while (0)
+#define MI_RW_RELEASE_SHARED(l)         do { ExReleasePushLockShared(&(l)->Readers); KeLeaveGuardedRegion(); } while (0)
 #define MI_RW_ACQUIRE_EXCLUSIVE(l)      MiKmAcquireExclusive(l)
-#define MI_RW_RELEASE_EXCLUSIVE(l)      do { ExReleasePushLockExclusive(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)
+#define MI_RW_RELEASE_EXCLUSIVE(l)      do { ExReleasePushLockExclusive(&(l)->Readers); KeLeaveGuardedRegion(); } while (0)
 #define MI_ALLOCATE(b)                  MiKmAllocate(b)
 #define MI_ALLOCATE_PAGED(b)            MiKmAllocatePaged(b)
 #define MI_FREE(p)                      MiKmFree(p)
