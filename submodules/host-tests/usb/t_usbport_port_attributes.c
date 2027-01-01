@@ -194,8 +194,12 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Status = ListObjects();
     else if (HasFirmware && Request.Code == IOCTL_ACPI_EVAL_METHOD_EX)
         Status = EvaluateMethod();
-    Request.IoStatus->Status = Status;
-    Request.Event->Header.SignalState = 1;
+    /* An error that comes at once is only the return value, the status block and the event stay as they are */
+    if (IsPending || !NT_ERROR(Status))
+    {
+        Request.IoStatus->Status = Status;
+        Request.Event->Header.SignalState = 1;
+    }
     return IsPending ? STATUS_PENDING : Status;
 }
 
