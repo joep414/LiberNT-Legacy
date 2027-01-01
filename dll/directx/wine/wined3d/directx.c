@@ -4108,6 +4108,13 @@ static const struct wined3d_adapter_ops wined3d_adapter_no3d_ops =
     .adapter_clear_uav = adapter_no3d_clear_uav,
 };
 
+#ifdef __LIBERNT__
+const struct wined3d_adapter_ops *wined3d_adapter_no3d_get_ops(void)
+{
+    return &wined3d_adapter_no3d_ops;
+}
+#endif
+
 static void wined3d_adapter_no3d_init_d3d_info(struct wined3d_adapter *adapter, unsigned int wined3d_creation_flags)
 {
     struct wined3d_d3d_info *d3d_info = &adapter->d3d_info;
@@ -4160,6 +4167,15 @@ static BOOL wined3d_primary_display_has_wddm_owner(void)
 }
 #endif
 
+void wined3d_adapter_no3d_init_pipeline(struct wined3d_adapter *adapter)
+{
+    adapter->vertex_pipe = &none_vertex_pipe;
+    adapter->fragment_pipe = &none_fragment_pipe;
+    adapter->misc_state_template = misc_state_template_no3d;
+    adapter->shader_backend = &none_shader_backend;
+    adapter->decoder_ops = &wined3d_null_decoder_ops;
+}
+
 static struct wined3d_adapter *wined3d_adapter_no3d_create(unsigned int ordinal, unsigned int wined3d_creation_flags)
 {
     struct wined3d_adapter *adapter;
@@ -4210,11 +4226,7 @@ static struct wined3d_adapter *wined3d_adapter_no3d_create(unsigned int ordinal,
     adapter->vram_bytes_used = 0;
     TRACE("Emulating 0x%s bytes of video ram.\n", wine_dbgstr_longlong(adapter->driver_info.vram_bytes));
 
-    adapter->vertex_pipe = &none_vertex_pipe;
-    adapter->fragment_pipe = &none_fragment_pipe;
-    adapter->misc_state_template = misc_state_template_no3d;
-    adapter->shader_backend = &none_shader_backend;
-    adapter->decoder_ops = &wined3d_null_decoder_ops;
+    wined3d_adapter_no3d_init_pipeline(adapter);
 
     wined3d_adapter_no3d_init_d3d_info(adapter, wined3d_creation_flags);
 
@@ -4280,7 +4292,7 @@ BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal,
     if (D3DKMTOpenAdapterFromLuid(&open_adapter_desc))
     {
 #ifdef __LIBERNT__
-        if (!wined3d_adapter_may_lack_kmt(adapter_ops == &wined3d_adapter_no3d_ops))
+        if (!wined3d_adapter_may_lack_kmt(adapter_ops->adapter_acquire_context == adapter_no3d_acquire_context))
             return FALSE;
         open_adapter_desc.hAdapter = 0;
 #else
@@ -4370,7 +4382,17 @@ HRESULT wined3d_init(struct wined3d *wined3d, uint32_t flags)
 
     TRACE("Initialising adapters.\n");
 
-    wined3d->adapters[0] = wined3d_adapter_create(0, flags);
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
+    if (!(flags & WINED3D_NO3D) && wined3d_settings.renderer == WINED3D_RENDERER_AUTO
+            && !wined3d_primary_display_has_wddm_owner()
+            && !(wined3d->adapters[0] = wined3d_adapter_xddm_create(0, flags)))
+    {
+        flags |= WINED3D_NO3D;
+        wined3d->flags = flags;
+    }
+    if (!wined3d->adapters[0])
+#endif
+        wined3d->adapters[0] = wined3d_adapter_create(0, flags);
 #if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     if (wined3d->adapters[0] && wined3d_adapter_needs_no3d_fallback(!!(flags & WINED3D_NO3D),
             wined3d->adapters[0]->output_count))
@@ -4383,6 +4405,8 @@ HRESULT wined3d_init(struct wined3d *wined3d, uint32_t flags)
     {
 #ifdef __LIBERNT__
         if (!(flags & WINED3D_NO3D) && wined3d_settings.renderer == WINED3D_RENDERER_AUTO)
+            wined3d->adapters[0] = wined3d_adapter_xddm_create(0, flags);
+        if (!wined3d->adapters[0] && !(flags & WINED3D_NO3D) && wined3d_settings.renderer == WINED3D_RENDERER_AUTO)
         {
             WARN("The configured 3D renderer is unavailable; using the ReactOS software rasterizer.\n");
             flags |= WINED3D_NO3D;

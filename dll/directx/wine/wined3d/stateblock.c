@@ -1768,6 +1768,12 @@ void CDECL wined3d_stateblock_set_render_state(struct wined3d_stateblock *stateb
             stateblock->changed.extra_ps_args = 1;
             break;
 
+#ifdef __LIBERNT__
+        case WINED3D_RS_ZENABLE:
+            stateblock->changed.extra_vs_args = 1;
+            break;
+
+#endif
         case WINED3D_RS_FOGTABLEMODE:
             stateblock->changed.ffp_vs_settings = 1;
             stateblock->changed.fog_constants = 1;
@@ -1942,8 +1948,14 @@ void CDECL wined3d_stateblock_set_transform(struct wined3d_stateblock *statebloc
         stateblock->changed.texture_matrices = 1;
     else if (d3dts == WINED3D_TS_VIEW || d3dts >= WINED3D_TS_WORLD)
         stateblock->changed.modelview_matrices = 1;
+#ifdef __LIBERNT__
+    else if (d3dts == WINED3D_TS_PROJECTION
+            && (stateblock->stateblock_state.rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE
+            || stateblock->stateblock_state.rs[WINED3D_RS_ZENABLE] == WINED3D_ZB_USEW))
+#else
     else if (d3dts == WINED3D_TS_PROJECTION
             && stateblock->stateblock_state.rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE)
+#endif
         stateblock->changed.extra_vs_args = 1; /* For ortho_fog. */
 }
 
@@ -3142,6 +3154,27 @@ static struct wined3d_shader *wined3d_device_get_effective_vs(const struct wined
     return vs;
 }
 
+#ifdef __LIBERNT__
+static void get_w_range(const struct wined3d_matrix *projection, bool orthographic, float *w_near, float *w_far)
+{
+    float near_z, far_z, near_w, far_w;
+
+    *w_near = orthographic ? 1.0f : 0.0f;
+    *w_far = 1.0f;
+    if (orthographic || projection->_33 == 0.0f || projection->_33 == projection->_34)
+        return;
+    near_z = -projection->_43 / projection->_33;
+    far_z = (projection->_44 - projection->_43) / (projection->_33 - projection->_34);
+    near_w = near_z * projection->_34 + projection->_44;
+    far_w = far_z * projection->_34 + projection->_44;
+    if (near_w >= 0.0f && far_w > near_w)
+    {
+        *w_near = near_w;
+        *w_far = far_w;
+    }
+}
+#endif
+
 void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         struct wined3d_stateblock *stateblock)
 {
@@ -3228,6 +3261,12 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
             j = wined3d_bit_scan(&map);
             idx = i * word_bit_count + j;
 
+#ifdef __LIBERNT__
+            if (device->adapter->d3d_info.raw_states
+                    && (idx != WINED3D_RS_POINTSIZE || state->rs[idx] != WINED3D_RESZ_CODE))
+                wined3d_device_set_render_state(device, idx, state->rs[idx]);
+
+#endif
             switch (idx)
             {
                 case WINED3D_RS_BLENDFACTOR:
@@ -3674,6 +3713,11 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         {
             j = wined3d_bit_scan(&map);
 
+#ifdef __LIBERNT__
+            if (device->adapter->d3d_info.raw_states)
+                wined3d_device_set_texture_stage_state(device, i, j, state->texture_states[i][j]);
+
+#endif
             switch (j)
             {
                 case WINED3D_TSS_BUMPENV_LOFFSET:
@@ -4065,6 +4109,9 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         args.pixel_fog = (state->rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE);
         args.flat_shading = state->rs[WINED3D_RS_SHADEMODE] == WINED3D_SHADE_FLAT;
         args.ortho_fog = (proj->_14 == 0.0f && proj->_24 == 0.0f && proj->_34 == 0.0f && proj->_44 == 1.0f);
+#ifdef __LIBERNT__
+        get_w_range(proj, args.ortho_fog, &args.w_near, &args.w_far);
+#endif
         wined3d_device_context_emit_set_extra_vs_args(context, &args);
     }
 

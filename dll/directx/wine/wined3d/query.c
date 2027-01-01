@@ -132,7 +132,7 @@ static UINT64 get_query_result64(GLuint id, const struct wined3d_gl_info *gl_inf
     }
 }
 
-static void wined3d_query_init(struct wined3d_query *query, struct wined3d_device *device,
+void wined3d_query_init(struct wined3d_query *query, struct wined3d_device *device,
         enum wined3d_query_type type, const void *data, DWORD data_size,
         const struct wined3d_query_ops *query_ops, void *parent, const struct wined3d_parent_ops *parent_ops)
 {

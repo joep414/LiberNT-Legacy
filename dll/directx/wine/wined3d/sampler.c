@@ -81,6 +81,14 @@ static void wined3d_sampler_init(struct wined3d_sampler *sampler, struct wined3d
     sampler->desc = *desc;
 }
 
+#ifdef __LIBERNT__
+void wined3d_sampler_xddm_init(struct wined3d_sampler *sampler, struct wined3d_device *device,
+        const struct wined3d_sampler_desc *desc, void *parent, const struct wined3d_parent_ops *parent_ops)
+{
+    wined3d_sampler_init(sampler, device, desc, parent, parent_ops);
+}
+#endif
+
 static GLuint wined3d_sampler_gl_create_name(const struct wined3d_sampler_desc *desc, float min_lod,
         const struct wined3d_context *context)
 {

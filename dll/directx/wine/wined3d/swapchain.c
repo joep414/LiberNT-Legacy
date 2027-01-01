@@ -2529,6 +2529,22 @@ HRESULT wined3d_swapchain_no3d_init(struct wined3d_swapchain *swapchain_no3d, st
             &swapchain_no3d_ops);
 }
 
+#ifdef __LIBERNT__
+HRESULT wined3d_swapchain_xddm_init(struct wined3d_swapchain *swapchain, struct wined3d_device *device,
+        const struct wined3d_swapchain_desc *desc, struct wined3d_swapchain_state_parent *state_parent,
+        void *parent, const struct wined3d_parent_ops *parent_ops, const struct wined3d_swapchain_ops *ops)
+{
+    return wined3d_swapchain_init(swapchain, device, desc, state_parent, parent, parent_ops, ops);
+}
+
+void wined3d_swapchain_present_gdi(struct wined3d_swapchain *swapchain, struct wined3d_context *context,
+        const RECT *src_rects, const RECT *dst_rects, unsigned int rect_count,
+        const RECT *scroll_rect, const POINT *scroll_offset)
+{
+    swapchain_blit_gdi(swapchain, context, src_rects, dst_rects, rect_count, scroll_rect, scroll_offset);
+}
+#endif
+
 HRESULT wined3d_swapchain_gl_init(struct wined3d_swapchain_gl *swapchain_gl, struct wined3d_device *device,
         const struct wined3d_swapchain_desc *desc, struct wined3d_swapchain_state_parent *state_parent,
         void *parent, const struct wined3d_parent_ops *parent_ops)
@@ -2735,6 +2751,10 @@ void wined3d_swapchain_activate(struct wined3d_swapchain *swapchain, BOOL activa
             device->restore_screensaver = FALSE;
         }
 
+#ifdef __LIBERNT__
+        if (swapchain->swapchain_ops->swapchain_show_desktop)
+            swapchain->swapchain_ops->swapchain_show_desktop(swapchain);
+#endif
         if (FAILED(hr = wined3d_restore_display_modes(device->wined3d)))
             ERR("Failed to restore display modes, hr %#lx.\n", hr);
 

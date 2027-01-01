@@ -39,7 +39,14 @@ struct wined3d_buffer_ops
             struct wined3d_context *context, unsigned int location);
     void (*buffer_unload_location)(struct wined3d_buffer *buffer,
             struct wined3d_context *context, unsigned int location);
+    void (*buffer_changed)(struct wined3d_buffer *buffer, unsigned int offset, unsigned int size, uint32_t flags);
 };
+
+static void wined3d_buffer_changed(struct wined3d_buffer *buffer, unsigned int offset, unsigned int size, uint32_t flags)
+{
+    if (buffer->buffer_ops->buffer_changed)
+        buffer->buffer_ops->buffer_changed(buffer, offset, size, flags);
+}
 
 static void wined3d_buffer_evict_sysmem(struct wined3d_buffer *buffer)
 {
@@ -599,7 +606,10 @@ static HRESULT buffer_resource_sub_resource_map(struct wined3d_resource *resourc
         }
 
         if (flags & WINED3D_MAP_WRITE)
+        {
             wined3d_buffer_invalidate_range(buffer, ~WINED3D_LOCATION_SYSMEM, dirty_offset, dirty_size);
+            wined3d_buffer_changed(buffer, dirty_offset, dirty_size, flags);
+        }
     }
     else
     {
@@ -808,6 +818,7 @@ void wined3d_buffer_copy_bo_address(struct wined3d_buffer *dst_buffer, struct wi
     range.size = size;
     wined3d_context_copy_bo_address(context, &dst_addr, (const struct wined3d_bo_address *)src_addr, 1, &range, map_flags);
     wined3d_buffer_invalidate_range(dst_buffer, ~dst_location, dst_offset, size);
+    wined3d_buffer_changed(dst_buffer, dst_offset, size, map_flags);
 }
 
 void wined3d_buffer_copy(struct wined3d_buffer *dst_buffer, unsigned int dst_offset,
@@ -1051,6 +1062,20 @@ HRESULT wined3d_buffer_no3d_init(struct wined3d_buffer *buffer_no3d, struct wine
             buffer_no3d, device, desc, data, parent, parent_ops);
 
     return wined3d_buffer_init(buffer_no3d, device, desc, data, parent, parent_ops, &wined3d_buffer_no3d_ops);
+}
+
+static const struct wined3d_buffer_ops wined3d_buffer_xddm_ops =
+{
+    wined3d_buffer_no3d_prepare_location,
+    wined3d_buffer_no3d_unload_location,
+    wined3d_buffer_xddm_changed,
+};
+
+HRESULT wined3d_buffer_xddm_init(struct wined3d_buffer *buffer, struct wined3d_device *device,
+        const struct wined3d_buffer_desc *desc, const struct wined3d_sub_resource_data *data,
+        void *parent, const struct wined3d_parent_ops *parent_ops)
+{
+    return wined3d_buffer_init(buffer, device, desc, data, parent, parent_ops, &wined3d_buffer_xddm_ops);
 }
 
 static BOOL wined3d_buffer_gl_prepare_location(struct wined3d_buffer *buffer,

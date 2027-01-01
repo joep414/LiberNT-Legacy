@@ -4043,6 +4043,20 @@ fail:
     return FALSE;
 }
 
+#ifdef __LIBERNT__
+BOOL wined3d_adapter_xddm_init_format_info(struct wined3d_adapter *adapter,
+        void (*describe)(const struct wined3d_adapter *adapter, struct wined3d_format *format))
+{
+    unsigned int i;
+
+    if (!wined3d_adapter_init_format_info(adapter, sizeof(struct wined3d_format)))
+        return FALSE;
+    for (i = 0; i < WINED3D_FORMAT_COUNT; ++i)
+        describe(adapter, get_format_by_idx(adapter, i));
+    return TRUE;
+}
+#endif
+
 BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
 {
     struct wined3d_format *format;

@@ -248,6 +248,7 @@ struct wined3d_d3d_info
     uint32_t gpu_push_constants : 1;
     uint32_t ffp_hlsl : 1;
 #ifdef __LIBERNT__
+    uint32_t raw_states : 1;
     uint32_t patches : 1;
 #endif
     enum wined3d_feature_level feature_level;
@@ -2659,6 +2660,15 @@ struct wined3d_adapter *wined3d_adapter_gl_create(unsigned int ordinal,
         unsigned int wined3d_creation_flags);
 
 BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter);
+#ifdef __LIBERNT__
+BOOL wined3d_adapter_xddm_init_format_info(struct wined3d_adapter *adapter,
+        void (*describe)(const struct wined3d_adapter *adapter, struct wined3d_format *format));
+const struct wined3d_adapter_ops *wined3d_adapter_no3d_get_ops(void);
+void wined3d_adapter_no3d_init_pipeline(struct wined3d_adapter *adapter);
+void wined3d_sampler_xddm_init(struct wined3d_sampler *sampler, struct wined3d_device *device,
+        const struct wined3d_sampler_desc *desc, void *parent, const struct wined3d_parent_ops *parent_ops);
+struct wined3d_adapter *wined3d_adapter_xddm_create(unsigned int ordinal, unsigned int wined3d_creation_flags);
+#endif
 ssize_t adapter_adjust_mapped_memory(struct wined3d_adapter *adapter, ssize_t size);
 UINT64 adapter_adjust_memory(struct wined3d_adapter *adapter, INT64 amount);
 
@@ -2914,6 +2924,9 @@ struct wined3d_extra_vs_args
     bool pixel_fog;
     bool flat_shading;
     bool ortho_fog;
+#ifdef __LIBERNT__
+    float w_near, w_far;
+#endif
 };
 
 struct wined3d_extra_ps_args
@@ -3790,6 +3803,9 @@ void wined3d_cs_emit_unload_resource(struct wined3d_cs *cs, struct wined3d_resou
 void wined3d_cs_init_object(struct wined3d_cs *cs,
         void (*callback)(void *object), void *object);
 void wined3d_query_signal_event(struct wined3d_query *query);
+void wined3d_query_init(struct wined3d_query *query, struct wined3d_device *device,
+        enum wined3d_query_type type, const void *data, DWORD data_size,
+        const struct wined3d_query_ops *query_ops, void *parent, const struct wined3d_parent_ops *parent_ops);
 void wined3d_cs_map_bo_address(struct wined3d_cs *cs,
         struct wined3d_bo_address *addr, size_t size, unsigned int flags);
 void wined3d_device_context_set_depth_bounds(struct wined3d_device_context *context,
@@ -4019,6 +4035,10 @@ void wined3d_buffer_validate_location(struct wined3d_buffer *buffer, uint32_t lo
 HRESULT wined3d_buffer_no3d_init(struct wined3d_buffer *buffer_no3d, struct wined3d_device *device,
         const struct wined3d_buffer_desc *desc, const struct wined3d_sub_resource_data *data,
         void *parent, const struct wined3d_parent_ops *parent_ops);
+HRESULT wined3d_buffer_xddm_init(struct wined3d_buffer *buffer, struct wined3d_device *device,
+        const struct wined3d_buffer_desc *desc, const struct wined3d_sub_resource_data *data,
+        void *parent, const struct wined3d_parent_ops *parent_ops);
+void wined3d_buffer_xddm_changed(struct wined3d_buffer *buffer, unsigned int offset, unsigned int size, uint32_t flags);
 
 struct wined3d_rendertarget_view
 {
@@ -4157,6 +4177,9 @@ struct wined3d_swapchain_ops
             const RECT *dst_rects, unsigned int rect_count, const RECT *scroll_rect, const POINT *scroll_offset,
             unsigned int swap_interval, uint32_t flags);
     void (*swapchain_frontbuffer_updated)(struct wined3d_swapchain *swapchain);
+#ifdef __LIBERNT__
+    void (*swapchain_show_desktop)(struct wined3d_swapchain *swapchain);
+#endif
 };
 
 struct wined3d_swapchain
@@ -4201,6 +4224,14 @@ void swapchain_update_draw_bindings(struct wined3d_swapchain *swapchain);
 void swapchain_set_max_frame_latency(struct wined3d_swapchain *swapchain,
         const struct wined3d_device *device);
 
+#ifdef __LIBERNT__
+HRESULT wined3d_swapchain_xddm_init(struct wined3d_swapchain *swapchain, struct wined3d_device *device,
+        const struct wined3d_swapchain_desc *desc, struct wined3d_swapchain_state_parent *state_parent,
+        void *parent, const struct wined3d_parent_ops *parent_ops, const struct wined3d_swapchain_ops *ops);
+void wined3d_swapchain_present_gdi(struct wined3d_swapchain *swapchain, struct wined3d_context *context,
+        const RECT *src_rects, const RECT *dst_rects, unsigned int rect_count,
+        const RECT *scroll_rect, const POINT *scroll_offset);
+#endif
 HRESULT wined3d_swapchain_no3d_init(struct wined3d_swapchain *swapchain_no3d,
         struct wined3d_device *device, const struct wined3d_swapchain_desc *desc,
         struct wined3d_swapchain_state_parent *state_parent, void *parent,

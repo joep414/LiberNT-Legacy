@@ -50,13 +50,35 @@ add_library(d3dwine MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/d3dwine.def)
 
 target_compile_definitions(d3dwine PRIVATE LIBERNT_WINE_WDDM)
-target_sources(d3dwine PRIVATE reactos_wddm.c)
+target_sources(d3dwine PRIVATE
+    adapter_xddm.c
+    reactos_wddm.c
+    xddm_kernel.c
+    xddm_mipmap.c
+    xddm_program.c
+    xddm_sample.c
+    xddm_shadow.c
+    xddm_simd.c
+    xddm_state.c
+    xddm_stream.c
+    xddm_vertex.c)
+set_source_files_properties(adapter_xddm.c xddm_kernel.c xddm_mipmap.c xddm_program.c xddm_sample.c xddm_shadow.c xddm_simd.c xddm_state.c xddm_stream.c xddm_vertex.c PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON)
+if((ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
+    target_compile_definitions(d3dwine PRIVATE XDDM_SIMD_VERSIONS)
+    target_sources(d3dwine PRIVATE xddm_3dnow.c xddm_sse.c xddm_sse2.c)
+    set_source_files_properties(xddm_3dnow.c xddm_sse.c xddm_sse2.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties(xddm_sse.c PROPERTIES COMPILE_OPTIONS "-msse;-mfpmath=sse")
+    set_source_files_properties(xddm_sse2.c PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
+endif()
+set_property(SOURCE xddm_kernel.c APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include)
 set_source_files_properties(reactos_wddm.c PROPERTIES
     COMPILE_OPTIONS "-UDXGKDDI_INTERFACE_VERSION;-DDXGKDDI_INTERFACE_VERSION=0x11007")
 
 set_module_type(d3dwine win32dll)
 target_link_libraries(d3dwine wine vkd3d dxguid dx10guid uuid)
-add_importlibs(d3dwine user32 opengl32 gdi32 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(d3dwine user32 opengl32 gdi32 win32u advapi32 msvcrt kernel32 ntdll)
 add_dependencies(d3dwine d3d_idl_headers)
 add_pch(d3dwine precomp.h SOURCE)
 add_cd_file(TARGET d3dwine DESTINATION libernt/system32 FOR all)
