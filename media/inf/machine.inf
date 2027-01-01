@@ -24,6 +24,7 @@ HKR, , Icon,           0, "-27"
 
 [Manufacturer]
 %GenericMfg% = GenericMfg
+%GenericMfg% = AgpBridges, NTx86, NTamd64
 %IntelMfg% = IntelMfg
 %nVidiaMfg% = nVidiaMfg
 
@@ -69,6 +70,88 @@ HKR, , Icon,           0, "-27"
 %ROOT\uefifb.DeviceDesc% = NO_DRV,ROOT\uefifb
 %*ThermalZone.DeviceDesc% = NO_DRV,*ThermalZone
 %PCI\CC_0C05.DeviceDesc% = NO_DRV,PCI\CC_0C05
+
+[AgpBridges.NTx86]
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_7007
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_700D
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_700F
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_7455
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0001
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0002
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0003
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8305
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8391
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8501
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8597
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8598
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8601
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8605
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B091
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B099
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B101
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B102
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B103
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B112
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B168
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B188
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B198
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1131
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1A23
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1A31
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_250F
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2532
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2533
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2552
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2561
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2571
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2579
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3341
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3576
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3581
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_7181
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_7191
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_71A1
+
+[AgpBridges.NTamd64]
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_7007
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_700D
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_700F
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1022&DEV_7455
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0001
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0002
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1039&DEV_0003
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8305
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8391
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8501
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8597
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8598
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8601
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_8605
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B091
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B099
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B101
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B102
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B103
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B112
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B168
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B188
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_1106&DEV_B198
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1131
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1A23
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_1A31
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_250F
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2532
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2533
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2552
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2561
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2571
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_2579
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3341
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3576
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_3581
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_7181
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_7191
+%AgpBridge.DeviceDesc% = AGP_Inst,PCI\VEN_8086&DEV_71A1
 
 [IntelMfg]
 %*INT0800.DeviceDesc% = NO_DRV,*INT0800
@@ -141,6 +224,31 @@ ErrorControl  = 3
 ServiceBinary = %12%\pci.sys
 LoadOrderGroup = Boot Bus Extender
 
+;---------------------------- AGP BUS FILTER ----------------------------
+
+[AGP_Inst.NT]
+CopyFiles = PCI_CopyFiles.NT, AGP_CopyFiles.NT
+
+[AGP_CopyFiles.NT]
+agp.sys
+
+[AGP_Inst.NT.HW]
+AddReg = AGP_Inst.NT.HW.AddReg
+
+[AGP_Inst.NT.HW.AddReg]
+HKR, , "UpperFilters", 0x00010000, "agp"
+
+[AGP_Inst.NT.Services]
+AddService = pci, 0x00000002, pci_Service_Inst
+AddService = agp, , agp_Service_Inst
+
+[agp_Service_Inst]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\agp.sys
+LoadOrderGroup = PNP Filter
+
 ;-------------------------------- STRINGS -------------------------------
 
 [ClassProperties.AddProperty]
@@ -199,6 +307,7 @@ PCI\CC_0500.DeviceDesc = "Standard PCI RAM controller"
 PCI\CC_0600.DeviceDesc = "Standard CPU to PCI bridge"
 PCI\CC_0601.DeviceDesc = "Standard PCI to ISA bridge"
 PCI\CC_0604.DeviceDesc = "Standard PCI to PCI bridge"
+AgpBridge.DeviceDesc = "AGP bridge"
 ROOT\uefifb.DeviceDesc = "UEFI framebuffer"
 *ThermalZone.DeviceDesc = "ACPI thermal zone"
 PCI\CC_0C05.DeviceDesc = "SMBus Controller"
