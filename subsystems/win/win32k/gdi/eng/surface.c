@@ -257,6 +257,7 @@ SURFACE_AllocSurface(
     PSURFACE psurf;
     SURFOBJ *pso;
     PVOID pvSection;
+    const BOOL bDriverWidth = (pvBits != NULL) && (cjWidth != 0);
 
     NT_ASSERT(!pvBits || (iType == STYPE_BITMAP));
     NT_ASSERT((iFormat <= BMF_32BPP) || (cjBufSize != 0));
@@ -280,7 +281,7 @@ SURFACE_AllocSurface(
     }
 
     /* Are bits and a width in bytes given? */
-    if (pvBits && cjWidth)
+    if (bDriverWidth)
     {
         /* Align the width (Windows compatibility, drivers expect that) */
         cjWidth = WIDTH_BYTES_ALIGN32((cjWidth << 3) / cBitsPixel, cBitsPixel);
@@ -316,9 +317,11 @@ SURFACE_AllocSurface(
         else
         {
             /* Do a dumb calculation. Windows doesn't validate this either and
-               some drivers (e.g. Radeon IGP 320M) explicitly pass bogus values.
+               some drivers explicitly pass bogus values: the pixels are in memory
+               of the device, and the real width, if any, comes with EngModifySurface.
                See CORE-13036. */
-            if (!NT_SUCCESS(RtlULongMult(cjWidth, cy, &cjBits)))
+            cjBits = cjWidth * cy;
+            if (!bDriverWidth && !NT_SUCCESS(RtlULongMult(cjWidth, cy, &cjBits)))
             {
                 DPRINT1("Overflow calculating size: cjWidth %lu, cy %lu\n", cjWidth, cy);
                 return NULL;
