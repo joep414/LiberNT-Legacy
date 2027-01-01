@@ -383,6 +383,39 @@ static void TestFileTypeDefaultVerb(void)
     SHDeleteKeyW(HKEY_CURRENT_USER, program);
 }
 
+static void TestQuickAccessDefaultVerbs(void)
+{
+    CComHeapPtr<ITEMIDLIST> root;
+    CComPtr<IShellFolder> desktop, folder;
+    CComPtr<IEnumIDList> items;
+    PITEMID_CHILD item;
+    UINT count = 0;
+
+    HRESULT hr = SHParseDisplayName(L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}", NULL, &root, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHGetDesktopFolder(&desktop);
+    if (SUCCEEDED(hr))
+        hr = desktop->BindToObject(root, NULL, IID_PPV_ARG(IShellFolder, &folder));
+    if (SUCCEEDED(hr))
+        hr = folder->EnumObjects(NULL, SHCONTF_FOLDERS, &items);
+    ok(hr == S_OK, "Opening Quick access returned %#lx\n", hr);
+    if (hr != S_OK)
+        return;
+
+    while (items->Next(1, &item, NULL) == S_OK)
+    {
+        CComHeapPtr<ITEMIDLIST> child(item);
+        WCHAR name[MAX_PATH] = L"";
+        STRRET text;
+
+        if (SUCCEEDED(folder->GetDisplayNameOf(child, SHGDN_NORMAL, &text)))
+            StrRetToBufW(&text, child, name, _countof(name));
+        TestItemDefaultVerb(folder, child, name, L"open");
+        count++;
+    }
+    ok(count != 0, "Expected pinned folders\n");
+}
+
 START_TEST(DesktopDefaultVerbs)
 {
     WCHAR drive[] = L"C:\\", windows[MAX_PATH];
@@ -400,6 +433,7 @@ START_TEST(DesktopDefaultVerbs)
     TestDefaultVerb(drive, L"open");
     TestDefaultVerb(windows, L"open");
     TestFileTypeDefaultVerb();
+    TestQuickAccessDefaultVerbs();
     OleUninitialize();
 }
 

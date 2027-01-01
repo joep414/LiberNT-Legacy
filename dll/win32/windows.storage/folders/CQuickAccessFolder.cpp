@@ -599,7 +599,7 @@ STDMETHODIMP CQuickAccessFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITE
             return hr;
         AddClassKeyToArray(L"PinnedFrequentPlace", Keys, Keys);
         Last = ILFindLastID(Full);
-        Class = _ILGetGUIDPointer(Last);
+        Class = _ILIsDesktop(Full) ? &CLSID_ShellDesktop : _ILGetGUIDPointer(Last);
         if (Class && !_ILIsFolder(Last) && !_ILIsValue(Last) && !_ILIsDrive(Last))
         {
             AddClsidKeyToArray(*Class, Keys, Keys);
