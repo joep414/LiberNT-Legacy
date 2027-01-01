@@ -252,3 +252,11 @@ endif()
 
 
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_ddraw_helpers.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wow64win/wow64win_private.h
+    BLOCKS "static inline ULONG get_ulong" "static inline void *get_ptr")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_ddraw_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wow64win/ddraw.c
+    FROM "typedef struct _DDSURFACEDESC32")
+host_c_test(NAME win32k.wow64_ddraw SOURCE t_wow64_ddraw.c COMPONENT d3dwine
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_ddraw_helpers.h ${CMAKE_CURRENT_BINARY_DIR}/wow64_ddraw_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/include)

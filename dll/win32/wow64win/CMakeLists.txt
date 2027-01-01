@@ -4,11 +4,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/w32ksvc32.h
     ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/win32u/win32u.spec
     ${CMAKE_CURRENT_SOURCE_DIR}/d3dkmt.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/ddraw.c
     ${CMAKE_CURRENT_SOURCE_DIR}/gdi.c
     ${CMAKE_CURRENT_SOURCE_DIR}/user.c)
 
 set(_wow64win_wrappers)
-foreach(_source d3dkmt.c gdi.c user.c)
+foreach(_source d3dkmt.c ddraw.c gdi.c user.c)
     file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/${_source} _lines REGEX "^NTSTATUS WINAPI wow64_Nt")
     foreach(_line ${_lines})
         string(REGEX MATCH "wow64_(Nt[A-Za-z0-9_]+)" _match "${_line}")
@@ -138,6 +139,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/win32syscalls.h "${_wow64win_header}")
 
 add_library(wow64win MODULE
     d3dkmt.c
+    ddraw.c
     gdi.c
     syscall.c
     user.c
