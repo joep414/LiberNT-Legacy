@@ -1,5 +1,5 @@
-set(apps_dir ${REACTOS_SOURCE_DIR}/base/applications)
-include_directories(${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)
+set(apps_dir ${LIBERNT_SOURCE_DIR}/base/applications)
+include_directories(${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include)
 
 add_executable(calc_unittest CalcRepaint.cpp ${apps_dir}/calc/number.c ${apps_dir}/calc/engine.c)
 target_include_directories(calc_unittest PRIVATE ${apps_dir}/calc)

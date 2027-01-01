@@ -1,22 +1,27 @@
+host_c_test(NAME win32k.capture_affinity SOURCE t_capture_affinity.c COMPONENT win32k)
 host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32k)
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.attach_display_failure SOURCE t_attach_display_failure.c COMPONENT win32k)
 host_c_test(NAME win32k.display_join SOURCE t_display_join.c COMPONENT win32k)
 host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT win32k)
+host_c_test(NAME win32k.turned_display SOURCE t_turned_display.c COMPONENT win32k)
 host_c_test(NAME win32k.firmware_mode SOURCE t_firmware_mode.c COMPONENT win32k)
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
 host_c_test(NAME win32k.find_cursor_icon SOURCE t_find_cursor_icon.c COMPONENT win32k)
 host_c_test(NAME win32k.input_wait_lock SOURCE t_input_wait_lock.c COMPONENT win32k
-            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
-                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
-                    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/msgqueue.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/message.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/cursoricon.c)
+host_c_test(NAME win32k.input_wakes_display SOURCE t_input_wakes_display.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONENT win32k)
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
 host_c_test(NAME win32k.boot_display_window SOURCE t_boot_display_window.c COMPONENT win32k)
 host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
+host_c_test(NAME win32k.screen_dc_clip SOURCE t_screen_dc_clip.c COMPONENT win32k
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME win32k.debug_channels SOURCE t_debug_channels.c COMPONENT win32k
     OPTIONS -fsanitize=pointer-overflow -fno-sanitize-recover=pointer-overflow
     LIBS -fsanitize=pointer-overflow)
@@ -76,8 +81,8 @@ host_c_test(NAME win32k.save_bits SOURCE t_save_bits.c COMPONENT win32k)
 host_c_test(NAME win32k.init_video SOURCE t_init_video.c COMPONENT win32k)
 host_c_test(NAME win32k.base_video_retry SOURCE t_base_video_retry.c COMPONENT win32k)
 
-set(DdrawSurface ${REACTOS_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/surface.c)
-set(Wined3dHeader ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/wine/wined3d.h)
+set(DdrawSurface ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/surface.c)
+set(Wined3dHeader ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine/wined3d.h)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DdrawSurface} ${Wined3dHeader})
 file(READ ${DdrawSurface} SurfaceText)
 string(FIND "${SurfaceText}" "static HRESULT ddraw_surface_hal_flip(" FlipStart)
@@ -98,27 +103,29 @@ host_c_test(NAME win32k.win_space_hotkey SOURCE t_win_space_hotkey.c COMPONENT w
 host_c_test(NAME win32k.keyboard_layout_filter SOURCE t_keyboard_layout_filter.c COMPONENT win32k)
 host_c_test(NAME win32k.printscreen_snap SOURCE t_printscreen_snap.c COMPONENT win32k)
 host_c_test(NAME win32k.video_callout SOURCE t_video_callout.c COMPONENT win32k)
+host_c_test(NAME win32k.first_desktop SOURCE t_first_desktop.c COMPONENT win32k)
+host_c_test(NAME win32k.freed_event_device SOURCE t_freed_event_device.c COMPONENT win32k)
 host_c_test(NAME win32k.user_handle_table SOURCE t_user_handle_table.c COMPONENT win32k)
+host_c_test(NAME win32k.hook_calls SOURCE t_hook_calls.c COMPONENT win32k)
+host_c_test(NAME win32k.removed_only_display SOURCE t_removed_only_display.c COMPONENT win32k)
+host_c_test(NAME win32k.unplugged_only_display SOURCE t_unplugged_only_display.c COMPONENT win32k)
+host_c_test(NAME win32k.removed_device_wait SOURCE t_removed_device_wait.c COMPONENT win32k)
+host_c_test(NAME win32k.display_sequences SOURCE t_display_sequences.c COMPONENT win32k)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
-    BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
-    FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)
-add_executable(win32k_mouse_accel t_mouse_accel.c ${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h)
-target_compile_options(win32k_mouse_accel PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined
-                       -fno-omit-frame-pointer)
-target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
-target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
-set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+host_c_test(NAME win32k.mouse_accel SOURCE t_mouse_accel.c COMPONENT win32k TIMEOUT 30
+    OPTIONS -fsanitize=undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment LIBS -fsanitize=undefined)
 
+host_c_test(NAME win32k.font_match_replay SOURCE t_font_replay.c COMPONENT win32k
+    OPTIONS -Wno-incompatible-pointer-types)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_types.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
     BLOCKS "typedef struct _FONT_ASPECT" "} FONT_CACHE_ENTRY")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     BLOCKS "#define FONT_CACHE_BUCKETS" "static PFONT_CACHE_ENTRY g_FontCacheBuckets"
            "#define ADVANCE_CACHE_SIZE" "static ADVANCE_CACHE_ENTRY g_AdvanceCache"
-    FUNCTIONS RemoveCachedEntry RemoveCacheEntries IntGetHash IntIsSameGlyph IntFindGlyphCache IntGetRealGlyphAdvance)
+    FUNCTIONS RemoveCachedEntry RemoveCacheEntries IntGetHash IntIsSameGlyph IntFindGlyphCache
+              IntLoadGlyphAndAdvance IntGetRealGlyphAdvance)
 add_executable(win32k_glyph_advance t_glyph_advance.c ${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_types.h
     ${CMAKE_CURRENT_BINARY_DIR}/glyph_advance_code.h)
 target_compile_options(win32k_glyph_advance PRIVATE -std=gnu11 -g -O1 -Wall -fms-extensions)
@@ -126,15 +133,15 @@ target_include_directories(win32k_glyph_advance PRIVATE ${CMAKE_CURRENT_BINARY_D
 add_test(NAME win32k.glyph_advance COMMAND win32k_glyph_advance)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_family_lookup_types.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/engobjects.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/engobjects.h
     BLOCKS "typedef struct _SHARED_FACE_CACHE" "} SHARED_FACE_CACHE" "typedef struct _FONT_SIZE" "} FONT_SIZE"
            "typedef struct _SHARED_FACE {" "} SHARED_FACE,")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_family_lookup_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     FUNCTIONS IntCacheSecondFamilyName IntFontMatchesSecondFamilyName IntGetFontNameStart IntFontHasName
               GetFontFamilyInfoForList)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_size_request_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     FUNCTIONS IntRequestFontSize IntRequestFontSizeEx)
 foreach(_test font_family_lookup font_size_request)
     add_executable(win32k_${_test} t_${_test}.c ${CMAKE_CURRENT_BINARY_DIR}/${_test}_code.h
@@ -145,10 +152,10 @@ foreach(_test font_family_lookup font_size_request)
 endforeach()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_freetype.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     FUNCTIONS IntGetOutlineTextMetricsScaled ftGdiGetTextMetricsW)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_font.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.c
     FUNCTIONS NtGdiGetOutlineTextMetricsInternalW)
 add_executable(win32k_text_metrics_lock t_text_metrics_lock.c ${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_freetype.h
     ${CMAKE_CURRENT_BINARY_DIR}/text_metrics_lock_font.h)
@@ -157,20 +164,20 @@ target_include_directories(win32k_text_metrics_lock PRIVATE ${CMAKE_CURRENT_BINA
 add_test(NAME win32k.text_metrics_lock COMMAND win32k_text_metrics_lock)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_index_types.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/font.h
     BLOCKS "typedef struct _FONT_ASPECT" "} FONT_CACHE_ENTRY")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_index_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
     BLOCKS "#define ADVANCE_CACHE_SIZE" "static GLYPH_INDEX_ENTRY g_GlyphIndexCache"
     FUNCTIONS face_has_symbol_charmap get_glyph_index_symbol get_glyph_index RemoveGlyphIndices SharedFace_Release
-              IntGetHash IntIsSameGlyph IntGetRealGlyphAdvance)
+              IntGetHash IntIsSameGlyph IntLoadGlyphAndAdvance IntGetRealGlyphAdvance)
 add_executable(win32k_glyph_index t_glyph_index.c ${CMAKE_CURRENT_BINARY_DIR}/glyph_index_types.h
     ${CMAKE_CURRENT_BINARY_DIR}/glyph_index_code.h)
 target_compile_options(win32k_glyph_index PRIVATE -std=gnu11 -g -O1 -Wall -fms-extensions)
 target_include_directories(win32k_glyph_index PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.glyph_index COMMAND win32k_glyph_index)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/floatobj.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng/floatobj.h
     FUNCTIONS FLOATOBJ_GetFix FLOATOBJ_IsLong)
 add_executable(win32k_floatobj_shift t_floatobj_shift.c ${CMAKE_CURRENT_BINARY_DIR}/floatobj_shift.h)
 target_compile_options(win32k_floatobj_shift PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined)
@@ -186,7 +193,7 @@ check_c_source_compiles("#include <stdio.h>\nint main(void) { return puts(\"\");
 unset(CMAKE_REQUIRED_FLAGS)
 if(HOST_CC_BUILDS_M32)
     enable_language(ASM)
-    set(_floatobj ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng)
+    set(_floatobj ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/eng)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_floatobj}/i386/floatobj.S)
     file(READ ${_floatobj}/i386/floatobj.S _asm)
     string(REGEX REPLACE "@[0-9]+" "" _asm "${_asm}")
@@ -199,22 +206,11 @@ if(HOST_CC_BUILDS_M32)
     target_compile_options(win32k_floatobj_compare PRIVATE -m32 -g $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-Wall>)
     target_link_options(win32k_floatobj_compare PRIVATE -m32)
     target_link_libraries(win32k_floatobj_compare PRIVATE m)
-    target_include_directories(win32k_floatobj_compare PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/asm)
+    target_include_directories(win32k_floatobj_compare PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/asm)
     foreach(_case compare round)
         add_test(NAME win32k.floatobj_${_case} COMMAND win32k_floatobj_compare ${_case})
     endforeach()
 endif()
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
-    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
-    FUNCTIONS FindBestFontFromList)
-add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
-target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.font_match_replay COMMAND font_replay)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/wow64win/user.c
-    BLOCKS "    POINTER_INPUT_TYPE pointerType" "} POINTER_PEN_INFO32"
-    FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
-host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)

@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/drivers/bus/pci)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/drivers/bus/pci)
 
 list(APPEND SOURCE
     BootDisplay.c

@@ -35,7 +35,7 @@
 typedef uint8_t BYTE;
 typedef uint16_t WORD;
 typedef uint32_t DWORD, ULONG, UINT;
-typedef int32_t LONG, INT, BOOL, FT_Int32;
+typedef int32_t LONG, INT, BOOL, FT_Int32, FT_Error;
 typedef const void *LPCVOID;
 typedef long FT_Pos;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
@@ -71,7 +71,8 @@ static void InsertHeadList(PLIST_ENTRY Head, PLIST_ENTRY Entry)
 
 static void FT_Done_Glyph(FT_Glyph Glyph) { free(Glyph); }
 static FT_Int32 IntGetGlyphLoadFlags(FT_Face Face) { return 0; }
-static FT_Pos IntGetGlyphAdvance64(FT_GlyphSlot Slot) { return Slot->advance.x; }
+static BOOL IntGetDeviceAdvance64(FT_Face Face, UINT Index, FT_Pos *Advance) { return FALSE; }
+static FT_Pos IntGetScaledAdvance64(FT_Face Face, FT_GlyphSlot Slot) { return Slot->advance.x; }
 static int FT_Get_WinFNT_Header(FT_Face Face, FT_WinFNT_HeaderRec *Header) { return 1; }
 static void IntGetRasterFontScale(FT_WinFNT_HeaderRec *Header, LONG Height, LONG Width, LONG *X, LONG *Y) { }
 

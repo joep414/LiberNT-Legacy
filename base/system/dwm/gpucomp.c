@@ -305,6 +305,12 @@ DwmGpuComposePointer(const RECT *Rect)
     return DwmD3dDrawPointer(Rect);
 }
 
+void
+DwmGpuComposeDirectOutput(const RECT *Output)
+{
+    DwmD3dDirectOutput(Output);
+}
+
 DWM_GPU_RESULT
 DwmGpuComposeEnd(void)
 {

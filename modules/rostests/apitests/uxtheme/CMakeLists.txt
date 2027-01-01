@@ -13,13 +13,16 @@ list(APPEND SOURCE
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
+    CompositedText.c
     ColorPreference.c
+    CurrentThemeName.c
     DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameClip.c
     FrameMica.c
     FrameUntouched.c
+    GetThemeBackgroundRegion.c
     GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
@@ -33,6 +36,7 @@ list(APPEND SOURCE
     PartBounds.c
     ScrollBarHover.c
     PreferredAppMode.c
+    ScrollBarParent.c
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c

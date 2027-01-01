@@ -475,7 +475,7 @@ IntMsqSetWakeMask(DWORD WakeMask)
       KeClearEvent(Win32Thread->pEventQueueServer);
    }
 
-   IdlePing();
+   IdlePing(TRUE);
    IntExposedPaintThreadWaits(Win32Thread);
 
    return MessageEventHandle;
@@ -492,7 +492,6 @@ IntMsqClearWakeMask(VOID)
 
    if (Win32Thread->pcti)
       Win32Thread->pcti->fsWakeMask = 0;
-   IdlePong();
 
    return TRUE;
 }
@@ -989,7 +988,7 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            if (Msg->message == WM_LBUTTONDOWN || Msg->message == WM_RBUTTONDOWN || Msg->message == WM_MBUTTONDOWN ||
                Msg->message == WM_XBUTTONDOWN || Msg->message == WM_NCLBUTTONDOWN || Msg->message == WM_NCRBUTTONDOWN ||
                Msg->message == WM_NCMBUTTONDOWN || Msg->message == WM_NCXBUTTONDOWN)
-               gppiLastInput = pti->ppi;
+               IntSetLastInputProcess(pti->ppi);
 
            // Post mouse move before posting mouse buttons, keep it in sync.
            if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -1320,7 +1319,7 @@ co_MsqDispatchOneSentMessage(
    /* Notify the sender. */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+      KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    }
 
    /* free the message */
@@ -2056,7 +2055,7 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
 
         /* The click was credited to the process of the top-level window */
         if (pwndRoot && pwndRoot->head.pti->ppi == gppiLastInput)
-            gppiLastInput = pti->ppi;
+            IntSetLastInputProcess(pti->ppi);
 
         /* translate double-clicks -
          * note that ...MOUSEMOVEs can slip in between
@@ -2200,6 +2199,23 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
         (msg->message == WM_MBUTTONDOWN) ||
         (msg->message == WM_XBUTTONDOWN))
     {
+        PWND pwndActive = MessageQueue->spwndActive;
+
+        if (MessageQueue != gpqForeground && pwndActive && IntGetNonChildAncestor(pwndMsg) == pwndActive)
+        {
+            USER_REFERENCE_ENTRY Ref;
+
+            UserRefObjectCo(pwndActive, &Ref);
+            co_IntMouseActivateWindow(pwndActive);
+            UserDerefObjectCo(pwndActive);
+            pwndMsg = ValidateHwndNoErr(msg->hwnd);
+            if (pti->MessageQueue != MessageQueue || !pwndMsg || pwndMsg->head.pti->MessageQueue != MessageQueue)
+            {
+                *RemoveMessages = TRUE;
+                return FALSE;
+            }
+        }
+
         /* Send the WM_PARENTNOTIFY,
          * note that even for double/nonclient clicks
          * notification message is still WM_L/M/RBUTTONDOWN.
@@ -2751,7 +2767,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
    }
 
    /* A thread that is about to block in GetMessage is input-idle. */
-   IdlePing();
+   IdlePing(TRUE);
 
    if (pti->pcti)
       pti->pcti->fsWakeMask = (WORD)GetWakeMask(MsgFilterMin, MsgFilterMax);
@@ -2770,6 +2786,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                    NULL,
                                    NULL );
    UserEnterCo();
+   /* FIXME: on Windows 11 the process stays idle when a timer ends GetMessage */
+   IdlePong();
    if (pti->pcti)
       pti->pcti->fsWakeMask = 0;
    if ( ret == STATUS_USER_APC )
@@ -3078,6 +3096,10 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    {
       IntSetFocusMessageQueue(NULL);
    }
+   if (gpqForegroundLast == MessageQueue)
+   {
+      gpqForegroundLast = NULL;
+   }
    if (gpqForegroundPrev == MessageQueue)
    {
       gpqForegroundPrev = NULL;
@@ -3223,7 +3245,7 @@ co_MsqReplyMessage( LRESULT lResult )
          UserDomainUnlockExclusive(DLT_QUEUE, bDom14);
       }
       if (Message->pkCompletionEvent != NULL)
-         KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+         KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
    }
    return TRUE;

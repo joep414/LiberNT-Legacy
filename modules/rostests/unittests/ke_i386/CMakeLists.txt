@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/ntos/ke/i386)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/ntos/ke/i386)
 
 list(APPEND SOURCE
     PentiumLockErrata.c

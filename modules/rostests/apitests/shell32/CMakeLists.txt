@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
@@ -20,22 +22,30 @@ list(APPEND SOURCE
     CheckEscapes.cpp
     CIDLData.cpp
     CMyComputer.cpp
+    ClassRegistryLimits.cpp
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
+    CopyMoveToMenu.cpp
     CShellDesktop.cpp
     DesktopWallpaper.cpp
+    CascadeVerbs.cpp
+    DefaultContextMenu.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellLinkCallers.cpp
+    ShellLinkFile.cpp
     ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
+    CommandTemplate.cpp
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
     DriveRemovedNotify.cpp
     ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
+    FileSystemFolder.cpp
     FileTypeLookup.cpp
     FileTypeName.cpp
     FindExecutable.cpp
@@ -47,10 +57,21 @@ list(APPEND SOURCE
     IconPositions.cpp
     ImageAssociations.cpp
     LockServer.cpp
+    MenuBandKey.cpp
+    MenuBandRules.cpp
+    MenuBandSite.cpp
+    MenuInput.cpp
+    MenuMouse.cpp
+    MenuPopupBar.cpp
+    MergedFolder.cpp
+    MenuBandLook.cpp
+    MenuBandMenus.cpp
+    MenuBandSystem.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
     DesktopRepaint.cpp
+    FolderViewEmptyMessage.cpp
     FolderViewLabelFill.cpp
     FolderViewIconLoading.cpp
     FolderViewResize.cpp
@@ -58,6 +79,7 @@ list(APPEND SOURCE
     NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
+    ItemIDListLongName.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
     PathIsEqualOrSubFolder.cpp
     PathIsSlow.cpp
@@ -83,6 +105,7 @@ list(APPEND SOURCE
     SHChangeNotify.cpp
     SHChangeNotifyLocalized.cpp
     SHChangeNotifyWatch.cpp
+    SHCoCreateInstance.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
@@ -102,6 +125,7 @@ list(APPEND SOURCE
     ShellExecuteSlash.cpp
     TimeDateApplet.c
     ShellExecuteLink.cpp
+    ShellExecuteRules.cpp
     ShellApplicationScript.cpp
     ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
@@ -109,6 +133,7 @@ list(APPEND SOURCE
     ShellHook.cpp
     ShellInfo.cpp
     ShellItemProperties.cpp
+    ShellItemZone.cpp
     Shell_NotifyIconGetRect.cpp
     ShellState.cpp
     ShellStateDefaults.cpp

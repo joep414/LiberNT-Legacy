@@ -9,18 +9,22 @@ list(APPEND SOURCE
     ClassInstallParams.c
     devclass.c
     DevicePropertySurvey.c
+    DelService.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceDisableScope.c
     DeviceExtension.c
+    DeviceIdChange.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceInfLines.c
     InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
+    InterfacesNullDriver.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
@@ -44,6 +48,7 @@ list(APPEND SOURCE
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxHdAudioControllers.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
     InboxNullDrivers.c

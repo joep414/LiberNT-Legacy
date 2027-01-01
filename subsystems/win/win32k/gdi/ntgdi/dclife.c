@@ -517,9 +517,8 @@ GreSetDCOwner(HDC hdc, ULONG ulOwner)
 }
 
 static
-VOID
-DC_vTakeDeviceSurface(
-    _Inout_ PDC pdc)
+void
+DC_vUpdateDC(PDC pdc)
 {
     // PREGION VisRgn ;
     PPDEVOBJ ppdev = pdc->ppdev;
@@ -542,32 +541,6 @@ DC_vTakeDeviceSurface(
 
     /* Mark EBRUSHOBJs as dirty */
     pdc->pdcattr->ulDirty_ |= DIRTY_DEFAULT ;
-}
-
-/* A DC takes over the surface of a new display mode when it draws next, or when its clip area is needed before that */
-VOID
-FASTCALL
-DC_vUpdateDeviceSurface(
-    _Inout_ PDC pdc)
-{
-    PPDEVOBJ ppdev = pdc->ppdev;
-
-    if (pdc->dctype != DCTYPE_DIRECT || (pdc->fs & DC_REDIRECTION) || pdc->dclevel.pSurface == NULL ||
-        ppdev->pSurface == pdc->dclevel.pSurface)
-    {
-        return;
-    }
-    EngAcquireSemaphore(ppdev->hsemDevLock);
-    if (ppdev->pSurface != pdc->dclevel.pSurface)
-        DC_vTakeDeviceSurface(pdc);
-    EngReleaseSemaphore(ppdev->hsemDevLock);
-}
-
-static
-void
-DC_vUpdateDC(PDC pdc)
-{
-    DC_vTakeDeviceSurface(pdc);
 
     /* The new surface can be smaller than the region the DC was given for the old one */
     CLIPPING_UpdateGCRegion(pdc);
@@ -620,6 +593,29 @@ DC_vForgetSolid(
     rcl = prc != NULL ? *(const RECTL *)prc : pdc->erclClip;
     RECTL_vMakeWellOrdered(&rcl);
     SOLID_vForget(psurf, &rcl);
+}
+
+/* Gives a DC the current surface of its display. The caller holds the device lock, under which displays change. */
+static
+VOID
+DC_vUpdateScreen(PDC pdc)
+{
+    /* Never for a DC_REDIRECTION DC, whose surface is deliberately a composition backing, not the PDEV primary. */
+    if (pdc->fs & DC_REDIRECTION)
+        return;
+
+    if (pdc->ppdev->pSurface != pdc->dclevel.pSurface)
+        DC_vUpdateDC(pdc);
+    else if (pdc->fs & DC_DIRTY_RAO)
+        CLIPPING_UpdateGCRegion(pdc);
+
+    if (pdc->dclevel.pSurface != NULL)
+    {
+        ASSERT(pdc->erclClip.left >= 0);
+        ASSERT(pdc->erclClip.top >= 0);
+        ASSERT(pdc->erclClip.right <= pdc->dclevel.pSurface->SurfObj.sizlBitmap.cx);
+        ASSERT(pdc->erclClip.bottom <= pdc->dclevel.pSurface->SurfObj.sizlBitmap.cy);
+    }
 }
 
 VOID
@@ -702,13 +698,7 @@ DC_vPrepareDCs(
     DC_vAcquireBlitLock(pdcFirst);
     if (pdcFirst->dctype == DCTYPE_DIRECT)
     {
-        /* Update surface if needed — but never for a DC_REDIRECTION DC, whose
-         * surface is deliberately a composition backing, not the PDEV primary. */
-        if (pdcFirst->ppdev->pSurface != pdcFirst->dclevel.pSurface &&
-            !(pdcFirst->fs & DC_REDIRECTION))
-        {
-            DC_vUpdateDC(pdcFirst);
-        }
+        DC_vUpdateScreen(pdcFirst);
     }
 
     if (pdcFirst->dctype == DCTYPE_DIRECT && !(pdcFirst->fs & DC_REDIRECTION))
@@ -745,12 +735,7 @@ DC_vPrepareDCs(
     DC_vAcquireBlitLock(pdcSecond);
     if (pdcSecond->dctype == DCTYPE_DIRECT)
     {
-        /* Update surface if needed — but never for a DC_REDIRECTION DC. */
-        if (pdcSecond->ppdev->pSurface != pdcSecond->dclevel.pSurface &&
-            !(pdcSecond->fs & DC_REDIRECTION))
-        {
-            DC_vUpdateDC(pdcSecond);
-        }
+        DC_vUpdateScreen(pdcSecond);
     }
 
     if (pdcSecond->dctype == DCTYPE_DIRECT && !(pdcSecond->fs & DC_REDIRECTION))

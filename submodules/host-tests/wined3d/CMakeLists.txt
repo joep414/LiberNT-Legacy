@@ -10,5 +10,5 @@ host_c_test(NAME wined3d.d3d8_device_types SOURCE t_d3d8_device_types.c COMPONEN
 host_c_test(NAME wined3d.ddraw_init SOURCE t_ddraw_init.c COMPONENT ddraw DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.ddraw_palette SOURCE t_ddraw_palette.c COMPONENT ddraw DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.ddraw_display_mode SOURCE t_ddraw_display_mode.c COMPONENT ddraw DEFINES ${RuntimeDefines}
-    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/utils.c)
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/utils.c)
 host_c_test(NAME wined3d.output_mode SOURCE t_output_mode.c COMPONENT d3dwine DEFINES ${RuntimeDefines})

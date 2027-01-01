@@ -204,7 +204,6 @@ VOID FASTCALL DC_vFinishBlit(PDC pdc1, PDC pdc2);
 VOID FASTCALL DC_vPrepareDCForText(_In_ PDC pdc);
 VOID FASTCALL DC_vForgetOutline(_In_ PDC pdc, _In_ const RECT *prc);
 VOID FASTCALL DC_vFinishRead(PDC pdc);
-VOID FASTCALL DC_vUpdateDeviceSurface(_Inout_ PDC pdc);
 VOID FASTCALL DC_vPrepareDCsForBlit(PDC pdcDest, const RECT* rcDest, PDC pdcSrc, const RECT* rcSrc);
 
 VOID NTAPI DC_vRestoreDC(IN PDC pdc, INT iSaveLevel);
@@ -269,6 +268,14 @@ DC_UnlockDc(PDC pdc)
     ASSERT(GDI_HANDLE_GET_TYPE(((POBJ)pdc->dclevel.plfnt)->hHmgr) == GDILoObjType_LO_FONT_TYPE);
 
     GDIOBJ_vUnlockObject(&pdc->BaseObject);
+}
+
+/* The surface can still be the one from before a display change: DC_vPrepareDCsForBlit replaces it */
+FORCEINLINE
+BOOL
+DC_bIsScreen(PDC pdc)
+{
+    return pdc->dctype == DCTYPE_DIRECT && !(pdc->fs & DC_REDIRECTION) && pdc->ppdev != NULL && pdc->dclevel.pSurface != NULL;
 }
 
 FORCEINLINE

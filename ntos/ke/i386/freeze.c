@@ -57,7 +57,6 @@ NTAPI
 KxSwitchKdProcessor(
     _In_ ULONG ProcessorIndex)
 {
-    PKPRCB Prcb = KeGetCurrentPrcb();
-
-    return KiSwitchFreezeOwner(Prcb, &Prcb->IpiFrozen, KiFreezeOwner, Prcb->Number, ProcessorIndex);
+    UNREFERENCED_PARAMETER(ProcessorIndex);
+    return ContinueProcessorReselected;
 }

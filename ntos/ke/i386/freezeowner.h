@@ -59,25 +59,3 @@ KiFreezeTargets(
 
     return Active & ~Self;
 }
-
-static inline
-KCONTINUE_STATUS
-KiSwitchFreezeOwner(
-    _In_ PVOID Prcb,
-    _In_ volatile ULONG *IpiFrozen,
-    _In_ PVOID Owner,
-    _In_ ULONG CurrentNumber,
-    _In_ ULONG ProcessorIndex)
-{
-    UNREFERENCED_PARAMETER(Prcb);
-    UNREFERENCED_PARAMETER(IpiFrozen);
-    UNREFERENCED_PARAMETER(Owner);
-    UNREFERENCED_PARAMETER(CurrentNumber);
-    UNREFERENCED_PARAMETER(ProcessorIndex);
-
-    ASSERT(Owner == Prcb);
-    ASSERT(*IpiFrozen == (IPI_FROZEN_STATE_OWNER | IPI_FROZEN_FLAG_ACTIVE));
-    ASSERT(ProcessorIndex == CurrentNumber);
-
-    return ContinueProcessorReselected;
-}

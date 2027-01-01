@@ -8,18 +8,24 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_avitime(void);
 extern void func_defaultchange(void);
 extern void func_mapper(void);
 extern void func_midisynth(void);
 extern void func_openfirst(void);
+extern void func_soundformat(void);
 extern void func_startupdefault(void);
+extern void func_wavefile(void);
 
 const struct test winetest_testlist[] =
 {
+    { "avitime", func_avitime },
     { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
     { "midisynth", func_midisynth },
     { "openfirst", func_openfirst },
+    { "soundformat", func_soundformat },
     { "startupdefault", func_startupdefault },
+    { "wavefile", func_wavefile },
     { 0, 0 }
 };

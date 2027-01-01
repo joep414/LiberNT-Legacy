@@ -97,7 +97,7 @@ def main():
         else:
             machine_flags += f' -march={cache["OARCH"]} -mtune={cache.get("TUNE") or "generic"}'
         machine_flags = machine_flags.lstrip()
-    toolchain = (args.toolchain or Path(cache['REACTOS_CLANG_LLVM_MINGW_ROOT'])).resolve()
+    toolchain = (args.toolchain or Path(cache['LIBERNT_CLANG_LLVM_MINGW_ROOT'])).resolve()
     llvm = (args.llvm_source or Path(os.environ.get('REACTOS_LLVM_SOURCE') or toolchain / 'src/llvm-project')).resolve()
     prefix = (args.prefix or build / f'{arch}-cxx-runtime').resolve()
     runtime = build / f'{arch}-cxx-build'

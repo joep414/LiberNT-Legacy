@@ -53,7 +53,7 @@ DxgkPresentAccountFrame(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Sourc
 }
 
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
+DxgkVidPnGetSourceDesktopSize(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, PULONG Width, PULONG Height)
 {
     *Width = W;
     *Height = H;
@@ -66,6 +66,8 @@ DxgkpAcquireSharedSurfaceSnapshot(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SN
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
     Snapshot->CommittedWidth = W;
     Snapshot->CommittedHeight = H;
+    Snapshot->DesktopSize.cx = W;
+    Snapshot->DesktopSize.cy = H;
     Snapshot->PostDisplayVirtualAddress = Front;
     Snapshot->PostDisplayMappingSize = sizeof(Front);
     Snapshot->PostDisplayPitch = W * sizeof(ULONG);

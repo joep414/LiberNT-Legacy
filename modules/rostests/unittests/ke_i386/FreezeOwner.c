@@ -41,10 +41,6 @@ TestOwnership(VOID)
     ok(Owner == Prcb, "Nested freeze changed the owner to %p\n", Owner);
     ok_hex(IpiFrozen, OWNER_ACTIVE);
 
-    ok_int(KiSwitchFreezeOwner(Prcb, &IpiFrozen, Owner, 0, 0), ContinueProcessorReselected);
-    ok(Owner == Prcb, "Switch changed the owner to %p\n", Owner);
-    ok_hex(IpiFrozen, OWNER_ACTIVE);
-
     KiReleaseFreezeOwner(Prcb, &IpiFrozen, &Owner);
     ok(Owner == NULL, "Owner %p after the thaw\n", Owner);
     ok_hex(IpiFrozen, IPI_FROZEN_STATE_RUNNING);

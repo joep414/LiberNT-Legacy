@@ -23,3 +23,4 @@ endfunction()
 
 cdfs_raise_test(cdfs.dispatch_raise t_dispatch_raise.c)
 cdfs_raise_test(cdfs.query_raise t_query_raise.c)
+host_c_test(NAME cdfs.verify_flag SOURCE t_verify_flag.c COMPONENT cdfs)

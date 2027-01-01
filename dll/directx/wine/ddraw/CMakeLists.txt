@@ -23,7 +23,7 @@ list(APPEND SOURCE
 
 set_source_files_properties(hal.c PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON
-    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include")
+    INCLUDE_DIRECTORIES "${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include")
 
 if(MSVC)
     # FIXME: http://www.cmake.org/Bug/view.php?id=12998
@@ -48,5 +48,5 @@ target_link_libraries(ddraw wine uuid dxguid wine_dll_register wine_dll_canunloa
 add_importlibs(ddraw advapi32 gdi32 user32 win32u d3dwine msvcrt kernel32 ntdll)
 add_dependencies(ddraw wineheaders)
 add_pch(ddraw precomp.h SOURCE)
-add_cd_file(TARGET ddraw DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET ddraw DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(ddraw) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE

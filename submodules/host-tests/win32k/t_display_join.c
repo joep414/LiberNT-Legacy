@@ -36,9 +36,13 @@ static BOOL Writable, FailMove, IoFailed, FailAfterSwitch, FailLate, OtherSessio
 static BOOL WasOff[DISPLAY_COUNT];
 static LONG StoredX[DISPLAY_COUNT];
 static DWORD QueryError, QueryLength;
+/* The driver lists the modes from before for a source without an output */
+static BOOL KeepsModes;
 /* The driver call that fails, counted from the start of a change; none without one */
 static LONG FailCall = -1;
 static ULONG Calls;
+/* Every driver call after that one fails too */
+static BOOL FailOnward;
 /* Displays that cannot attach, or whose mode cannot be captured, and one whose monitor arrives when another source goes on */
 static ULONG FailAttachMask, FailCaptureMask, Arriving, ArrivesWith;
 
@@ -67,7 +71,12 @@ static OUTCOME Answer[Requests];
 static BOOL AnswerOnce[Requests], Asked[DISPLAY_COUNT];
 static ULONG AnswerMask;
 
-static BOOL CallFails(VOID) { return (LONG)Calls++ == FailCall; }
+static BOOL CallFails(VOID)
+{
+    const LONG Call = (LONG)Calls++;
+
+    return FailCall >= 0 && (Call == FailCall || (FailOnward && Call > FailCall));
+}
 
 /* Memory that only the fakes need does not count */
 #define WITHOUT_POOL_FAILURE(Statement) \
@@ -133,6 +142,11 @@ BOOL NTAPI DriverBuildModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
 {
     BOOL Result = EngpBuildDetachedModeList(pGraphicsDevice, bRefresh);
 
+    if (KeepsModes)
+    {
+        pGraphicsDevice->cDevModes = ModeCounts[IndexOfDevice(pGraphicsDevice)];
+        Result = TRUE;
+    }
     if (!CallFails())
         return Result;
     pGraphicsDevice->cDevModes = 0;
@@ -308,6 +322,7 @@ static VOID Start(ULONG Present, ULONG OnDesktop)
     Unlocked = NULL;
     FailMove = IoFailed = Writable = FailAfterSwitch = FailLate = OtherSession = FailQuery = FALSE;
     FailCall = -1;
+    FailOnward = FALSE;
     Calls = FailAttachMask = FailCaptureMask = Arriving = AnswerMask = 0;
 }
 
@@ -351,9 +366,9 @@ static VOID TestJoinState(VOID)
     HOST_CHECK(gpDisplayJoinThread == NULL);
 
     UserBeginDisplayJoin(0);
-    UserSetDisplayOnDesktop(&Devices[1], TRUE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], TRUE));
     HOST_CHECK(Devices[1].bSourceOnToJoin && !Devices[1].bSourceOff && SourceOn[1]);
-    UserSetDisplayOnDesktop(&Devices[1], FALSE);
+    HOST_CHECK(UserSetDisplayOnDesktop(&Devices[1], FALSE));
     HOST_CHECK(!Devices[1].bSourceOnToJoin && Devices[1].bSourceOff && !SourceOn[1]);
     UserQueueDisplayConfigurationUpdate();
     HOST_CHECK_MSG(gUserDisplayConfigurationPending == DISPLAY_UPDATE_JOIN, "an event of the join is pending as %d",
@@ -473,6 +488,43 @@ static VOID TestNoHandOver(VOID)
     HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE) == ERROR_SUCCESS);
     HOST_CHECK(gpmdev->cDev == 1 && DesktopDisplay(0) != NULL);
     CheckEnd("the others leave");
+}
+
+/* The first display is to leave and the second to take its place, but another one cannot join: nobody shares a place */
+static VOID TestJoinFailsBeforeLeave(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[3];
+    ULONG Failing, Kind, i, j;
+    RECTL Rect[4];
+
+    for (Kind = 0; Kind < 2; Kind++)
+    {
+        for (Failing = 1; Failing < 4; Failing++)
+        {
+            Start(4, 2);
+            FailAttachMask = Failing << 2;
+            RtlZeroMemory(Paths, sizeof(Paths));
+            for (i = 0; i < 3; i++)
+            {
+                Paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
+                Paths[i].sourceInfo.adapterId.LowPart = 1;
+                Paths[i].sourceInfo.id = i + 1;
+                Paths[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+            }
+            HOST_CHECK((Kind == 0 ? UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, FALSE) :
+                        UserSetSuppliedDisplayConfig(3, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY)) != ERROR_SUCCESS);
+            FinishUpdates("a join that fails before the first display leaves");
+            HOST_CHECK_MSG(DesktopDisplay(0) != NULL && DesktopDisplay(1) != NULL, "kind %u, failing %u: a display left", Kind, Failing);
+            for (i = 0; i < gpmdev->cDev; i++)
+            {
+                MultiDisplayRect(gpmdev->dev[i].ppdev, &Rect[i]);
+                for (j = 0; j < i; j++)
+                    HOST_CHECK_MSG(Rect[i].left >= Rect[j].right || Rect[j].left >= Rect[i].right, "kind %u, failing %u: two displays share a place", Kind, Failing);
+            }
+            HOST_CHECK(MultiLayoutValid(Rect, gpmdev->cDev));
+            CheckEnd("a join that fails before the first display leaves");
+        }
+    }
 }
 
 /* A monitor that comes while another display fails to join is announced by that join, and still joins */
@@ -771,10 +823,212 @@ static VOID TestGrowingDisplay(VOID)
     CheckEnd("a display that grows");
 }
 
+/* The external displays share the desktop, whatever was on before. Winlogon gets one, which gives the console away afterwards */
+static VOID TestExternalDisplays(VOID)
+{
+    ULONG Before, Display, Logon;
+    LONG Result, x;
+
+    for (Logon = 0; Logon < 2; Logon++)
+    {
+        for (Before = 1; Before <= 3; Before++)
+        {
+            Start(3, Before);
+            Writable = TRUE;
+            LogonProcess = Logon != 0;
+            ListsWhileOff = TRUE;
+            Result = UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, FALSE, FALSE);
+            HOST_CHECK_MSG(Result == ERROR_SUCCESS, "logon %u, %u on before: a trial returns %d", Logon, Before, (int)Result);
+            HOST_CHECK_MSG(gpmdev->cDev == Before, "trying it changed %u displays to %u", Before, gpmdev->cDev);
+            HOST_CHECK(UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, !Logon) == ERROR_SUCCESS);
+            FinishUpdates("the external displays");
+            HOST_CHECK(DesktopDisplay(0) == NULL && (Logon || StoredAttach[0] == 0));
+            HOST_CHECK_MSG(gpmdev->cDev == (Logon ? 1 : 2), "logon %u, %u on before: %u displays", Logon, Before, gpmdev->cDev);
+            HOST_CHECK(gpmdev->ppdevGlobal->pGraphicsDevice == &Devices[1] || gpmdev->cDev > 1);
+            for (Display = 1, x = 0; Display < 3; Display++)
+            {
+                if (Logon && Display == 2)
+                    break;
+                HOST_CHECK_MSG(DesktopDisplay(Display) != NULL, "%u on before: display %u is off", Before, Display);
+                if (DesktopDisplay(Display) == NULL)
+                    continue;
+                HOST_CHECK_MSG(DesktopDisplay(Display)->pdmwDev->dmPosition.x == x, "display %u is at %d", Display,
+                               (int)DesktopDisplay(Display)->pdmwDev->dmPosition.x);
+                x += (LONG)DesktopDisplay(Display)->pdmwDev->dmPelsWidth;
+                HOST_CHECK(Logon || StoredAttach[Display] == 1);
+            }
+            LogonProcess = ListsWhileOff = FALSE;
+            CheckEnd("the external displays");
+        }
+    }
+}
+
+/* The displays of Order are side by side on the desktop, the first one is main, and the other ones of three are off */
+static VOID StartOrder(const UCHAR *Order, ULONG Count)
+{
+    PPDEVOBJ Remaining;
+    ULONG i, On = 0;
+    LONG x = 0;
+
+    Start(3, 3);
+    for (i = 0; i < Count; i++)
+    {
+        On |= 1u << Order[i];
+        Pdevs[Order[i]].pdmwDev->dmPosition.x = x;
+        x += (LONG)Pdevs[Order[i]].pdmwDev->dmPelsWidth;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        if (On & (1u << i))
+            continue;
+        HOST_CHECK(PDEVOBJ_bDetachDisplay(&gpmdev, &Pdevs[i], &Remaining));
+        SourceOn[i] = FALSE;
+        Devices[i].bSourceOff = WasOff[i] = TRUE;
+    }
+    EngpSetPrimaryGraphicsDevice(&Devices[Order[0]]);
+}
+
+/* When every later call fails too, nothing can put the displays right until the next change or event */
+static ULONG CheckLayout(const char *Case, BOOL Broken)
+{
+    ULONG i, j, On = 0, Main = 0, Origin = 0;
+    RECTL Rect[3];
+
+    for (i = 0; i < 3; i++)
+    {
+        On |= (ULONG)(DesktopDisplay(i) != NULL) << i;
+        Main |= (ULONG)((Devices[i].StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0) << i;
+    }
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        MultiDisplayRect(gpmdev->dev[i].ppdev, &Rect[i]);
+        if (Rect[i].left == 0 && Rect[i].top == 0)
+            Origin |= 1u << IndexOfDevice(gpmdev->dev[i].ppdev->pGraphicsDevice);
+        for (j = 0; j < i; j++)
+            HOST_CHECK_MSG(Broken || Rect[i].left >= Rect[j].right || Rect[j].left >= Rect[i].right, "%s: two displays share a place", Case);
+    }
+    HOST_CHECK_MSG(Broken || gpmdev->cDev == 1 || MultiLayoutValid(Rect, gpmdev->cDev), "%s: the displays have a gap", Case);
+    HOST_CHECK_MSG(Main != 0 && (Main & (Main - 1)) == 0 && (Broken || Main == Origin), "%s: main %#x, at the origin %#x", Case, Main, Origin);
+    return On;
+}
+
+static LONG ChooseExternal(ULONG Kind)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    ULONG i;
+
+    if (Kind < 2)
+        return UserSetDisplayTopology(SDC_TOPOLOGY_EXTERNAL, TRUE, Kind == 1);
+    RtlZeroMemory(Paths, sizeof(Paths));
+    for (i = 0; i < 2; i++)
+    {
+        Paths[i].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        Paths[i].sourceInfo.adapterId.LowPart = 1;
+        Paths[i].sourceInfo.id = i + 1;
+        Paths[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    }
+    return UserSetSuppliedDisplayConfig(2, Paths, 0, NULL, SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY);
+}
+
+/* The external displays are chosen from every order of one, two or three displays, and every step of it fails: an allocation, a
+ * driver call before or after its effect, that call and all later ones, or whatever some of the displays need. */
+static VOID TestExternalFailures(VOID)
+{
+    static const UCHAR Orders[][4] =
+    {
+        { 1, 0 }, { 1, 1 }, { 1, 2 }, { 2, 0, 1 }, { 2, 1, 0 }, { 2, 0, 2 }, { 2, 2, 0 }, { 2, 1, 2 }, { 2, 2, 1 },
+        { 3, 0, 1, 2 }, { 3, 0, 2, 1 }, { 3, 1, 0, 2 }, { 3, 1, 2, 0 }, { 3, 2, 0, 1 }, { 3, 2, 1, 0 }
+    };
+    static const char *const FailNames[] = { "allocation", "call", "late call", "calls from", "late calls from", "attaching of", "modes of" };
+    ULONG Order, Kind, Pass, Before, Failed, On, Live, SavedAttach[3], i, Total = 0;
+    LONG SavedX[3];
+    BOOL Reached;
+    char Case[120];
+    LONG Fail, Result;
+
+    for (Order = 0; Order < RTL_NUMBER_OF(Orders); Order++)
+    {
+        for (Kind = 0; Kind < 3; Kind++)
+        {
+            for (Pass = 0; Pass < RTL_NUMBER_OF(FailNames); Pass++)
+            {
+                for (Fail = 0, Reached = TRUE; Reached && Fail < 200; Fail++)
+                {
+                    StartOrder(&Orders[Order][1], Orders[Order][0]);
+                    snprintf(Case, sizeof(Case), "external kind %u from order %u, %s %d fails", Kind, Order, FailNames[Pass], (int)Fail);
+                    Before = CheckLayout(Case, FALSE);
+                    Writable = TRUE;
+                    for (i = 0; i < 3; i++)
+                    {
+                        SavedAttach[i] = StoredAttach[i] = (Before >> i) & 1;
+                        SavedX[i] = StoredX[i] = DesktopDisplay(i) != NULL ? (LONG)DesktopDisplay(i)->pdmwDev->dmPosition.x : -1;
+                    }
+                    Live = HostPoolAllocations - HostPoolFrees;
+                    if (Pass == 0)
+                        HostPoolFailAfter = Fail;
+                    else if (Pass < 5)
+                        FailCall = Fail;
+                    else if (Pass == 5)
+                        FailAttachMask = (ULONG)Fail;
+                    else
+                        FailCaptureMask = (ULONG)Fail;
+                    FailLate = Pass == 2 || Pass == 4;
+                    FailOnward = Pass == 3 || Pass == 4;
+                    Result = ChooseExternal(Kind);
+                    Reached = Pass == 0 ? HostPoolFailAfter < 0 : Pass < 5 ? (LONG)Calls > Fail : Fail < 7;
+                    HostPoolFailAfter = FailCall = -1;
+                    FailOnward = FALSE;
+                    Failed = CheckLayout(Case, Pass == 3 || Pass == 4);
+                    CheckEnd(Case);
+                    if (Result == ERROR_SUCCESS)
+                        HOST_CHECK_MSG(Failed == 6 || (Kind < 2 && Pass != 5 && Failed != 0 && (Failed & 1) == 0), "%s: it succeeds with displays %#x", Case, Failed);
+                    else
+                        HOST_CHECK_MSG((Before & ~Failed) == 0, "%s: error %d, displays %#x became %#x", Case, (int)Result, Before, Failed);
+                    for (i = 0; i < 3; i++)
+                    {
+                        if (Result != ERROR_SUCCESS || Kind != 1)
+                            HOST_CHECK_MSG(StoredAttach[i] == SavedAttach[i] && StoredX[i] == SavedX[i], "%s: display %u is saved", Case, i);
+                        else if (DesktopDisplay(i) != NULL)
+                            HOST_CHECK_MSG(StoredAttach[i] == 1 && StoredX[i] == DesktopDisplay(i)->pdmwDev->dmPosition.x,
+                                           "%s: display %u is saved at %d", Case, i, (int)StoredX[i]);
+                        else if (i == 0)
+                            HOST_CHECK_MSG(StoredAttach[i] == 0, "%s: the first display is not saved as off", Case);
+                    }
+                    IoFailed = IoFailed && Result != ERROR_SUCCESS;
+                    if (Pass == 3 || Pass == 4)
+                    {
+                        InterlockedExchange(&Devices[0].lMonitorEvent, 1);
+                        UserQueueDisplayConfigurationUpdate();
+                    }
+                    FinishUpdates(Case);
+                    On = CheckLayout(Case, FALSE);
+                    HOST_CHECK_MSG(Pass == 3 || Pass == 4 || (Failed & ~On) == 0, "%s: displays %#x became %#x afterwards", Case, Failed, On);
+                    CheckEnd(Case);
+                    /* The same choice works once nothing fails */
+                    FailAttachMask = FailCaptureMask = 0;
+                    IoFailed = FALSE;
+                    Result = ChooseExternal(Kind);
+                    FinishUpdates(Case);
+                    On = CheckLayout(Case, FALSE);
+                    HOST_CHECK_MSG(Result == ERROR_SUCCESS && On == 6, "%s: chosen again: error %d, displays %#x", Case, (int)Result, On);
+                    CheckEnd(Case);
+                    ForgetLayouts();
+                    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Live, "%s: %d allocations are left", Case,
+                                   (int)(HostPoolAllocations - HostPoolFrees - Live));
+                    Total++;
+                }
+                HOST_CHECK(Fail < 200);
+            }
+        }
+    }
+    printf("%u failures of the external displays\n", Total);
+}
+
 /* More displays than a layout holds: the change takes as many as fit, on or off */
 static VOID TestManyDisplays(VOID)
 {
     static const UINT32 Topologies[] = { SDC_TOPOLOGY_INTERNAL, SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_EXTEND };
+    static const ULONG On[] = { 1, MULTI_LAYOUT_MAX_DISPLAYS - 1, MULTI_LAYOUT_MAX_DISPLAYS };
     ULONG Case, i, Off;
 
     for (Case = 0; Case < RTL_NUMBER_OF(Topologies); Case++)
@@ -782,10 +1036,10 @@ static VOID TestManyDisplays(VOID)
         Start(DISPLAY_COUNT, 1);
         Writable = TRUE;
         HOST_CHECK(UserSetDisplayTopology(Topologies[Case], TRUE, TRUE) == ERROR_SUCCESS);
-        HOST_CHECK_MSG(gpmdev->cDev == (Topologies[Case] == SDC_TOPOLOGY_EXTEND ? MULTI_LAYOUT_MAX_DISPLAYS : 1), "%u displays", gpmdev->cDev);
+        HOST_CHECK_MSG(gpmdev->cDev == On[Case], "%u displays", gpmdev->cDev);
         for (i = Off = 0; i < DISPLAY_COUNT; i++)
             Off += StoredAttach[i] == 0;
-        HOST_CHECK_MSG(Off == (Topologies[Case] == SDC_TOPOLOGY_EXTEND ? 0 : MULTI_LAYOUT_MAX_DISPLAYS - 1), "%u displays are stored as off", Off);
+        HOST_CHECK_MSG(Off == MULTI_LAYOUT_MAX_DISPLAYS - On[Case], "%u displays are stored as off", Off);
         CheckEnd("many displays");
     }
 }
@@ -1183,6 +1437,102 @@ static VOID TestSourceLeftOn(VOID)
     }
 }
 
+/* The only display goes. Another one takes the desktop only when its source is known, and does so with the next update */
+static VOID TestSourceForDesktop(VOID)
+{
+    ULONG Query, On, State, Fail, Once, i;
+    BOOL Known, Moves;
+    char Case[160];
+
+    for (Query = 0; Query < Outcomes; Query++)
+    for (On = 0; On < NoData; On++)
+    for (State = 0; State < 2; State++)
+    for (Fail = 0; Fail < 2; Fail++)
+    for (Once = 0; Once < 2; Once++)
+    {
+        if ((Query >= NoRequest && Query <= NoDispatch) || (On >= NoRequest && On <= NoDispatch))
+            continue;
+        Start(2, 1);
+        snprintf(Case, sizeof(Case), "the only display goes, asking %s, on %s, the source is %s, the move %s%s", OutcomeNames[Query], OutcomeNames[On],
+                 State ? "on" : "off", Fail ? "fails" : "works", Once ? ", once" : "");
+        SourceOn[1] = State;
+        Devices[1].bSourceOff = State;
+        Removed[0] = TRUE;
+        RtlZeroMemory(Answer, sizeof(Answer));
+        AnswerOnce[AskSource] = AnswerOnce[SwitchOn] = AnswerOnce[SwitchOff] = Once;
+        Answer[AskSource] = (OUTCOME)Query;
+        Answer[SwitchOn] = (OUTCOME)On;
+        AnswerMask = 2;
+        FailMove = Fail;
+        Known = Query == Works || Once;
+        Moves = Known && !Fail && (On != NeverSent || State || (Once && Query == Works));
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        /* After a try that fails, the display can still join and stay when the one without a device leaves */
+        HOST_CHECK_MSG((GlobalPdev.pGraphicsDevice == &Devices[1]) == Moves || ((Fail || Once) && Known), "%s: the desktop %s", Case, Moves ? "stays" : "moves");
+        HOST_CHECK_MSG(DesktopDisplay(1) == NULL || Known, "%s: the display joins", Case);
+        HOST_CHECK_MSG(SourceOn[1] == (DesktopDisplay(1) != NULL || State), "%s: the source is %s, %u displays", Case, SourceOn[1] ? "on" : "off", gpmdev->cDev);
+        HOST_CHECK(!Devices[1].bSourceOnToJoin && !Devices[1].bSourceLeftOn);
+        FailMove = FALSE;
+        for (i = 0; i < Requests; i++)
+            Answer[i] = Works;
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        HOST_CHECK_MSG(GlobalPdev.pGraphicsDevice == &Devices[1] && SourceOn[1] && !Devices[1].bSourceOff, "%s: the desktop does not move later", Case);
+        CheckNothingHeld();
+    }
+}
+
+/* The desktop goes to a display without a monitor whose source was off: a monitor that comes later shows it */
+static VOID TestDesktopWithoutMonitor(VOID)
+{
+    ULONG Console, Announce, On, Fails;
+    char Case[120];
+
+    for (Console = 0; Console < 2; Console++)
+    for (Announce = 0; Announce < 2; Announce++)
+    for (On = 0; On < NoData; On++)
+    for (Fails = 0; Fails < 2; Fails++)
+    {
+        BOOL Moves = !Fails && On != NeverSent;
+
+        if (On >= NoRequest && On <= NoDispatch)
+            continue;
+        Start(2, 1);
+        snprintf(Case, sizeof(Case), "a display without a monitor%s%s, on %s, the move %s", Console ? ", the console" : "",
+                 Announce ? ", announced" : "", OutcomeNames[On], Fails ? "fails" : "works");
+        Lost[1] = KeepsModes = TRUE;
+        AnnounceSwitches = Announce;
+        AnnouncedDevice = 1;
+        FailMove = Fails;
+        RtlZeroMemory(Answer, sizeof(Answer));
+        RtlZeroMemory(AnswerOnce, sizeof(AnswerOnce));
+        Answer[SwitchOn] = (OUTCOME)On;
+        AnswerMask = 2;
+        if (Console)
+        {
+            gbConsoleSession = FALSE;
+            HOST_CHECK_MSG((UserAttachConsole() == ERROR_SUCCESS) == Moves, "%s", Case);
+        }
+        else
+        {
+            Removed[0] = TRUE;
+            UserQueueDisplayConfigurationUpdate();
+            FinishUpdates(Case);
+        }
+        HOST_CHECK_MSG((GlobalPdev.pGraphicsDevice == &Devices[1]) == Moves, "%s: the desktop %s", Case, Moves ? "stays" : "moves");
+        HOST_CHECK_MSG(SourceOn[1] == Moves, "%s: the source is %s", Case, SourceOn[1] ? "on" : "off");
+        HOST_CHECK(!Devices[1].bSourceOnToJoin && !Devices[1].bSourceLeftOn);
+        Lost[1] = AnnounceSwitches = FALSE;
+        InterlockedExchange(&Devices[1].lMonitorEvent, 1);
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        HOST_CHECK_MSG(!Moves || (DesktopDisplay(1) != NULL && SourceOn[1]), "%s: the monitor that comes shows nothing", Case);
+        CheckNothingHeld();
+        KeepsModes = FALSE;
+    }
+}
+
 static ULONG Other, UnlockAt;
 
 static void *OtherThread(void *Context)
@@ -1243,6 +1593,79 @@ static VOID TestInterleavings(VOID)
         }
     }
     printf("%u interleavings\n", Total);
+}
+
+static ULONG LeavingMeanwhile, LeavingAt;
+static BOOL ShrinksMeanwhile;
+
+/* A program takes a display off the desktop, or gives it another size */
+static VOID TakeOffMeanwhile(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+
+    if (Unlocks++ != LeavingAt)
+        return;
+    Unlocked = NULL;
+    RtlInitUnicodeString(&Name, Devices[LeavingMeanwhile].szWinDeviceName);
+    if (ShrinksMeanwhile)
+    {
+        Mode = Modes[LeavingMeanwhile][ModeCounts[LeavingMeanwhile] - 1];
+        Mode.dmFields &= ~DM_POSITION;
+        HOST_CHECK(Mode.dmPelsWidth != DesktopDisplay(LeavingMeanwhile)->pdmwDev->dmPelsWidth);
+        HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+        return;
+    }
+    RtlZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, 0, FALSE) == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(DesktopDisplay(LeavingMeanwhile) == NULL && gpmdev->cDev >= 2);
+}
+
+/* A monitor goes, and before the others close the gap, a program takes one of them off, which stays off, or changes its size */
+static VOID TestLeavesMeanwhile(VOID)
+{
+    ULONG Fails, Gone, i, Total = 0;
+    char Case[120];
+    BOOL Reached;
+    LONG cx;
+
+    for (Gone = 0; Gone < 3; Gone++)
+    for (LeavingMeanwhile = Gone + 1; LeavingMeanwhile < 4; LeavingMeanwhile++)
+    for (ShrinksMeanwhile = 0; ShrinksMeanwhile < 2; ShrinksMeanwhile++)
+    for (Fails = 0; Fails < 2; Fails++)
+    for (LeavingAt = 0, Reached = TRUE; Reached && LeavingAt < 20; LeavingAt++)
+    {
+        Start(4, 4);
+        snprintf(Case, sizeof(Case), "monitor %u goes and display %u %s at unlock %u%s", Gone, LeavingMeanwhile,
+                 ShrinksMeanwhile ? "shrinks" : "leaves", LeavingAt, Fails ? ", attaching fails" : "");
+        Unlocks = 0;
+        Lost[Gone] = TRUE;
+        FailAttachMask = Fails ? 1u << LeavingMeanwhile : 0;
+        Unlocked = TakeOffMeanwhile;
+        UserQueueDisplayConfigurationUpdate();
+        FinishUpdates(Case);
+        Reached = Unlocked == NULL;
+        Unlocked = NULL;
+        Total += Reached;
+        HOST_CHECK_MSG(!Reached || ShrinksMeanwhile || (DesktopDisplay(LeavingMeanwhile) == NULL && !SourceOn[LeavingMeanwhile]),
+                       "%s: it is back, or its source is on", Case);
+        HOST_CHECK_MSG(DesktopDisplay(Gone) == NULL && gpmdev->cDev == (Reached && !ShrinksMeanwhile ? 2u : 3u), "%s: %u displays", Case, gpmdev->cDev);
+        for (i = 0, cx = 0; i < 4; i++)
+        {
+            if (DesktopDisplay(i) == NULL)
+                continue;
+            /* A program that takes one off when the others are in place leaves its gap */
+            HOST_CHECK_MSG(DesktopDisplay(i)->pdmwDev->dmPosition.x == cx || (LeavingAt != 0 && !ShrinksMeanwhile), "%s: display %u is at %d, not at %d", Case, i,
+                           (int)DesktopDisplay(i)->pdmwDev->dmPosition.x, (int)cx);
+            cx += (LONG)DesktopDisplay(i)->pdmwDev->dmPelsWidth;
+        }
+        CheckEnd(Case);
+    }
+    HOST_CHECK(Total >= 24);
+    printf("%u changes meanwhile\n", Total);
+    FailAttachMask = 0;
 }
 
 static ULONG Seed;
@@ -1320,6 +1743,7 @@ int main(void)
     TestEventForAnother();
     TestOthersJoin();
     TestNoHandOver();
+    TestJoinFailsBeforeLeave();
     TestMonitorArrives();
     TestMonitorArrivesAfterTry();
     TestUpdatesEnd();
@@ -1328,6 +1752,8 @@ int main(void)
     TestPlaces();
     TestGrowingDisplay();
     TestManyDisplays();
+    TestExternalDisplays();
+    TestExternalFailures();
     TestNotExternal();
     TestNoDesktop();
     TestOtherSession(FALSE);
@@ -1335,7 +1761,10 @@ int main(void)
     TestFailures();
     TestSourceOutcomes();
     TestSourceLeftOn();
+    TestSourceForDesktop();
+    TestDesktopWithoutMonitor();
     TestInterleavings();
+    TestLeavesMeanwhile();
     for (i = 1; i <= 200; i++)
         TestRandomSteps(i, 500);
     ForgetLayouts();

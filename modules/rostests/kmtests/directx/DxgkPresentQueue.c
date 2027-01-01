@@ -161,7 +161,7 @@ Cleanup:
     }
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static VOID
 DxgkPresentQueueTestRefreshTargets(VOID)
 {
@@ -1009,7 +1009,7 @@ START_TEST(DxgkPresentQueue)
     TestSourceFormatRank();
     TestFlipToOtherAdapter();
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     DxgkPresentQueueTestRefreshTargets();
 #endif
     DxgkPresentQueueTestExecutionOrder();

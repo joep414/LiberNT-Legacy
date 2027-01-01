@@ -10,7 +10,13 @@
 #include <hostrt.h>
 #include "win32k_displays.h"
 
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+
+PPDEVOBJ gppdevDetached;
 BOOLEAN gbConsoleSession = TRUE;
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
+
 static VOID ForgetLayouts(VOID)
 {
     ULONG i;

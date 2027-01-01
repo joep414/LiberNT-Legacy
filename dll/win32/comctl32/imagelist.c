@@ -1359,6 +1359,30 @@ done:
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void draw_overlay( const IMAGELISTDRAWPARAMS *params )
+{
+    IMAGELISTDRAWPARAMS overlay = { sizeof(overlay) };
+    HIMAGELIST himl = params->himl;
+    INT index = (params->fStyle & ILD_OVERLAYMASK) >> 8;
+
+    if (index < 1 || index > MAX_OVERLAYIMAGE || !himl->hbmMask) return;
+
+    overlay.himl = himl;
+    overlay.i = himl->nOvlIdx[index - 1];
+    overlay.hdcDst = params->hdcDst;
+    overlay.x = params->x;
+    overlay.y = params->y;
+    overlay.cx = params->cx;
+    overlay.cy = params->cy;
+    overlay.xBitmap = params->xBitmap;
+    overlay.yBitmap = params->yBitmap;
+    overlay.rgbBk = CLR_NONE;
+    overlay.rgbFg = CLR_DEFAULT;
+    overlay.fStyle = ILD_TRANSPARENT | (params->fStyle & ILD_MASK);
+    ImageList_DrawIndirect( &overlay );
+}
+#endif
 /*************************************************************************
  * ImageList_DrawIndirect [COMCTL32.@]
  *
@@ -1375,7 +1399,11 @@ done:
 BOOL WINAPI
 ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 {
+#ifdef __LIBERNT__
+    INT cx, cy;
+#else
     INT cx, cy, nOvlIdx;
+#endif
     DWORD fState, dwRop;
     UINT fStyle;
     COLORREF oldImageBk, oldImageFg;
@@ -1437,23 +1465,6 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
     oldImageBk = SetBkColor( hImageDC, RGB( 0xff, 0xff, 0xff ) );
 
     has_alpha = himl->item_flags[pimldp->i] & ILIF_ALPHA;
-#ifdef __LIBERNT__
-    nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
-    if (!bMask && nOvlIdx >= 1 && nOvlIdx <= MAX_OVERLAYIMAGE && himl->nOvlIdx[nOvlIdx - 1] >= 0 &&
-        himl->nOvlIdx[nOvlIdx - 1] < himl->cCurImage &&
-        (has_alpha || (himl->item_flags[himl->nOvlIdx[nOvlIdx - 1]] & ILIF_ALPHA)))
-    {
-        IMAGELISTDRAWPARAMS params = *pimldp;
-
-        params.fStyle &= ~ILD_OVERLAYMASK;
-        bResult = ImageList_DrawIndirect( &params );
-        params.i = himl->nOvlIdx[nOvlIdx - 1];
-        params.rgbBk = CLR_NONE;
-        params.fStyle = ILD_TRANSPARENT;
-        bResult = ImageList_DrawIndirect( &params ) && bResult;
-        goto end;
-    }
-#endif
     if (!bMask && (has_alpha || (fState & ILS_ALPHA) || (fState & ILS_SATURATE)))
     {
         COLORREF colour, blend_col = CLR_NONE;
@@ -1558,6 +1569,7 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 	SelectObject(hBlendMaskDC, hOldBitmap);
     }
 
+#ifndef __LIBERNT__
     /* Now do the overlay image, if any */
     nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
     if ( (nOvlIdx >= 1) && (nOvlIdx <= MAX_OVERLAYIMAGE)) {
@@ -1572,6 +1584,7 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
 	    BitBlt (hImageDC, 0, 0, cx, cy, hImageListDC, ptOvl.x, ptOvl.y, SRCPAINT);
 	}
     }
+#endif
 
     if (fState & ILS_GLOW) FIXME("ILS_GLOW: unimplemented!\n");
     if (fState & ILS_SHADOW) FIXME("ILS_SHADOW: unimplemented!\n");
@@ -1603,6 +1616,9 @@ cleanup:
     DeleteObject(hImageBmp);
     DeleteDC(hImageDC);
 
+#ifdef __LIBERNT__
+    if (bResult) draw_overlay( pimldp );
+#endif
     return bResult;
 }
 

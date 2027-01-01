@@ -9,7 +9,6 @@
 #include "subsystems/win/win32k/user/ntuser/display.c"
 #include <hostrt.h>
 
-BOOLEAN gbConsoleSession = TRUE;
 static GRAPHICS_DEVICE Device;
 static PDEVOBJ Pdev;
 static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + sizeof(MDEVDISPLAY)]; } Desktop;
@@ -133,7 +132,7 @@ BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM l
 VOID IntRestorePointerShape(VOID) { }
 VOID IntCompositionOnDisplayChangeBegin(VOID) { }
 VOID FASTCALL IntSaveBitsDiscardAll(VOID) { }
-VOID IntCompositionOnDisplayChangeEnd(VOID) { }
+VOID IntCompositionOnDisplayChangeEnd(BOOL Changed) { }
 PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return NULL; }
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
@@ -144,12 +143,19 @@ PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITO
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
 VOID FASTCALL UserRedrawDesktop(VOID) { }
+BOOL IntCompositionRedrawLostPictures(VOID) { return FALSE; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 VOID NTAPI UserSetPrimaryMonitor(HDEV hDev) { }
 DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height) { return 8; }
 VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
+BOOLEAN gbConsoleSession = TRUE;
+PPDEVOBJ gppdevDetached;
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE p) { return FALSE; }
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE p) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
 BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p, PBOOL Removed)
 {
     if (Removed)

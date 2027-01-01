@@ -10,6 +10,8 @@
 #include <hostrt.h>
 #include "win32k_displays.h"
 
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+
 BOOLEAN gbConsoleSession = TRUE;
 static LONG SecondResult;
 static BOOL SecondStartedLate;

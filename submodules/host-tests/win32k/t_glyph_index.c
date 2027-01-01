@@ -38,7 +38,7 @@ typedef uint8_t BYTE;
 typedef uint16_t WORD;
 typedef uint32_t DWORD, ULONG, UINT, FT_UInt;
 typedef uintptr_t ULONG_PTR;
-typedef int32_t LONG, INT, BOOL, FT_Int32;
+typedef int32_t LONG, INT, BOOL, FT_Int32, FT_Error;
 typedef const void *LPCVOID;
 typedef long FT_Pos;
 typedef struct { int platform_id, encoding; } *FT_CharMap;
@@ -73,7 +73,8 @@ static void FT_Done_Face(FT_Face Face) { }
 static void SharedMem_Release(void *Memory) { }
 static void SharedFaceCache_Release(int *Cache) { }
 static FT_Int32 IntGetGlyphLoadFlags(FT_Face Face) { return 0; }
-static FT_Pos IntGetGlyphAdvance64(FT_GlyphSlot Slot) { return Slot->advance.x; }
+static BOOL IntGetDeviceAdvance64(FT_Face Face, UINT Index, FT_Pos *Advance) { return FALSE; }
+static FT_Pos IntGetScaledAdvance64(FT_Face Face, FT_GlyphSlot Slot) { return Slot->advance.x; }
 static int FT_Load_Glyph(FT_Face Face, int Index, FT_Int32 Flags) { return 1; }
 static int FT_Get_WinFNT_Header(FT_Face Face, FT_WinFNT_HeaderRec *Header) { return 1; }
 static void IntGetRasterFontScale(FT_WinFNT_HeaderRec *Header, LONG Height, LONG Width, LONG *X, LONG *Y) { }

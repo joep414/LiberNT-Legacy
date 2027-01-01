@@ -16,12 +16,16 @@ extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
+extern void func_MaximizedFrameChange(void);
 extern void func_MinimizeZOrder(void);
 extern void func_PointerData(void);
 extern void func_ThreadCompletions(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
+extern void func_AcceleratorAlignment(void);
+extern void func_ForeignObjectOwner(void);
+extern void func_PositionListOwner(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
@@ -109,6 +113,7 @@ extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
+extern void func_ForegroundClickActive(void);
 extern void func_FindWindowExBadName(void);
 extern void func_FontSmoothingSettings(void);
 extern void func_FullscreenModeRestore(void);
@@ -118,6 +123,7 @@ extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
 extern void func_ForegroundStartup(void);
 extern void func_FrameMetrics(void);
+extern void func_FrenchLayouts(void);
 extern void func_GetClassInfo(void);
 extern void func_GetDCEx(void);
 extern void func_GetProp(void);
@@ -153,6 +159,9 @@ extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
+extern void func_HookChainNested(void);
+extern void func_HookChainRemoval(void);
+extern void func_HookThreadEnds(void);
 extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
 extern void func_KeyboardAttachedThread(void);
@@ -165,6 +174,7 @@ extern void func_IsServerSideWindow(void);
 extern void func_JapaneseKeyboard(void);
 extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
+extern void func_KeepLastError(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
@@ -185,6 +195,9 @@ extern void func_MaximizedMonitorClip(void);
 extern void func_MenuKeyboardCues(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
+extern void func_MenuAfterEndedThread(void);
+extern void func_MenuDestroyedWhileOpen(void);
+extern void func_MenuOfEndedThread(void);
 extern void func_MenuBarBackground(void);
 extern void func_MenuWindowBarInfo(void);
 extern void func_SystemMenuBarInfo(void);
@@ -199,6 +212,7 @@ extern void func_SnapRestore(void);
 extern void func_SnapZones(void);
 extern void func_PointerRect(void);
 extern void func_MinimizedPosition(void);
+extern void func_ModeChangePicture(void);
 extern void func_ModernUser32(void);
 extern void func_MonitorFromRect(void);
 extern void func_MonitorMany(void);
@@ -233,6 +247,7 @@ extern void func_PrivateExtractIcons(void);
 extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RemoveSubMenu(void);
+extern void func_RemoveTwice(void);
 extern void func_RegisterHotKey(void);
 extern void func_RegisterHotKeyNoRepeat(void);
 extern void func_RegisterClassEx(void);
@@ -298,6 +313,7 @@ extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
 extern void func_UserHandleCount(void);
 extern void func_UserHandleGrantAccess(void);
+extern void func_UserObjectQuota(void);
 extern void func_VirtualKey(void);
 extern void func_WaitForInputIdle(void);
 extern void func_WaitMessage(void);
@@ -313,6 +329,7 @@ extern void func_WindowProcCallbackFailure(void);
 extern void func_WindowProcRegisters(void);
 extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
+extern void func_WindowOrderEvents(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -333,12 +350,16 @@ const struct test winetest_testlist[] =
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MaximizedFrameChange", func_MaximizedFrameChange },
     { "MinimizeZOrder", func_MinimizeZOrder },
     { "PointerData", func_PointerData },
     { "ThreadCompletions", func_ThreadCompletions },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
+    { "AcceleratorAlignment", func_AcceleratorAlignment },
+    { "ForeignObjectOwner", func_ForeignObjectOwner },
+    { "PositionListOwner", func_PositionListOwner },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
@@ -424,6 +445,7 @@ const struct test winetest_testlist[] =
     { "ForegroundAfterClick", func_ForegroundAfterClick },
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
+    { "ForegroundClickActive", func_ForegroundClickActive },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "FullscreenModeRestore", func_FullscreenModeRestore },
@@ -433,6 +455,7 @@ const struct test winetest_testlist[] =
     { "ForegroundRight", func_ForegroundRight },
     { "ForegroundStartup", func_ForegroundStartup },
     { "FrameMetrics", func_FrameMetrics },
+    { "FrenchLayouts", func_FrenchLayouts },
     { "GetClassInfo", func_GetClassInfo },
     { "GetDCEx", func_GetDCEx },
     { "GetProp", func_GetProp },
@@ -468,6 +491,9 @@ const struct test winetest_testlist[] =
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
+    { "HookChainNested", func_HookChainNested },
+    { "HookChainRemoval", func_HookChainRemoval },
+    { "HookThreadEnds", func_HookThreadEnds },
     { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
     { "KeyboardAttachedThread", func_KeyboardAttachedThread },
@@ -480,6 +506,7 @@ const struct test winetest_testlist[] =
     { "JapaneseKeyboard", func_JapaneseKeyboard },
     { "JobUiWindowAccess", func_JobUiWindowAccess },
     { "KbdLayout", func_KbdLayout },
+    { "KeepLastError", func_KeepLastError },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
@@ -500,6 +527,9 @@ const struct test winetest_testlist[] =
     { "MenuKeyboardCues", func_MenuKeyboardCues },
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
+    { "MenuAfterEndedThread", func_MenuAfterEndedThread },
+    { "MenuDestroyedWhileOpen", func_MenuDestroyedWhileOpen },
+    { "MenuOfEndedThread", func_MenuOfEndedThread },
     { "MenuBarBackground", func_MenuBarBackground },
     { "MenuWindowBarInfo", func_MenuWindowBarInfo },
     { "SystemMenuBarInfo", func_SystemMenuBarInfo },
@@ -514,6 +544,7 @@ const struct test winetest_testlist[] =
     { "SnapZones", func_SnapZones },
     { "PointerRect", func_PointerRect },
     { "MinimizedPosition", func_MinimizedPosition },
+    { "ModeChangePicture", func_ModeChangePicture },
     { "ModernUser32", func_ModernUser32 },
     { "MonitorFromRect", func_MonitorFromRect },
     { "MonitorMany", func_MonitorMany },
@@ -548,6 +579,7 @@ const struct test winetest_testlist[] =
     { "RealGetWindowClass", func_RealGetWindowClass },
     { "RedrawWindow", func_RedrawWindow },
     { "RemoveSubMenu", func_RemoveSubMenu },
+    { "RemoveTwice", func_RemoveTwice },
     { "RegisterHotKey", func_RegisterHotKey },
     { "RegisterHotKeyNoRepeat", func_RegisterHotKeyNoRepeat },
     { "RegisterClassEx", func_RegisterClassEx },
@@ -613,6 +645,7 @@ const struct test winetest_testlist[] =
     { "UpdateRegion", func_UpdateRegion },
     { "UserHandleCount", func_UserHandleCount },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
+    { "UserObjectQuota", func_UserObjectQuota },
     { "VirtualKey", func_VirtualKey },
     { "WaitForInputIdle", func_WaitForInputIdle },
     { "WaitMessage", func_WaitMessage },
@@ -629,6 +662,7 @@ const struct test winetest_testlist[] =
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
     { "ClassicHiDpi", func_ClassicHiDpi },
+    { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/drivers/videoprt)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/drivers/videoprt)
 
 list(APPEND SOURCE
     AccessRangeTypes.c

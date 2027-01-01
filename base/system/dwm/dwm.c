@@ -29,9 +29,11 @@
 #include "settings.h"
 #include "windowthread.h"
 #include "visualtree.h"
+#include "viewprune.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
+#include "flipobserve.h"
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
 void DwmGpuLog(const char *Message) { DwmLog(Message); }
 
@@ -203,6 +205,24 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
             BlurRects[Window->BlurRectBase + Index].top -= Top;
             BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
+    }
+}
+
+static void
+DwmPruneViews(const DWM_WIN *Windows, ULONG Count)
+{
+    ULONG i;
+
+    if ((Count != 0 && Windows == NULL) || Count > DWM_MAX_WINDOWS)
+        return;
+
+    for (i = 0; i < DWM_VIEW_CACHE_SIZE; i++)
+    {
+        if (!g_views[i].Used || g_views[i].Pinned)
+            continue;
+
+        if (!DwmViewIsLiveInFrame(g_views[i].Id, g_views[i].Generation, Windows, Count))
+            DwmDropView(&g_views[i]);
     }
 }
 
@@ -681,17 +701,18 @@ DwmPointerLoadImage(HDC hdcScreen, HCURSOR Cursor, ULONG Step)
 }
 
 static BOOL
-DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays)
+DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays, ULONG *LastTurns, ULONG Turns)
 {
     MONITORINFOEXW Info;
 
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) ||
-        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays))
+        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays, *LastTurns, Turns))
         return FALSE;
     lstrcpynW(LastDevice, Info.szDevice, CCHDEVICENAME);
     *LastDisplays = Displays;
+    *LastTurns = Turns;
     return TRUE;
 }
 
@@ -1113,6 +1134,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
+    BOOL fading;
     BOOL backdropStale = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;
@@ -1126,6 +1148,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
     int outputDisplays = 0;
+    ULONG outputTurns = 0;
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -1146,25 +1169,6 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL))
         DwmLog("DWM: could not raise drawing thread priority\n");
 
-    primW = GetSystemMetrics(SM_CXSCREEN);
-    primH = GetSystemMetrics(SM_CYSCREEN);
-    vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    g_originX = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    g_originY = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    if (vw <= 0 || vh <= 0)
-    {
-        vw = (primW > 0) ? primW : 800;
-        vh = (primH > 0) ? primH : 600;
-        g_originX = g_originY = 0;
-    }
-
-    if (!DwmCreateSurfaces(hdcScreen, vw, vh))
-    {
-        DwmLog("DWM: surface creation failed\n");
-        ReleaseDC(NULL, hdcScreen);
-        return;
-    }
     DwmShadowInit(hdcScreen);
 
     {
@@ -1224,6 +1228,29 @@ DwmComposeLoop(HANDLE hStopEvent)
     }
 
     DwmCreateSessionShutdownEvent();
+
+    /* The desktop can change its size while the device is prepared, and an attach can wait for such a change. */
+    primW = GetSystemMetrics(SM_CXSCREEN);
+    primH = GetSystemMetrics(SM_CYSCREEN);
+    vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    g_originX = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    g_originY = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    if (vw <= 0 || vh <= 0)
+    {
+        vw = (primW > 0) ? primW : 800;
+        vh = (primH > 0) ? primH : 600;
+        g_originX = g_originY = 0;
+    }
+    /* A frame reports the size of the whole desktop, and is compared with these. */
+    primW = vw;
+    primH = vh;
+
+    if (!DwmCreateSurfaces(hdcScreen, vw, vh))
+    {
+        DwmLog("DWM: surface creation failed\n");
+        goto Cleanup;
+    }
 
     InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
     if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
@@ -1469,9 +1496,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
-        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+        fading = DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress);
+        if (fading)
             forceFull = TRUE;
         DwmRememberStack(wins, hdr->Count);
+        DwmPruneViews(wins, hdr->Count);
         if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
             forceFull = TRUE;
         if ((hdr->GlassClip != 0) != g_glassClip)
@@ -1527,7 +1556,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
-        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays))
+        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays, &outputTurns, hdr->Turns))
         {
             if (DwmGpuComposeOutputMoved())
             {
@@ -1942,6 +1971,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                 }
 
+                if (hdr->FlipDirect)
+                {
+                    RECT Direct = {hdr->FlipL, hdr->FlipT, hdr->FlipR, hdr->FlipB};
+
+                    OffsetRect(&Direct, -g_originX, -g_originY);
+                    DwmGpuComposeDirectOutput(&Direct);
+                }
+                else
+                {
+                    DwmGpuComposeDirectOutput(NULL);
+                }
                 gpuResult = gpuFrame ? DwmGpuComposeEnd() :
                             gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
                 if (FrameTrace.Epoch)
@@ -1957,6 +1997,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {

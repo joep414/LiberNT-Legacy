@@ -2246,11 +2246,14 @@ BOOL WINAPI SHDesktopMessageLoop(HANDLE hDesktop)
 
     CComPtr<IShellBrowser> browser;
     CComPtr<IShellView> shellView;
+    HWND hWnd = NULL;
 
     browser.Attach(static_cast<IShellBrowser*>(hDesktop));
     HRESULT hr = browser->QueryActiveShellView(&shellView);
     if (FAILED_UNEXPECTEDLY(hr))
         return FALSE;
+
+    browser->GetWindow(&hWnd);
 
     while ((bRet = ::GetMessageW(&Msg, NULL, 0, 0)) != 0)
     {
@@ -2264,6 +2267,7 @@ BOOL WINAPI SHDesktopMessageLoop(HANDLE hDesktop)
         }
     }
 
+    ::DestroyWindow(hWnd);
     return TRUE;
 }
 
