@@ -15,12 +15,20 @@
 #define DRIVERS_KEY ((HKEY)(ULONG_PTR)0x1001)
 #define ICD_KEY ((HKEY)(ULONG_PTR)0x1002)
 #define ICD_MODULE ((HMODULE)(ULONG_PTR)0x7000)
+#define PLAIN_DC ((HDC)(ULONG_PTR)0xdef0)
+#define BARE_WDDM_DC ((HDC)(ULONG_PTR)0xfed0)
 #define WDDM_ADAPTER ((D3DKMT_HANDLE)0x40)
+#define SOFTWARE_ADAPTER ((D3DKMT_HANDLE)0x50)
+#define BARE_ADAPTER ((D3DKMT_HANDLE)0x60)
 
 static const WCHAR *EscapeName;
 static const WCHAR *RegisteredDll;
 static const char *MissingEntryPoint;
 static BOOL LoadFails;
+static const WCHAR *FailingDll;
+static BOOL SoftwareAdapter;
+static DWORD RegisteredFlags;
+static INT GdiFormats;
 static LONG LockDepth, MaxLockDepth;
 static ULONG LoadCalls, FreeCalls, CloseCalls, ValidateCalls, CallbackCount;
 static ULONG ValidatedVersion;
@@ -35,7 +43,7 @@ int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Chan
 DWORD WINAPI GetCurrentThreadId(VOID) { return 1; }
 HWND WINAPI WindowFromDC(HDC hdc) { return NULL; }
 HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)(ULONG_PTR)0x10; }
-INT APIENTRY GdiDescribePixelFormat(HDC hdc, INT ipfd, UINT cjpfd, PPIXELFORMATDESCRIPTOR ppfd) { return 0; }
+INT APIENTRY GdiDescribePixelFormat(HDC hdc, INT ipfd, UINT cjpfd, PPIXELFORMATDESCRIPTOR ppfd) { return GdiFormats; }
 
 VOID WINAPI
 EnterCriticalSection(LPCRITICAL_SECTION Section)
@@ -84,7 +92,7 @@ ExtEscape(HDC hdc, int Escape, int InputSize, LPCSTR Input, int OutputSize, LPST
 {
     ULONG *Versions = (ULONG *)Output;
 
-    if (hdc != ESCAPE_DC)
+    if (hdc != ESCAPE_DC && hdc != BARE_WDDM_DC)
         return 0;
     if (Escape == QUERYESCSUPPORT)
         return *(const DWORD *)Input == OPENGL_GETINFO;
@@ -122,9 +130,10 @@ RegCloseKey(HKEY Key)
 }
 
 static LSTATUS
-ReadValue(LPCWSTR Name, DWORD *Type, PVOID Data, DWORD *Size)
+ReadValue(LPCWSTR Driver, LPCWSTR Name, DWORD *Type, PVOID Data, DWORD *Size)
 {
-    DWORD Number = (_wcsicmp(Name, L"Flags") == 0) ? 0 : 1;
+    DWORD Number = (_wcsicmp(Name, L"Flags") == 0) ? RegisteredFlags :
+                   (_wcsicmp(Name, L"Version") == 0 && _wcsicmp(Driver, L"MSOGL") == 0) ? 2 : 1;
     const VOID *Source = &Number;
     DWORD Needed = sizeof(Number);
 
@@ -157,7 +166,7 @@ RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE 
 
     if (Key != ICD_KEY)
         return ERROR_FILE_NOT_FOUND;
-    Error = ReadValue(Name, &ValueType, Data, Size);
+    Error = ReadValue(L"", Name, &ValueType, Data, Size);
     if (Type != NULL)
         *Type = ValueType;
     return Error;
@@ -171,7 +180,7 @@ RegGetValueW(HKEY Key, LPCWSTR SubKey, LPCWSTR Name, DWORD Flags, LPDWORD Type, 
 
     if (Key != DRIVERS_KEY || SubKey == NULL)
         return ERROR_FILE_NOT_FOUND;
-    Error = ReadValue(Name, &ValueType, Data, Size);
+    Error = ReadValue(SubKey, Name, &ValueType, Data, Size);
     if (Error == ERROR_SUCCESS &&
         !((ValueType == REG_SZ && (Flags & RRF_RT_REG_SZ)) || (ValueType == REG_DWORD && (Flags & RRF_RT_REG_DWORD))))
     {
@@ -209,6 +218,8 @@ LoadLibraryW(LPCWSTR Name)
 {
     ++LoadCalls;
     lstrcpynW(LoadedDll, Name, ARRAYSIZE(LoadedDll));
+    if (FailingDll != NULL && _wcsicmp(Name, FailingDll) == 0)
+        return NULL;
     return LoadFails ? NULL : ICD_MODULE;
 }
 
@@ -245,9 +256,9 @@ FreeLibrary(HMODULE Module)
 NTSTATUS APIENTRY
 D3DKMTOpenAdapterFromHdc(D3DKMT_OPENADAPTERFROMHDC *OpenAdapter)
 {
-    if (OpenAdapter->hDc != WDDM_DC)
+    if (OpenAdapter->hDc != WDDM_DC && OpenAdapter->hDc != BARE_WDDM_DC)
         return STATUS_NOT_SUPPORTED;
-    OpenAdapter->hAdapter = WDDM_ADAPTER;
+    OpenAdapter->hAdapter = (OpenAdapter->hDc == WDDM_DC) ? WDDM_ADAPTER : BARE_ADAPTER;
     OpenAdapter->AdapterLuid.LowPart = 0x77;
     OpenAdapter->AdapterLuid.HighPart = 0;
     return STATUS_SUCCESS;
@@ -258,12 +269,20 @@ D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *QueryInfo)
 {
     D3DKMT_OPENGLINFO *OpenGlInfo = QueryInfo->pPrivateDriverData;
 
-    if (QueryInfo->hAdapter != WDDM_ADAPTER || QueryInfo->Type != KMTQAITYPE_UMOPENGLINFO ||
+    if (QueryInfo->hAdapter == SOFTWARE_ADAPTER && QueryInfo->Type == KMTQAITYPE_ADAPTERTYPE)
+    {
+        D3DKMT_ADAPTERTYPE *Type = QueryInfo->pPrivateDriverData;
+
+        Type->SoftwareDevice = 1;
+        Type->RenderSupported = 1;
+        return STATUS_SUCCESS;
+    }
+    if ((QueryInfo->hAdapter != WDDM_ADAPTER && QueryInfo->hAdapter != SOFTWARE_ADAPTER) || QueryInfo->Type != KMTQAITYPE_UMOPENGLINFO ||
         QueryInfo->PrivateDriverDataSize < sizeof(*OpenGlInfo))
     {
         return STATUS_INVALID_PARAMETER;
     }
-    wcscpy(OpenGlInfo->UmdOpenGlIcdFileName, L"wddmicd.dll");
+    wcscpy(OpenGlInfo->UmdOpenGlIcdFileName, (QueryInfo->hAdapter == WDDM_ADAPTER) ? L"wddmicd.dll" : L"softicd.dll");
     OpenGlInfo->Version = 2;
     OpenGlInfo->Flags = 0;
     return STATUS_SUCCESS;
@@ -280,7 +299,12 @@ D3DKMTCloseAdapter(const D3DKMT_CLOSEADAPTER *CloseAdapter)
 NTSTATUS APIENTRY
 D3DKMTEnumAdapters2(const D3DKMT_ENUMADAPTERS2 *EnumAdapters)
 {
-    return STATUS_NOT_SUPPORTED;
+    if (!SoftwareAdapter)
+        return STATUS_NOT_SUPPORTED;
+    ((D3DKMT_ENUMADAPTERS2 *)EnumAdapters)->NumAdapters = 1;
+    EnumAdapters->pAdapters[0].hAdapter = SOFTWARE_ADAPTER;
+    EnumAdapters->pAdapters[0].AdapterLuid.LowPart = 0x99;
+    return STATUS_SUCCESS;
 }
 
 static BOOL
@@ -353,8 +377,11 @@ TestLongDriverName(VOID)
 static VOID
 TestRefusedDrivers(VOID)
 {
-    ULONG Loads = LoadCalls, Frees = FreeCalls;
+    ULONG Loads, Frees;
 
+    IntDeleteAllICDs();
+    Loads = LoadCalls;
+    Frees = FreeCalls;
     EscapeName = L"NODLL";
     RegisteredDll = NULL;
     CHECK(IntGetIcdData(ESCAPE_DC, NULL, NULL) == NULL);
@@ -366,9 +393,10 @@ TestRefusedDrivers(VOID)
     LoadFails = TRUE;
     CHECK(IntGetIcdData(ESCAPE_DC, NULL, NULL) == NULL);
     LoadFails = FALSE;
-    CHECK(LoadCalls == Loads + 1);
+    CHECK(LoadCalls == Loads + 2);
     CHECK(FreeCalls == Frees);
     CHECK(LockDepth == 0);
+    Loads = LoadCalls;
 
     EscapeName = L"NOENTRY";
     RegisteredDll = L"testicd.dll";
@@ -376,7 +404,7 @@ TestRefusedDrivers(VOID)
     CHECK(IntGetIcdData(ESCAPE_DC, NULL, NULL) == NULL);
     MissingEntryPoint = NULL;
     CHECK(LoadCalls == Loads + 2);
-    CHECK(FreeCalls == Frees + 1);
+    CHECK(FreeCalls == Frees + 2);
     CHECK(LockDepth == 0);
 }
 
@@ -402,6 +430,75 @@ TestWddmDriver(VOID)
         CHECK(_wcsicmp(Data->DriverName, L"wddmicd.dll") == 0);
 }
 
+static BOOL
+Offers(HDC hdc, const WCHAR *DllName, DWORD Luid)
+{
+    LUID Found = { 0, 0 };
+    BOOL Valid = FALSE, Result;
+    struct ICD_Data *Data;
+
+    IntDeleteAllICDs();
+    LoadedDll[0] = UNICODE_NULL;
+    Data = IntGetIcdData(hdc, &Found, &Valid);
+    Result = Data != NULL && _wcsicmp(LoadedDll, DllName) == 0 && Valid == (Luid != 0) && Found.LowPart == Luid;
+    if (!Result)
+        printf("loaded %p LUID %lu valid %d\n", (PVOID)Data, (unsigned long)Found.LowPart, Valid);
+    return Result;
+}
+
+static VOID
+TestDriverOrder(VOID)
+{
+    EscapeName = L"TESTICD";
+    RegisteredDll = L"testicd.dll";
+    SoftwareAdapter = TRUE;
+    CHECK(Offers(ESCAPE_DC, L"testicd.dll", 0));
+    CHECK(Offers(PLAIN_DC, L"softicd.dll", 0x99));
+    CHECK(Offers(WDDM_DC, L"wddmicd.dll", 0x77));
+    CHECK(Offers(BARE_WDDM_DC, L"softicd.dll", 0x77));
+
+    FailingDll = L"testicd.dll";
+    CHECK(Offers(ESCAPE_DC, L"softicd.dll", 0x99));
+    RegisteredDll = NULL;
+    CHECK(Offers(ESCAPE_DC, L"softicd.dll", 0x99));
+    FailingDll = NULL;
+    SoftwareAdapter = FALSE;
+    RegisteredDll = L"testicd.dll";
+    CHECK(Offers(PLAIN_DC, L"testicd.dll", 0));
+    IntDeleteAllICDs();
+}
+
+static VOID
+TestPixelFormatOwner(VOID)
+{
+    struct ICD_Data *Data;
+
+    EscapeName = L"TESTICD";
+    RegisteredDll = L"testicd.dll";
+    GdiFormats = 2;
+    RegisteredFlags = 0;
+    Data = IntGetIcdData(ESCAPE_DC, NULL, NULL);
+    CHECK(Data != NULL && Data->DrvDescribePixelFormat == GdiDescribePixelFormat &&
+          Data->DrvSetPixelFormat == GdiSetPixelFormat && Data->DrvSwapBuffers == GdiSwapBuffers);
+    IntDeleteAllICDs();
+
+    RegisteredFlags = 1;
+    Data = IntGetIcdData(ESCAPE_DC, NULL, NULL);
+    CHECK(Data != NULL && (FARPROC)Data->DrvDescribePixelFormat == (FARPROC)EntryPoint &&
+          (FARPROC)Data->DrvSetPixelFormat == (FARPROC)EntryPoint && (FARPROC)Data->DrvSwapBuffers == (FARPROC)EntryPoint);
+    IntDeleteAllICDs();
+
+    RegisteredFlags = 0;
+    SoftwareAdapter = TRUE;
+    FailingDll = L"testicd.dll";
+    Data = IntGetIcdData(ESCAPE_DC, NULL, NULL);
+    CHECK(Data != NULL && (FARPROC)Data->DrvSwapBuffers == (FARPROC)EntryPoint);
+    IntDeleteAllICDs();
+    SoftwareAdapter = FALSE;
+    FailingDll = NULL;
+    GdiFormats = 0;
+}
+
 static VOID
 TestDeleteAll(VOID)
 {
@@ -409,7 +506,7 @@ TestDeleteAll(VOID)
 
     IntDeleteAllICDs();
     CHECK(LockDepth == 0);
-    CHECK(FreeCalls >= Frees + 2);
+    CHECK(FreeCalls == Frees + 1);
 
     LockDepth = 0;
     Loads = LoadCalls;
@@ -428,6 +525,8 @@ int main(void)
     TestRefusedDrivers();
     TestWddmDriver();
     TestDeleteAll();
+    TestDriverOrder();
+    TestPixelFormatOwner();
     CHECK(MaxLockDepth == 1);
 
     printf("%s: %d checks, %d failures\n", __FILE__, Checks, Failures);

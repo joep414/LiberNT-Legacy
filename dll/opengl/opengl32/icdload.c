@@ -30,6 +30,7 @@ static CRITICAL_SECTION IcdListLock = { NULL, -1, 0, 0, 0, 0 };
 static struct ICD_Data *IcdList;
 static DWORD IcdLoadingThreadId;
 static const WCHAR OpenGLDriversKey[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers";
+#define ICD_CLIENT_PIXEL_FORMATS 0x1
 static const ICD_DRIVER_NAME SoftwareIcdName = { 2, 1, L"MSOGL" };
 
 /* DXGI adapter enumeration can be called by an ICD from DrvValidateVersion.
@@ -104,14 +105,6 @@ RosOpenGLGetAdapterLuid(HDC hdc, LUID *luid)
     *luid = data->AdapterLuid;
     return TRUE;
 }
-
-static BOOL
-IntGetWddmIcdInfo(
-    HDC hdc,
-    ICD_DRIVER_NAME *DrvInfo,
-    WCHAR DllName[MAX_PATH],
-    DWORD *Flags,
-    LUID *AdapterLuid);
 
 static VOID APIENTRY
 wglSetCurrentValue(PVOID Value)
@@ -556,6 +549,18 @@ IntLoadDwmDxCallbacks(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context)
     return TRUE;
 }
 
+static BOOL
+IntGetWddmIcdInfo(
+    HDC hdc,
+    D3DKMT_OPENGLINFO *OpenGlInfo,
+    LUID *AdapterLuid,
+    BOOL *Owned);
+static BOOL
+IntSelectSoftwareIcd(
+    ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH],
+    LUID *AdapterLuid);
+
 static VOID APIENTRY
 wglGetAdapterLuid(HDC hdc, LUID *AdapterLuid)
 {
@@ -563,8 +568,9 @@ wglGetAdapterLuid(HDC hdc, LUID *AdapterLuid)
     D3DKMT_OPENADAPTERFROMHDC OpenAdapter;
     ICD_DRIVER_NAME DrvInfo;
     WCHAR DllName[MAX_PATH];
-    DWORD Flags;
+    D3DKMT_OPENGLINFO OpenGlInfo;
     NTSTATUS Status;
+    BOOL Owned;
 
     if (AdapterLuid == NULL)
         return;
@@ -586,9 +592,8 @@ wglGetAdapterLuid(HDC hdc, LUID *AdapterLuid)
         }
     }
 
-    RtlZeroMemory(&DrvInfo, sizeof(DrvInfo));
-    RtlZeroMemory(DllName, sizeof(DllName));
-    if (IntGetWddmIcdInfo(hdc, &DrvInfo, DllName, &Flags, AdapterLuid))
+    if (IntGetWddmIcdInfo(hdc, &OpenGlInfo, AdapterLuid, &Owned) ||
+        IntSelectSoftwareIcd(&DrvInfo, DllName, AdapterLuid))
         return;
 
     Status = IntOpenAdapterFromWindowMonitor(hdc, &OpenDisplayAdapter);
@@ -1225,24 +1230,20 @@ IntIsMissingSoftwareIcd(
 static BOOL
 IntGetWddmIcdInfo(
     HDC hdc,
-    ICD_DRIVER_NAME *DrvInfo,
-    WCHAR DllName[MAX_PATH],
-    DWORD *Flags,
-    LUID *AdapterLuid)
+    D3DKMT_OPENGLINFO *OpenGlInfo,
+    LUID *AdapterLuid,
+    BOOL *Owned)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenDisplayAdapter;
     D3DKMT_OPENADAPTERFROMHDC OpenAdapter;
-    D3DKMT_OPENGLINFO OpenGlInfo;
     D3DKMT_HANDLE Adapter = 0;
-    LUID SelectedLuid, SoftwareLuid;
-    BOOL Found = FALSE;
-    NTSTATUS Status = STATUS_NOT_FOUND;
+    BOOL Found;
+    NTSTATUS Status;
 
-    if (!hdc || !DrvInfo || !DllName || !Flags)
+    RtlZeroMemory(AdapterLuid, sizeof(*AdapterLuid));
+    *Owned = FALSE;
+    if (!hdc)
         return FALSE;
-
-    SelectedLuid.LowPart = 0;
-    SelectedLuid.HighPart = 0;
 
     memset(&OpenAdapter, 0, sizeof(OpenAdapter));
     OpenAdapter.hDc = hdc;
@@ -1250,10 +1251,11 @@ IntGetWddmIcdInfo(
     if (NT_SUCCESS(Status) && OpenAdapter.hAdapter != 0)
     {
         Adapter = OpenAdapter.hAdapter;
-        SelectedLuid = OpenAdapter.AdapterLuid;
+        *AdapterLuid = OpenAdapter.AdapterLuid;
+        *Owned = TRUE;
     }
 
-    Found = IntQueryWddmOpenGlInfo(Adapter, &OpenGlInfo);
+    Found = IntQueryWddmOpenGlInfo(Adapter, OpenGlInfo);
     IntCloseAdapter(Adapter);
 
     /* A redirected window DC is backed by a DIB, not by the scan-out PDEV.
@@ -1264,34 +1266,31 @@ IntGetWddmIcdInfo(
         Status = IntOpenAdapterFromWindowMonitor(hdc, &OpenDisplayAdapter);
         if (NT_SUCCESS(Status) && OpenDisplayAdapter.hAdapter != 0)
         {
-            SelectedLuid = OpenDisplayAdapter.AdapterLuid;
+            *AdapterLuid = OpenDisplayAdapter.AdapterLuid;
+            *Owned = TRUE;
             Found = IntQueryWddmOpenGlInfo(OpenDisplayAdapter.hAdapter,
-                                           &OpenGlInfo);
+                                           OpenGlInfo);
             IntCloseAdapter(OpenDisplayAdapter.hAdapter);
         }
     }
 
-    if (!Found)
-    {
-        Found = IntFindSoftwareIcd(&OpenGlInfo, &SoftwareLuid);
-        if (Found && SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
-            SelectedLuid = SoftwareLuid;
-    }
+    return Found;
+}
 
-    if (!Found)
-        return FALSE;
-
-    lstrcpynW(DllName, OpenGlInfo.UmdOpenGlIcdFileName, MAX_PATH);
-    DrvInfo->Version = OpenGlInfo.Version;
+static VOID
+IntUseWddmIcd(
+    const D3DKMT_OPENGLINFO *OpenGlInfo,
+    ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH])
+{
+    lstrcpynW(DllName, OpenGlInfo->UmdOpenGlIcdFileName, MAX_PATH);
+    Driver->Version = OpenGlInfo->Version;
     /* WDDM's query returns one ICD interface version.  The legacy loader's
      * validation callback consumes that value through DriverVersion. */
-    DrvInfo->DriverVersion = OpenGlInfo.Version;
-    lstrcpynW(DrvInfo->DriverName, OpenGlInfo.UmdOpenGlIcdFileName,
-              ARRAYSIZE(DrvInfo->DriverName));
-    *Flags = OpenGlInfo.Flags;
-    if (AdapterLuid != NULL)
-        *AdapterLuid = SelectedLuid;
-    return TRUE;
+    Driver->DriverVersion = OpenGlInfo->Version;
+    lstrcpynW(Driver->DriverName, OpenGlInfo->UmdOpenGlIcdFileName,
+              ARRAYSIZE(Driver->DriverName));
+    /* TODO: the OpenGL flags the adapter reports */
 }
 
 extern INT APIENTRY GdiDescribePixelFormat(HDC hdc, INT ipfd, UINT cjpfd, PPIXELFORMATDESCRIPTOR ppfd);
@@ -1337,39 +1336,15 @@ static const struct
 };
 
 static BOOL
-IntSelectIcd(
+IntGetDisplayDriverIcd(
     HDC hdc,
-    ICD_DRIVER_NAME *Driver,
-    WCHAR DllName[MAX_PATH],
-    LUID *AdapterLuid,
-    BOOL *Wddm)
+    ICD_DRIVER_NAME *Driver)
 {
-    DWORD Flags = 0;
-    DWORD Escape;
+    DWORD Escape = OPENGL_GETINFO;
     INT Result;
 
-    RtlZeroMemory(Driver, sizeof(*Driver));
-    DllName[0] = UNICODE_NULL;
-    *Wddm = FALSE;
-
-    if (IntIsSoftwareIcdDc(hdc))
-    {
-        *Driver = SoftwareIcdName;
-        return TRUE;
-    }
-    if (IntGetWddmIcdInfo(hdc, Driver, DllName, &Flags, AdapterLuid))
-    {
-        /* TODO: the OpenGL flags the adapter reports */
-        *Wddm = TRUE;
-        return TRUE;
-    }
-
-    Escape = OPENGL_GETINFO;
     if (ExtEscape(hdc, QUERYESCSUPPORT, sizeof(Escape), (LPCSTR)&Escape, 0, NULL) <= 0)
-    {
-        *Driver = SoftwareIcdName;
-        return TRUE;
-    }
+        return FALSE;
     Escape = OPENGL_GETINFO_DRVNAME;
     Result = ExtEscape(hdc, OPENGL_GETINFO, sizeof(Escape), (LPCSTR)&Escape, sizeof(*Driver), (LPSTR)Driver);
     if (Result <= 0)
@@ -1379,6 +1354,64 @@ IntSelectIcd(
     }
     Driver->DriverName[ARRAYSIZE(Driver->DriverName) - 1] = UNICODE_NULL;
     return TRUE;
+}
+
+static BOOL
+IntSelectSoftwareIcd(
+    ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH],
+    LUID *AdapterLuid)
+{
+    D3DKMT_OPENGLINFO OpenGlInfo;
+    LUID SoftwareLuid;
+
+    if (!IntFindSoftwareIcd(&OpenGlInfo, &SoftwareLuid))
+    {
+        *Driver = SoftwareIcdName;
+        return FALSE;
+    }
+    IntUseWddmIcd(&OpenGlInfo, Driver, DllName);
+    if (AdapterLuid->LowPart == 0 && AdapterLuid->HighPart == 0)
+        *AdapterLuid = SoftwareLuid;
+    return TRUE;
+}
+
+/* The adapter that owns the display names the ICD, then an XP-style display driver, then the software renderer */
+static BOOL
+IntSelectIcd(
+    HDC hdc,
+    ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH],
+    LUID *AdapterLuid,
+    BOOL *DisplayDriver)
+{
+    D3DKMT_OPENGLINFO OpenGlInfo;
+    BOOL Owned;
+
+    RtlZeroMemory(Driver, sizeof(*Driver));
+    DllName[0] = UNICODE_NULL;
+    *DisplayDriver = FALSE;
+
+    if (IntIsSoftwareIcdDc(hdc))
+    {
+        *Driver = SoftwareIcdName;
+        return FALSE;
+    }
+    if (IntGetWddmIcdInfo(hdc, &OpenGlInfo, AdapterLuid, &Owned))
+    {
+        IntUseWddmIcd(&OpenGlInfo, Driver, DllName);
+        return TRUE;
+    }
+    if (!Owned && IntGetDisplayDriverIcd(hdc, Driver))
+    {
+        *DisplayDriver = TRUE;
+        return FALSE;
+    }
+    if (IntSelectSoftwareIcd(Driver, DllName, AdapterLuid))
+        return TRUE;
+    if (Owned && IntGetDisplayDriverIcd(hdc, Driver))
+        *DisplayDriver = TRUE;
+    return FALSE;
 }
 
 static BOOL
@@ -1409,10 +1442,11 @@ IntReadRegisteredVersion(
 static BOOL
 IntReadIcdRegistration(
     const ICD_DRIVER_NAME *Driver,
-    WCHAR DllName[MAX_PATH])
+    WCHAR DllName[MAX_PATH],
+    DWORD *Flags)
 {
     HKEY Drivers;
-    DWORD Size = MAX_PATH * sizeof(WCHAR);
+    DWORD Size;
     LSTATUS Error;
     BOOL Valid;
 
@@ -1423,7 +1457,11 @@ IntReadIcdRegistration(
         return FALSE;
     }
 
-    /* TODO: the Flags value of the registration */
+    *Flags = 0;
+    Size = sizeof(*Flags);
+    if (RegGetValueW(Drivers, Driver->DriverName, L"Flags", RRF_RT_REG_DWORD, NULL, Flags, &Size) != ERROR_SUCCESS)
+        *Flags = 0;
+    Size = MAX_PATH * sizeof(WCHAR);
     Error = RegGetValueW(Drivers, Driver->DriverName, L"DLL", RRF_RT_REG_SZ, NULL, DllName, &Size);
     Valid = (Error == ERROR_SUCCESS);
     if (!Valid)
@@ -1447,6 +1485,7 @@ IntLoadIcd(
     HDC hdc,
     const ICD_DRIVER_NAME *Driver,
     PCWSTR DllName,
+    BOOL OwnPixelFormats,
     DWORD *LoadError)
 {
     BOOL (WINAPI *DrvValidateVersion)(ULONG Version);
@@ -1494,8 +1533,7 @@ IntLoadIcd(
     Data->DrvPresentBuffers = (VOID *)GetProcAddress(Data->hModule, "DrvPresentBuffers");
     Data->DrvPresentBuffers2 = (VOID *)GetProcAddress(Data->hModule, "DrvPresentBuffers2");
 
-    /* FIXME: GDI takes the pixel formats over whenever the display driver reports any */
-    if (GdiDescribePixelFormat(hdc, 0, 0, NULL) != 0)
+    if (!OwnPixelFormats && GdiDescribePixelFormat(hdc, 0, 0, NULL) != 0)
     {
         Data->DrvDescribePixelFormat = GdiDescribePixelFormat;
         Data->DrvSetPixelFormat = GdiSetPixelFormat;
@@ -1517,6 +1555,7 @@ IntAcquireIcd(
     WCHAR DllName[MAX_PATH];
     struct ICD_Data *Data;
     DWORD ThreadId = GetCurrentThreadId();
+    DWORD Flags = ICD_CLIENT_PIXEL_FORMATS;
 
     *LoadError = ERROR_SUCCESS;
     if (wcslen(Driver->DriverName) >= RTL_NUMBER_OF_FIELD(struct ICD_Data, DriverName))
@@ -1547,14 +1586,14 @@ IntAcquireIcd(
     {
         lstrcpynW(DllName, WddmDllName, ARRAYSIZE(DllName));
     }
-    else if (!IntReadIcdRegistration(Driver, DllName))
+    else if (!IntReadIcdRegistration(Driver, DllName, &Flags))
     {
         LeaveCriticalSection(&IcdListLock);
         return NULL;
     }
 
     IcdLoadingThreadId = ThreadId;
-    Data = IntLoadIcd(hdc, Driver, DllName, LoadError);
+    Data = IntLoadIcd(hdc, Driver, DllName, (Flags & ICD_CLIENT_PIXEL_FORMATS) != 0, LoadError);
     if (Data != NULL)
     {
         Data->next = IcdList;
@@ -1577,15 +1616,21 @@ IntGetIcdData(
     LUID WddmLuid = { 0, 0 };
     struct ICD_Data *Data;
     DWORD LoadError;
-    BOOL Wddm;
+    BOOL Wddm, DisplayDriver;
 
     if (AdapterLuid != NULL)
         RtlZeroMemory(AdapterLuid, sizeof(*AdapterLuid));
     if (AdapterLuidValid != NULL)
         *AdapterLuidValid = FALSE;
 
-    if (!IntSelectIcd(hdc, &Driver, WddmDllName, &WddmLuid, &Wddm))
-        return NULL;
+    Wddm = IntSelectIcd(hdc, &Driver, WddmDllName, &WddmLuid, &DisplayDriver);
+    Data = IntAcquireIcd(hdc, &Driver, Wddm ? WddmDllName : NULL, &LoadError);
+    if (Data == NULL && DisplayDriver)
+    {
+        ERR("The ICD %S of the display driver does not load, error %lu\n", Driver.DriverName, LoadError);
+        Wddm = IntSelectSoftwareIcd(&Driver, WddmDllName, &WddmLuid);
+        Data = IntAcquireIcd(hdc, &Driver, Wddm ? WddmDllName : NULL, &LoadError);
+    }
     if (Wddm)
     {
         if (AdapterLuid != NULL)
@@ -1594,7 +1639,6 @@ IntGetIcdData(
             *AdapterLuidValid = TRUE;
     }
 
-    Data = IntAcquireIcd(hdc, &Driver, Wddm ? WddmDllName : NULL, &LoadError);
     if (Data == NULL && Wddm && LoadError == ERROR_MOD_NOT_FOUND && IntIsMissingSoftwareIcd(WddmDllName))
     {
         Driver = SoftwareIcdName;
