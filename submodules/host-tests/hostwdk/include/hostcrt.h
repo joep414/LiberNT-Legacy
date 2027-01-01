@@ -48,9 +48,14 @@ FILE *_wfopen(const wchar_t *Path, const wchar_t *Mode);
 HOST_CRT int
 _vscwprintf(const wchar_t *Format, va_list Arguments)
 {
+    va_list Copy;
+    int Length;
     static wchar_t Text[0x8000];
 
-    return _vsnwprintf(Text, _countof(Text), Format, Arguments);
+    va_copy(Copy, Arguments);
+    Length = _vsnwprintf(Text, _countof(Text), Format, Copy);
+    va_end(Copy);
+    return Length;
 }
 
 HOST_CRT char *

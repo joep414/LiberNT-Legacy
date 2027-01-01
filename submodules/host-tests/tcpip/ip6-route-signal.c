@@ -5,22 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <string.h>
 #include "lwip/netif.h"
 #include "lwip/nd6.h"
 #include "lwip/priv/nd6_priv.h"
-#include "../hostwdk/include/hostcheck.h"
+#include <hostcheck.h>
 
-typedef void *PVOID;
-typedef void VOID;
-typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
-typedef uint32_t ULONG;
-#define TRUE 1
-#define FALSE 0
-#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define RtlZeroMemory(p, s) memset(p, 0, s)
-#define RtlCopyMemory memcpy
 #define MIB_IPPROTO_LOCAL 2
 #define MIB_IPPROTO_NETMGMT 3
 #define NlroManual 0
@@ -51,7 +40,6 @@ struct lib_ip6_query
     ULONG *RouteDigest;
 };
 
-unsigned int HostChecks, HostCheckFailures;
 struct nd6_router_list_entry default_router_list[LWIP_ND6_NUM_ROUTERS];
 struct nd6_prefix_list_entry prefix_list[LWIP_ND6_NUM_PREFIXES];
 struct netif *netif_list;

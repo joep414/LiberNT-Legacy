@@ -99,13 +99,7 @@ add_test(NAME tcpip.nsi_change_wait COMMAND tcpip_nsi_change_wait)
 set(routes "${CMAKE_CURRENT_BINARY_DIR}/ip6-route-signal.h")
 host_extract("${routes}" SOURCE "${tcpip}/ip/lwip_glue/ip6.c"
     FUNCTIONS LibIP6Emit LibIP6NetifIsLoopback LibIP6EmitRoute LibIP6QueryRoutes LibIP6SignalRouteChanges)
-add_executable(tcpip_ip6_route_signal ip6-route-signal.c "${routes}")
-target_include_directories(tcpip_ip6_route_signal PRIVATE
-    "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
-target_compile_definitions(tcpip_ip6_route_signal PRIVATE
-    NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0 LWIP_IPV6=1 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
-target_compile_features(tcpip_ip6_route_signal PRIVATE c_std_11)
-add_test(NAME tcpip.ip6_route_signal COMMAND tcpip_ip6_route_signal)
+host_c_test(NAME tcpip.ip6_route_signal SOURCE ip6-route-signal.c COMPONENT ip SOURCES "${routes}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 
 
 host_c_test(NAME tcpip.octets SOURCE t_octets.c COMPONENT ip)

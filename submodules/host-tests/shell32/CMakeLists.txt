@@ -58,7 +58,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h SOURCE ${DesktopBrows
     FUNCTIONS CDesktopBrowser::_NoteMonitors CDesktopBrowser::_ReloadWallpaper)
 host_c_test(NAME shell32.wallpaper_depth SOURCE t_wallpaper_depth.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_state.h ${CMAKE_CURRENT_BINARY_DIR}/wallpaper_depth.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)
 set(DesktopVolumes ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/volumes.cpp)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/volume_types.h SOURCE ${DesktopVolumes}
     BLOCKS "static const GUID DesktopVolumeInterface" "static const GUID DesktopMediaRemoval" "struct _DESKTOP_VOLUMES" "}")
@@ -67,7 +67,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/volume_media.h SOURCE ${DesktopVolumes}
               DesktopVolumesWatchMedia DesktopVolumeAnnounceMedia DesktopVolumeScan DesktopVolumeMediaChange DesktopVolumeChange)
 host_c_test(NAME shell32.volume_media SOURCE t_volume_media.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/volume_types.h ${CMAKE_CURRENT_BINARY_DIR}/volume_media.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)
 
 set(DefView ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/CDefView.cpp)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/computer_tile_type.h SOURCE ${DefView}
@@ -78,7 +78,7 @@ host_c_test(NAME shell32.computer_tile SOURCE t_computer_tile.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/computer_tile_type.h ${CMAKE_CURRENT_BINARY_DIR}/computer_tile.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include
              ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/drive_label.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/windows.storage/folders/CDrivesFolder.cpp
     FUNCTIONS GetDriveLabel)
@@ -90,7 +90,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/drive_compare.h SOURCE ${LIBERNT_HOST_S
     BLOCKS "        case IDS_SHV_COLUMN_DISK_CAPACITY:" "        }")
 host_c_test(NAME shell32.drive_columns SOURCE t_drive_columns.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/drive_columns.h ${CMAKE_CURRENT_BINARY_DIR}/drive_compare.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/view_media.h SOURCE ${DefView}
     FUNCTIONS CDefView::OnMediaChange)
@@ -98,8 +98,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/frame_media.h SOURCE ${LIBERNT_HOST_SOU
     FUNCTIONS CCabinetWindow::RenameMediaTabs)
 host_c_test(NAME shell32.media_windows SOURCE t_media_windows.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/view_media.h ${CMAKE_CURRENT_BINARY_DIR}/frame_media.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)
 
 host_c_test(NAME shell32.empty_drive SOURCE t_empty_drive.cpp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/drive_label.h ${CMAKE_CURRENT_BINARY_DIR}/empty_message.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} DEFINES UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_)

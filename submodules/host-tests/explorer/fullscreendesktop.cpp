@@ -41,6 +41,7 @@ HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)-1; }
 DWORD WINAPI GetCurrentThreadId(void) { return 1; }
 BOOL WINAPI FlushInstructionCache(HANDLE, LPCVOID, SIZE_T) { return TRUE; }
 HCURSOR WINAPI LoadCursorW(HINSTANCE, LPCWSTR) { return NULL; }
+HDC WINAPI GetDC(HWND) { return NULL; }
 BOOL WINAPI ChangeWindowMessageFilterEx(HWND, UINT, DWORD, PCHANGEFILTERSTRUCT) { return TRUE; }
 HDEVNOTIFY WINAPI RegisterDeviceNotificationW(HANDLE, LPVOID, DWORD) { return NULL; }
 

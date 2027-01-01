@@ -58,9 +58,14 @@ inline int HostIntrinsic_InterlockedDecrement(long volatile *Addend)
 
 static int HostVscwprintf(const wchar_t *Format, va_list Arguments)
 {
+    va_list Copy;
+    int Length;
     static wchar_t Text[0x1000];
 
-    return _vsnwprintf(Text, sizeof(Text) / sizeof(Text[0]), Format, Arguments);
+    va_copy(Copy, Arguments);
+    Length = _vsnwprintf(Text, sizeof(Text) / sizeof(Text[0]), Format, Copy);
+    va_end(Copy);
+    return Length;
 }
 static int HostVscprintf(const char *, va_list) { return -1; }
 static int HostVswprintf(wchar_t *Buffer, const wchar_t *Format, va_list Arguments)
