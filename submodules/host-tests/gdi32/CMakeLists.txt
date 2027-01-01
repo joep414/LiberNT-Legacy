@@ -12,3 +12,6 @@ host_c_test(NAME gdi32.long_text SOURCE t_long_text.c COMPONENT user32
     SOURCES ${UNISCRIBE_DIR}/usp10.c ${UNISCRIBE_DIR}/bidi.c ${UNISCRIBE_DIR}/bracket.c ${UNISCRIBE_DIR}/direction.c
     DEFINES _WINSOCK2API_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS malloc=TestMalloc calloc=TestCalloc realloc=TestRealloc
     OPTIONS -fsanitize-coverage=trace-pc -ftrivial-auto-var-init=pattern)
+
+host_c_test(NAME gdi32.direct_draw_entry SOURCE t_direct_draw_entry.c COMPONENT user32
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/gdi32/include)

@@ -838,7 +838,7 @@ DdAlphaBlt(LPDDHAL_BLTDATA pDdAlphaBlt)
         hDDSrcSurface = (HANDLE) pDdAlphaBlt->lpDDSrcSurface->hDDSurface;
     }
 
-    return NtGdiDdAlphaBlt((HANDLE)pDdAlphaBlt->lpDDDestSurface->hDDSurface, hDDSrcSurface, (PDD_BLTDATA)&pDdAlphaBlt);
+    return NtGdiDdAlphaBlt((HANDLE)pDdAlphaBlt->lpDDDestSurface->hDDSurface, hDDSrcSurface, (PDD_BLTDATA)pDdAlphaBlt);
 }
 
 /*
@@ -892,25 +892,42 @@ DdFlipToGDISurface(LPDDHAL_FLIPTOGDISURFACEDATA pDdFlipToGDISurface)
     return NtGdiDdFlipToGDISurface( GetDdHandle(pDdFlipToGDISurface->lpDD->hDD), (PDD_FLIPTOGDISURFACEDATA) &pDdFlipToGDISurface);
 }
 
+static
+DWORD
+WINAPI
+D3dDrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA pData)
+{
+    LPDDRAWI_DDRAWSURFACE_LCL pCommands = pData->lpDDCommands, pVertices = NULL;
+
+    if (!(pData->dwFlags & D3DNTHALDP2_USERMEMVERTICES))
+        pVertices = pData->lpDDVertex;
+    return NtGdiD3dDrawPrimitives2((HANDLE)pCommands->hDDSurface,
+                                   pVertices != NULL ? (HANDLE)pVertices->hDDSurface : NULL,
+                                   (LPD3DNTHAL_DRAWPRIMITIVES2DATA)pData,
+                                   &pCommands->lpGbl->fpVidMem,
+                                   &pCommands->lpGbl->dwLinearSize,
+                                   pVertices != NULL ? &pVertices->lpGbl->fpVidMem : NULL,
+                                   pVertices != NULL ? &pVertices->lpGbl->dwLinearSize : NULL);
+}
+
 /* TODO */
 DWORD
 WINAPI
 DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
 {
-    DDHAL_GETDRIVERINFODATA pDrvInfoData;
+    DD_GETDRIVERINFODATA pDrvInfoData;
     DWORD retValue = DDHAL_DRIVER_NOTHANDLED;
     HANDLE hDD;
 
     /* FIXME add SEH around this functions */
 
-    RtlZeroMemory(&pDrvInfoData, sizeof (DDHAL_GETDRIVERINFODATA));
+    RtlZeroMemory(&pDrvInfoData, sizeof(pDrvInfoData));
     RtlCopyMemory(&pDrvInfoData.guidInfo, &pData->guidInfo, sizeof(GUID));
 
     hDD = GetDdHandle(pData->dwContext);
 
-    pDrvInfoData.dwSize = sizeof (DDHAL_GETDRIVERINFODATA);
+    pDrvInfoData.dwSize = sizeof(pDrvInfoData);
     pDrvInfoData.ddRVal = DDERR_GENERIC;
-    pDrvInfoData.dwContext = (ULONG_PTR)hDD;
 
 
     /* Videoport Callbacks check and setup for DirectX/ ReactX */
@@ -928,7 +945,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.dwExpectedSize = DDVIDEOPORTCALLBACKSSIZE ;
 
         /* Call win32k */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         /* Setup user out buffer and convert kmode callbacks to user mode */
         pUserDvdPort->dwSize = DDVIDEOPORTCALLBACKSSIZE;
@@ -1000,12 +1017,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
             pUserDvdPort->ColorControl = (LPDDHALVPORTCB_COLORCONTROL) DvpColorControl;
         }
 
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* Color Control Callbacks check and setup for DirectX/ ReactX */
@@ -1023,7 +1035,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.dwExpectedSize = DDCOLORCONTROLCALLBACKSSIZE ;
 
         /* Call win32k */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         pData->dwActualSize = DDCOLORCONTROLCALLBACKSSIZE;
         pData->dwFlags = pDrvInfoData.dwFlags;
@@ -1036,12 +1048,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
             pUserColorControl->ColorControl = (LPDDHALCOLORCB_COLORCONTROL) DdColorControl;
         }
 
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* Misc Callbacks check and setup for DirectX/ ReactX */
@@ -1059,7 +1066,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.dwExpectedSize = DDMISCELLANEOUSCALLBACKSSIZE ;
 
         /* Call win32k */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         pData->dwActualSize = DDMISCELLANEOUSCALLBACKSSIZE;
 
@@ -1072,12 +1079,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
          * pUserMisc->GetHeapAlignment;
          * pUserMisc->GetSysmemBltStatus; */
 
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* Misc 2 Callbacks check and setup for DirectX/ ReactX */
@@ -1095,36 +1097,31 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.dwExpectedSize = DDMISCELLANEOUS2CALLBACKSSIZE ;
 
         /* Call win32k */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         pData->dwActualSize = DDMISCELLANEOUS2CALLBACKSSIZE;
 
         pUserMisc->dwFlags = pMisc.dwFlags;
 
         /* This functions are not documneted in MSDN for this struct, here is directx/reactx alpha blend */
-        if ( pMisc.Reserved )
+        if (pMisc.dwFlags & DDHAL_MISC2CB32_ALPHABLT)
         {
             pUserMisc->Reserved = (LPVOID) DdAlphaBlt;
         }
 
-        if ( pMisc.CreateSurfaceEx )
+        if (pMisc.dwFlags & DDHAL_MISC2CB32_CREATESURFACEEX)
         {
             pUserMisc->CreateSurfaceEx = (LPDDHAL_CREATESURFACEEX) DdCreateSurfaceEx;
         }
 
-        if ( pMisc.GetDriverState )
+        if (pMisc.dwFlags & DDHAL_MISC2CB32_GETDRIVERSTATE)
         {
             pUserMisc->GetDriverState = (LPDDHAL_GETDRIVERSTATE) NtGdiDdGetDriverState;
         }
 
         /* NOTE : pUserMisc->DestroyDDLocal is outdated and are not beign tuch */
 
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* NT Callbacks check and setup for DirectX/ ReactX */
@@ -1145,7 +1142,7 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.dwExpectedSize = sizeof(DD_NTCALLBACKS) ;
 
         /* Call win32k */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         pData->dwActualSize = sizeof(DD_NTCALLBACKS);
 
@@ -1153,22 +1150,17 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pUserNtKernel->dwFlags = pNtKernel.dwFlags;
         pUserNtKernel->FreeDriverMemory = 0;
 
-        if (pNtKernel.SetExclusiveMode)
+        if (pNtKernel.dwFlags & DDHAL_NTCB32_SETEXCLUSIVEMODE)
         {
             pUserNtKernel->SetExclusiveMode = (PDD_SETEXCLUSIVEMODE) DdSetExclusiveMode;
         }
 
-        if (pNtKernel.FlipToGDISurface)
+        if (pNtKernel.dwFlags & DDHAL_NTCB32_FLIPTOGDISURFACE)
         {
             pUserNtKernel->FlipToGDISurface = (PDD_FLIPTOGDISURFACE) DdFlipToGDISurface;
         }
 
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* D3D Callbacks version 2 check and setup for DirectX/ ReactX */
@@ -1180,7 +1172,24 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
     /* D3D Callbacks version 3 check and setup for DirectX/ ReactX */
     else if (IsEqualGUID(&pData->guidInfo, &GUID_D3DCallbacks3))
     {
-        // FIXME GUID_D3DCallbacks3
+        D3DNTHAL_CALLBACKS3 Callbacks;
+        D3DHAL_CALLBACKS3 UserCallbacks;
+
+        RtlZeroMemory(&Callbacks, sizeof(Callbacks));
+        RtlZeroMemory(&UserCallbacks, sizeof(UserCallbacks));
+        pDrvInfoData.lpvData = &Callbacks;
+        pDrvInfoData.dwExpectedSize = sizeof(Callbacks);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
+
+        UserCallbacks.dwSize = sizeof(UserCallbacks);
+        UserCallbacks.dwFlags = Callbacks.dwFlags;
+        if (Callbacks.dwFlags & D3DNTHAL3_CB32_DRAWPRIMITIVES2)
+            UserCallbacks.DrawPrimitives2 = D3dDrawPrimitives2;
+        if (Callbacks.dwFlags & D3DNTHAL3_CB32_VALIDATETEXTURESTAGESTATE)
+            UserCallbacks.ValidateTextureStageState = (LPD3DHAL_VALIDATETEXTURESTAGESTATECB)NtGdiD3dValidateTextureStageState;
+        pData->dwActualSize = sizeof(UserCallbacks);
+        RtlCopyMemory(pData->lpvData, &UserCallbacks, min(pData->dwExpectedSize, sizeof(UserCallbacks)));
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     /* D3DParseUnknownCommand Callbacks check and setup for DirectX/ ReactX */
@@ -1207,17 +1216,12 @@ DdGetDriverInfo(LPDDHAL_GETDRIVERINFODATA pData)
         pDrvInfoData.lpvData = pData->lpvData;
 
         /* We do not cover all callbacks for user mode, they are only cover by kmode */
-        retValue = NtGdiDdGetDriverInfo(hDD, (PDD_GETDRIVERINFODATA)&pDrvInfoData);
+        retValue = NtGdiDdGetDriverInfo(hDD, &pDrvInfoData);
 
         /* Setup return data */
         pData->dwActualSize = pDrvInfoData.dwActualSize;
         pData->lpvData = pDrvInfoData.lpvData;
-        /* Windows XP never repot back the true return value,
-         *  it only report back if we have a driver or not
-         *  ReactOS keep this behoir to be compatible with
-         *  Windows XP
-         */
-        pData->ddRVal = retValue;
+        pData->ddRVal = pDrvInfoData.ddRVal;
     }
 
     return retValue;
@@ -1380,8 +1384,8 @@ WINAPI
 DdUnlockD3D(LPDDHAL_UNLOCKDATA Unlock)
 {
     /* Call win32k */
-    return NtGdiDdUnlock((HANDLE)Unlock->lpDDSurface->hDDSurface,
-                         (PDD_UNLOCKDATA)Unlock);
+    return NtGdiDdUnlockD3D((HANDLE)Unlock->lpDDSurface->hDDSurface,
+                            (PDD_UNLOCKDATA)Unlock);
 }
 
 
@@ -1737,27 +1741,15 @@ DdQueryDirectDrawObject(LPDDRAWI_DIRECTDRAW_GBL pDirectDrawGlobal,
     if (pD3dCallbacks)
     {
         /* Zero the struct */
-        RtlZeroMemory(pD3dCallbacks, sizeof(DDHAL_DDEXEBUFCALLBACKS));
+        RtlZeroMemory(pD3dCallbacks, sizeof(*pD3dCallbacks));
 
         /* Check if we have one */
         if (D3dCallbacks.dwSize)
         {
             /* Write the header */
-            pD3dCallbacks->dwSize = sizeof(DDHAL_DDEXEBUFCALLBACKS);
-
-            /* Now check for each callback */
-            if (D3dCallbacks.ContextCreate)
-            {
-                pD3dCallbacks->ContextCreate = (LPD3DHAL_CONTEXTCREATECB) D3dContextCreate;
-            }
-            if (D3dCallbacks.ContextDestroy)
-            {
-                pD3dCallbacks->ContextDestroy = (LPD3DHAL_CONTEXTDESTROYCB) NtGdiD3dContextDestroy;
-            }
-            if (D3dCallbacks.ContextDestroyAll)
-            {
-                pD3dCallbacks->ContextDestroyAll = (LPD3DHAL_CONTEXTDESTROYALLCB) NtGdiD3dContextDestroyAll;
-            }
+            pD3dCallbacks->dwSize = sizeof(*pD3dCallbacks);
+            pD3dCallbacks->ContextCreate = (LPD3DHAL_CONTEXTCREATECB) D3dContextCreate;
+            pD3dCallbacks->ContextDestroy = (LPD3DHAL_CONTEXTDESTROYCB) NtGdiD3dContextDestroy;
         }
     }
 
@@ -1782,27 +1774,27 @@ DdQueryDirectDrawObject(LPDDRAWI_DIRECTDRAW_GBL pDirectDrawGlobal,
             pD3dBufferCallbacks->dwSize = D3dBufferCallbacks.dwSize;
 
             pD3dBufferCallbacks->dwFlags = D3dBufferCallbacks.dwFlags;
-            if ( D3dBufferCallbacks.CanCreateD3DBuffer)
+            if (D3dBufferCallbacks.dwFlags & DDHAL_EXEBUFCB32_CANCREATEEXEBUF)
             {
                 pD3dBufferCallbacks->CanCreateExecuteBuffer = (LPDDHALEXEBUFCB_CANCREATEEXEBUF)DdCanCreateD3DBuffer;
             }
 
-            if (D3dBufferCallbacks.CreateD3DBuffer)
+            if (D3dBufferCallbacks.dwFlags & DDHAL_EXEBUFCB32_CREATEEXEBUF)
             {
                 pD3dBufferCallbacks->CreateExecuteBuffer = (LPDDHALEXEBUFCB_CREATEEXEBUF) DdCreateD3DBuffer;
             }
 
-            if ( D3dBufferCallbacks.DestroyD3DBuffer )
+            if (D3dBufferCallbacks.dwFlags & DDHAL_EXEBUFCB32_DESTROYEXEBUF)
             {
                 pD3dBufferCallbacks->DestroyExecuteBuffer = (LPDDHALEXEBUFCB_DESTROYEXEBUF) DdDestroyD3DBuffer;
             }
 
-            if ( D3dBufferCallbacks.LockD3DBuffer )
+            if (D3dBufferCallbacks.dwFlags & DDHAL_EXEBUFCB32_LOCKEXEBUF)
             {
                 pD3dBufferCallbacks->LockExecuteBuffer = (LPDDHALEXEBUFCB_LOCKEXEBUF) DdLockD3D;
             }
 
-            if ( D3dBufferCallbacks.UnlockD3DBuffer )
+            if (D3dBufferCallbacks.dwFlags & DDHAL_EXEBUFCB32_UNLOCKEXEBUF)
             {
                 pD3dBufferCallbacks->UnlockExecuteBuffer = (LPDDHALEXEBUFCB_UNLOCKEXEBUF) DdUnlockD3D;
             }
