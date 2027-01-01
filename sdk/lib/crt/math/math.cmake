@@ -81,9 +81,9 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/pow.c PROPERTIES COMPILE_DEFINITIONS pow=__libm_sse2_core_pow)
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        # _handle_error.c also serves functions that run without SSE2, such as fmod.
         set_source_files_properties(
-            math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
-            math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
+            math/libm_sse2/acos.c math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
