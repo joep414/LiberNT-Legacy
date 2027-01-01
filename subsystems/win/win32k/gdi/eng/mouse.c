@@ -781,6 +781,10 @@ IntEngSetPointerShape(
 
     pfnSetPointerShape = GDIDEVFUNCS(pso).SetPointerShape;
 
+    /* A pointer with alpha has no mask, which only a driver that says it takes such pointers is prepared for */
+    if ((fl & SPS_ALPHA) && !(ppdev->devinfo.flGraphicsCaps2 & GCAPS2_ALPHACURSOR))
+        pfnSetPointerShape = NULL;
+
     if (pfnSetPointerShape)
     {
         /* A driver that punts to EngSetPointerShape clears this again. A

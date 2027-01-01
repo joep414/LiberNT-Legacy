@@ -17,7 +17,7 @@ PMDEVOBJ gpmdev;
 static VIDEO_MODE_INFORMATION List[2];
 static ULONG ListCount, ValidMode, Refusals, FailedQuery, Committed, Presents, Remaps, Asserts;
 static LONG Held;
-static BOOL NoMemory, ResetFails;
+static BOOL NoMemory, ResetFails, Describing;
 
 VOID APIENTRY EngAcquireSemaphore(HSEMAPHORE Semaphore) { Held++; }
 VOID APIENTRY EngReleaseSemaphore(HSEMAPHORE Semaphore) { Held--; }
@@ -26,6 +26,7 @@ VOID SOLID_vForgetAll(VOID) { }
 VOID RcddPresent(PRCDD_PDEV ppdev, const RECTL *Rect) { Presents++; }
 VOID RcddRemapSurface(PRCDD_PDEV ppdev) { Remaps++; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+BOOL RcddInitHardwarePointer(PRCDD_PDEV ppdev) { return FALSE; }
 const VOID *NTAPI RosWddmHandOverEngineInterface(VOID) { return NULL; }
 
 PVOID APIENTRY
@@ -65,6 +66,8 @@ EngDeviceIoControl(HANDLE Driver, DWORD Code, LPVOID In, DWORD InSize, LPVOID Ou
             *Returned = OutSize;
             return ERROR_SUCCESS;
     }
+    if (Describing)
+        return ERROR_INVALID_FUNCTION;
     HOST_CHECK(Code == IOCTL_VIDEO_SET_CURRENT_MODE && InSize == sizeof(ULONG));
     if (*(PULONG)In != ValidMode)
         return ERROR_INVALID_PARAMETER;
@@ -145,6 +148,26 @@ Enable(const char *Case, ULONG Mode, ULONG Count, ULONG Width, ULONG Refused, UL
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
 }
 
+/* RcddSetPointerShape takes pointers with alpha, which come without a mask */
+static VOID
+Describe(void)
+{
+    static RCDD_PDEV Cdd;
+    GDIINFO GdiInfo = { 0 };
+    DEVINFO DevInfo = { 0 };
+    DEVMODEW Mode = { .dmSize = sizeof(Mode), .dmPelsWidth = 1024, .dmPelsHeight = 600, .dmBitsPerPel = 32, .dmDisplayFrequency = 60 };
+
+    RtlZeroMemory(List, sizeof(List));
+    List[0] = (VIDEO_MODE_INFORMATION){ .Length = sizeof(List[0]), .ModeIndex = MODE, .VisScreenWidth = 1024, .VisScreenHeight = 600,
+                                        .ScreenStride = 4096, .NumberOfPlanes = 1, .BitsPerPlane = 32, .Frequency = 60,
+                                        .AttributeFlags = VIDEO_MODE_GRAPHICS };
+    ListCount = 1;
+    Describing = TRUE;
+    HOST_CHECK(RcddInitScreenInfo(&Cdd, &Mode, &GdiInfo, &DevInfo));
+    Describing = FALSE;
+    HOST_CHECK_MSG(DevInfo.flGraphicsCaps2 & GCAPS2_ALPHACURSOR, "the driver does not say that it takes pointers with alpha");
+}
+
 int
 main(void)
 {
@@ -161,6 +184,7 @@ main(void)
     Enable("new list without the size, not read at first", 0x3000, 2, 1920, 0, IOCTL_VIDEO_QUERY_AVAIL_MODES, TRUE, FALSE);
     Enable("empty list", 0x3000, 0, 1920, 0, 0, TRUE, FALSE);
 
+    Describe();
     HOST_CHECK_MSG(RcddAssertMode((DHPDEV)&Cdd, FALSE), "the display is disabled");
     ResetFails = TRUE;
     HOST_CHECK_MSG(!RcddAssertMode((DHPDEV)&Cdd, FALSE), "a display that was not disabled is reported");

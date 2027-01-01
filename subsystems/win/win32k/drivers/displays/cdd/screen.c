@@ -322,7 +322,7 @@ RcddInitScreenInfo(
    pDevInfo->cxDither = 0;
    pDevInfo->cyDither = 0;
    pDevInfo->hpalDefault = 0;
-   pDevInfo->flGraphicsCaps2 = GCAPS2_SYNCFLUSH | GCAPS2_SYNCTIMER;
+   pDevInfo->flGraphicsCaps2 = GCAPS2_SYNCFLUSH | GCAPS2_SYNCTIMER | GCAPS2_ALPHACURSOR;
 
    if (ppdev->BitsPerPixel == 8)
    {

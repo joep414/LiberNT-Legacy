@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A display driver gets the AND and XOR halves of the mask of every pointer without alpha
+ * PURPOSE:     A display driver gets the AND and XOR halves of the mask of every pointer without alpha, and alpha only if it takes it
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -20,6 +20,8 @@ static LFONT Font;
 static SURFACE Screen, Mask, Color, New;
 static ULONG NewBits[16], ColorBits[16], Calls, References, Created, Deleted;
 static BOOL FailCreate;
+static ULONG Hidden;
+UCHAR gajBitsPerFormat[11] = { 0, 1, 4, 8, 16, 24, 32, 4, 8, 0, 0 };
 
 PGDIOBJ NTAPI GDIOBJ_LockObject(HGDIOBJ hobj, UCHAR objt) { return &Dc.BaseObject; }
 VOID NTAPI GDIOBJ_vUnlockObject(POBJ pobj) { }
@@ -89,6 +91,13 @@ SetPointerShape(SURFOBJ *pso, SURFOBJ *psoMask, SURFOBJ *psoColor, XLATEOBJ *pxl
     return SPS_ACCEPT_NOEXCLUDE;
 }
 
+static VOID APIENTRY
+MovePointer(SURFOBJ *pso, LONG x, LONG y, RECTL *prcl)
+{
+    HOST_CHECK(x == -1);
+    Hidden++;
+}
+
 static VOID
 Shape(HBITMAP hbmMask, LONG MaskHeight, HBITMAP hbmColor, FLONG fl, ULONG ExpectedCalls, ULONG ExpectedCreated)
 {
@@ -119,12 +128,20 @@ main(void)
     Screen.SurfObj.hdev = (HDEV)&Pdev;
     Pdev.pSurface = &Screen;
     Pdev.DriverFunctions.SetPointerShape = SetPointerShape;
+    Pdev.pfnMovePointer = MovePointer;
 
     Shape(MASK_HANDLE, 8, COLOR_HANDLE, 0, 1, 1);
     Shape(MASK_HANDLE, 16, COLOR_HANDLE, 0, 1, 0);
     Shape(MASK_HANDLE, 16, NULL, 0, 1, 0);
+    Pdev.devinfo.flGraphicsCaps2 = GCAPS2_ALPHACURSOR;
     Shape(NULL, 8, COLOR_HANDLE, SPS_ALPHA, 1, 0);
+    Shape(MASK_HANDLE, 16, NULL, 0, 1, 0);
     FailCreate = TRUE;
+    Shape(MASK_HANDLE, 8, COLOR_HANDLE, 0, 0, 0);
+    Pdev.devinfo.flGraphicsCaps2 = (FLONG)~GCAPS2_ALPHACURSOR;
+    HOST_CHECK(Hidden == 0);
+    Shape(NULL, 8, COLOR_HANDLE, SPS_ALPHA, 0, 0);
+    HOST_CHECK_MSG(Hidden == 1, "the last pointer of the driver stays on the screen");
     Shape(MASK_HANDLE, 8, COLOR_HANDLE, 0, 0, 0);
     return HOST_CHECK_DONE();
 }

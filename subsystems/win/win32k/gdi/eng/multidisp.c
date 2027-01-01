@@ -154,6 +154,7 @@ MultiEnablePDEV(
     PMDEVOBJ pmdev = (PMDEVOBJ)pdm;
     PPDEVOBJ ppdevPrimary;
     PMULTIDEV pmultidev;
+    FLONG flAlphaPointer = GCAPS2_ALPHACURSOR;
     RECTL rcl;
     ULONG i;
 
@@ -185,6 +186,7 @@ MultiEnablePDEV(
     {
         if (!(pmdev->dev[i].ppdev->devinfo.flGraphicsCaps & GCAPS_ASYNCMOVE))
             pmultidev->bAsyncMove = FALSE;
+        flAlphaPointer &= pmdev->dev[i].ppdev->devinfo.flGraphicsCaps2;
         MultiDisplayRect(pmdev->dev[i].ppdev, &rcl);
         pmultidev->rclDesktop.left = min(pmultidev->rclDesktop.left, rcl.left);
         pmultidev->rclDesktop.top = min(pmultidev->rclDesktop.top, rcl.top);
@@ -198,6 +200,7 @@ MultiEnablePDEV(
     pdi->flGraphicsCaps &= ~(GCAPS_PANNING | GCAPS_ASYNCMOVE);
     if (pmultidev->bAsyncMove)
         pdi->flGraphicsCaps |= GCAPS_ASYNCMOVE;
+    pdi->flGraphicsCaps2 = (pdi->flGraphicsCaps2 & ~GCAPS2_ALPHACURSOR) | flAlphaPointer;
     pmultidev->iBitmapFormat = pdi->iDitherFormat;
     if (MultiBitsPerPixel(pmultidev->iBitmapFormat) == 0)
     {

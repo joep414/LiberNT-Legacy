@@ -95,6 +95,7 @@ host_c_test(NAME win32k.solid_areas SOURCE t_solid_areas.c COMPONENT win32k)
 host_c_test(NAME win32k.surface_change SOURCE t_surface_change.c COMPONENT win32k)
 host_c_test(NAME win32k.dc_color_adjustment SOURCE t_dc_color_adjustment.c COMPONENT win32k)
 host_c_test(NAME win32k.surface_cleanup SOURCE t_surface_cleanup.c COMPONENT win32k)
+host_c_test(NAME win32k.multi_pointer_alpha SOURCE t_multi_pointer_alpha.c COMPONENT win32k)
 host_c_test(NAME win32k.rejected_device_bitmap SOURCE t_rejected_device_bitmap.c COMPONENT win32k)
 host_c_test(NAME win32k.wallpaper_fit SOURCE t_wallpaper_fit.c COMPONENT user32)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/wallpaper_bitmap.h
