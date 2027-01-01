@@ -1758,6 +1758,26 @@ IntVideoPortForwardIrpAndWait(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     return Status;
 }
 
+/* A secondary head is attached to no device: the PnP manager only knows the primary one */
+static
+NTSTATUS
+IntVideoPortPassDownPnp(
+    _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension,
+    _Inout_ PIRP Irp)
+{
+    NTSTATUS Status;
+
+    if (DeviceExtension->NextDeviceObject == NULL)
+    {
+        Status = Irp->IoStatus.Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    IoSkipCurrentIrpStackLocation(Irp);
+    return IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
+}
+
 NTSTATUS
 NTAPI
 IntVideoPortDispatchFdoPnp(
@@ -1793,8 +1813,7 @@ IntVideoPortDispatchFdoPnp(
         case IRP_MN_QUERY_DEVICE_RELATIONS:
             if (IrpSp->Parameters.QueryDeviceRelations.Type != BusRelations)
             {
-                IoSkipCurrentIrpStackLocation(Irp);
-                Status = IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
+                Status = IntVideoPortPassDownPnp(DeviceExtension, Irp);
             }
             else
             {
@@ -1862,9 +1881,7 @@ IntVideoPortDispatchFdoPnp(
 
         default:
             ASSERT(!VpFdoHandlesPnpMinor(IrpSp->MinorFunction));
-            ASSERT(DeviceExtension->NextDeviceObject != NULL);
-            IoSkipCurrentIrpStackLocation(Irp);
-            Status = IoCallDriver(DeviceExtension->NextDeviceObject, Irp);
+            Status = IntVideoPortPassDownPnp(DeviceExtension, Irp);
             break;
     }
 
