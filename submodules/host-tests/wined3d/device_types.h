@@ -13,6 +13,8 @@ static int Wined3d, Adapter, Output;
 static BOOL bRenders;
 static HRESULT hrCaps;
 static int cCreated, cLocked, cReached;
+static DWORD VertexVersion, PixelVersion;
+static BOOL bCreates;
 
 int ros_dbg_log(enum __wine_debug_class c, struct __wine_debug_channel *p, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
 void WINAPI InitializeSRWLock(PSRWLOCK p) { p->Ptr = NULL; }
@@ -34,8 +36,25 @@ HRESULT CDECL wined3d_get_device_caps(const struct wined3d_adapter *p, enum wine
     memset(pCaps, 0, sizeof(*pCaps));
     if (bRenders || Type != WINED3D_DEVICE_TYPE_HAL)
         pCaps->ddraw_caps.caps = WINEDDCAPS_3D;
+    pCaps->VertexShaderVersion = VertexVersion;
+    pCaps->PixelShaderVersion = PixelVersion;
+    pCaps->MaxVertexShaderConst = 96;
     return hrCaps;
 }
+
+HRESULT CDECL wined3d_device_get_device_caps(const struct wined3d_device *p, struct wined3d_caps *pCaps)
+{
+    HRESULT hr = wined3d_get_device_caps((struct wined3d_adapter *)&Adapter, WINED3D_DEVICE_TYPE_HAL, pCaps);
+
+    HOST_CHECK(p == (struct wined3d_device *)&Wined3d);
+    pCaps->MaxVertexShaderConst = 256;
+    return hr;
+}
+
+struct wined3d_device_context * CDECL wined3d_device_get_immediate_context(struct wined3d_device *p) { return NULL; }
+ULONG CDECL wined3d_device_decref(struct wined3d_device *p) { return 0; }
+HRESULT CDECL wined3d_stateblock_create(struct wined3d_device *p, const struct wined3d_stateblock *s,
+                                        enum wined3d_stateblock_type t, struct wined3d_stateblock **ppBlock) { return E_FAIL; }
 
 HRESULT CDECL wined3d_check_device_type(const struct wined3d *p, struct wined3d_output *o, enum wined3d_device_type Type,
                                         enum wined3d_format_id d, enum wined3d_format_id b, BOOL w) { cReached++; return S_OK; }
@@ -54,7 +73,8 @@ HRESULT CDECL wined3d_device_create(struct wined3d *p, struct wined3d_adapter *a
                                     struct wined3d_device_parent *pParent, struct wined3d_device **ppDevice)
 {
     cCreated++;
-    return CREATED;
+    *ppDevice = (struct wined3d_device *)&Wined3d;
+    return bCreates ? S_OK : CREATED;
 }
 
 #define EXPECT(e, Reached) do { cReached = 0; HOST_CHECK_MSG((e) == Want && !cLocked && (!!cReached == ((Reached) && Want == S_OK)), \
@@ -98,10 +118,38 @@ static void TestTypes(const char *What, BOOL bHal)
     free(Runtime.wined3d_outputs);
 }
 
+static void TestVersions(void)
+{
+    static const struct { DWORD Vertex, Pixel, ExpectVertex, ExpectPixel; } Versions[] = { RUNTIME_VERSIONS };
+    D3DPRESENT_PARAMETERS Parameters = { .Windowed = TRUE };
+    struct RUNTIME Runtime = {0};
+    struct RUNTIME_DEVICE Device = {0};
+    IRUNTIME *p = &Runtime.RUNTIME_IFACE;
+    RUNTIME_CAPS Caps;
+    unsigned int i;
+
+    HOST_CHECK(RUNTIME_INIT(&Runtime));
+    for (i = 0; i < sizeof(Versions) / sizeof(Versions[0]); i++)
+    {
+        VertexVersion = Versions[i].Vertex;
+        PixelVersion = Versions[i].Pixel;
+        HOST_CHECK(p->lpVtbl->GetDeviceCaps(p, 0, D3DDEVTYPE_HAL, &Caps) == S_OK);
+        HOST_CHECK_MSG(Caps.VertexShaderVersion == Versions[i].ExpectVertex && Caps.PixelShaderVersion == Versions[i].ExpectPixel,
+                       "case %u: %#x %#x", i, Caps.VertexShaderVersion, Caps.PixelShaderVersion);
+    }
+    VertexVersion = PixelVersion = 0;
+    bCreates = TRUE;
+    HOST_CHECK(DEVICE_INIT(&Device, &Runtime, 0, D3DDEVTYPE_HAL, &Parameters) == E_FAIL && !cLocked);
+    HOST_CHECK_MSG(Device.vs_uniform_count == 256, "%u constants", Device.vs_uniform_count);
+    bCreates = FALSE;
+    free(Runtime.wined3d_outputs);
+}
+
 int main(void)
 {
     bRenders = TRUE; hrCaps = S_OK;
     TestTypes("a display wined3d renders on", TRUE);
+    TestVersions();
     bRenders = FALSE;
     TestTypes("a display wined3d does not render on", FALSE);
     bRenders = TRUE; hrCaps = E_FAIL;

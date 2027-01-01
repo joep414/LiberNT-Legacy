@@ -540,13 +540,9 @@ void d3d9_caps_from_wined3dcaps(const struct d3d9 *d3d9, unsigned int adapter_or
     caps->MaxVertexShaderConst = min(D3D9_MAX_VERTEX_SHADER_CONSTANTF, caps->MaxVertexShaderConst);
     caps->NumSimultaneousRTs = min(D3D_MAX_SIMULTANEOUS_RENDERTARGETS, caps->NumSimultaneousRTs);
 
-    if (caps->PixelShaderVersion > 3)
+    if (caps->PixelShaderVersion < D3DPS_VERSION(0, 0))
     {
-        caps->PixelShaderVersion = D3DPS_VERSION(3, 0);
-    }
-    else
-    {
-        DWORD major = caps->PixelShaderVersion;
+        DWORD major = min(caps->PixelShaderVersion, 3);
         caps->PixelShaderVersion = D3DPS_VERSION(major, ps_minor_version[major]);
     }
 
@@ -5281,7 +5277,7 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
     }
 
     device->immediate_context = wined3d_device_get_immediate_context(device->wined3d_device);
-    wined3d_get_device_caps(wined3d_adapter, wined3d_device_type_from_d3d(device_type), &wined3d_caps);
+    wined3d_device_get_device_caps(device->wined3d_device, &wined3d_caps);
     d3d9_caps_from_wined3dcaps(parent, adapter, &caps, &wined3d_caps);
     device->max_user_clip_planes = caps.MaxUserClipPlanes;
     device->vs_uniform_count = caps.MaxVertexShaderConst;

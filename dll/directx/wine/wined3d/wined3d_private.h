@@ -203,6 +203,7 @@ struct fragment_caps
 struct wined3d_d3d_limits
 {
     unsigned int vs_version, hs_version, ds_version, gs_version, ps_version, cs_version;
+    unsigned int ps_1x_minor_version;
     DWORD vs_uniform_count;
     DWORD ps_uniform_count;
     unsigned int varying_count;
@@ -4618,6 +4619,7 @@ extern enum wined3d_format_id pixelformat_for_depth(DWORD depth);
 #define WINED3D_FORMAT_ATTR_PLANAR                  0x00001000
 #define WINED3D_FORMAT_ATTR_SHADOW                  0x00002000
 #define WINED3D_FORMAT_ATTR_UNSIGNED                0x00004000
+#define WINED3D_FORMAT_ATTR_SOFTWARE_VTF            0x00008000
 
 /* Pixel format capabilities */
 #define WINED3D_FORMAT_CAP_POSTPIXELSHADER_BLENDING     0x00000001

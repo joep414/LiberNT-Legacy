@@ -13,3 +13,11 @@ host_c_test(NAME wined3d.ddraw_display_mode SOURCE t_ddraw_display_mode.c COMPON
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/ddraw/utils.c)
 host_c_test(NAME wined3d.output_mode SOURCE t_output_mode.c COMPONENT d3dwine DEFINES ${RuntimeDefines})
 host_c_test(NAME wined3d.patch SOURCE t_patch.c COMPONENT d3dwine DEFINES ${RuntimeDefines})
+host_c_test(NAME wined3d.check_format SOURCE t_check_format.c COMPONENT d3dwine DEFINES ${RuntimeDefines}
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/wined3d/utils.c LIBS m)
+if(TARGET wined3d_check_format)
+    target_compile_options(wined3d_check_format PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(wined3d_check_format PRIVATE -Wl,--gc-sections)
+endif()
+host_c_test(NAME wined3d.shader_version SOURCE t_shader_version.c COMPONENT d3dwine DEFINES ${RuntimeDefines} stricmp=strcasecmp
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/wined3d/shader_sm1.c LIBS m)

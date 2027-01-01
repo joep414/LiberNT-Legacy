@@ -3896,13 +3896,6 @@ HRESULT CDECL wined3d_device_process_vertices(struct wined3d_device *device, str
     return hr;
 }
 
-HRESULT CDECL wined3d_device_get_device_caps(const struct wined3d_device *device, struct wined3d_caps *caps)
-{
-    TRACE("device %p, caps %p.\n", device, caps);
-
-    return wined3d_get_device_caps(device->adapter, device->create_parms.device_type, caps);
-}
-
 HRESULT CDECL wined3d_device_get_display_mode(const struct wined3d_device *device, UINT swapchain_idx,
         struct wined3d_display_mode *mode, enum wined3d_display_rotation *rotation)
 {

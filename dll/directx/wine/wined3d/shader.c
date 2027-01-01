@@ -2564,7 +2564,8 @@ static HRESULT shader_set_function(struct wined3d_shader *shader, const struct w
             FIXME("No backend version-checking for this shader type.\n");
             backend_version = 0;
     }
-    if (version->major > backend_version)
+    if (version->major > backend_version || (type == WINED3D_SHADER_TYPE_PIXEL && version->major == 1
+            && d3d_info->limits.ps_1x_minor_version && version->minor > d3d_info->limits.ps_1x_minor_version))
     {
         WARN("Shader version %u.%u not supported by the current shader backend.\n",
                 version->major, version->minor);

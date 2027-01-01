@@ -2295,7 +2295,10 @@ HRESULT CDECL wined3d_check_device_format(const struct wined3d *wined3d,
         format_caps |= WINED3D_FORMAT_CAP_SRGB_READ;
     if (usage & WINED3DUSAGE_QUERY_SRGBWRITE)
         format_caps |= WINED3D_FORMAT_CAP_SRGB_WRITE;
-    if (usage & WINED3DUSAGE_QUERY_VERTEXTEXTURE)
+    if ((usage & WINED3DUSAGE_QUERY_VERTEXTEXTURE) && (usage & WINED3DUSAGE_SOFTWAREPROCESSING)
+            && (format->attrs & WINED3D_FORMAT_ATTR_SOFTWARE_VTF))
+        format_caps &= ~WINED3D_FORMAT_CAP_TEXTURE;
+    else if (usage & WINED3DUSAGE_QUERY_VERTEXTEXTURE)
         format_caps |= WINED3D_FORMAT_CAP_VTF;
     if (usage & WINED3DUSAGE_QUERY_LEGACYBUMPMAP)
         format_attrs |= WINED3D_FORMAT_ATTR_BUMPMAP;
@@ -2578,8 +2581,8 @@ HRESULT CDECL wined3d_check_device_type(const struct wined3d *wined3d,
     return WINED3D_OK;
 }
 
-HRESULT CDECL wined3d_get_device_caps(const struct wined3d_adapter *adapter,
-        enum wined3d_device_type device_type, struct wined3d_caps *caps)
+static HRESULT get_device_caps(const struct wined3d_adapter *adapter,
+        enum wined3d_device_type device_type, uint32_t flags, struct wined3d_caps *caps)
 {
     const struct wined3d_d3d_info *d3d_info;
     struct wined3d_vertex_caps vertex_caps;
@@ -2796,6 +2799,11 @@ HRESULT CDECL wined3d_get_device_caps(const struct wined3d_adapter *adapter,
     /* Add shader misc caps. Only some of them belong to the shader parts of the pipeline */
     caps->PrimitiveMiscCaps |= fragment_caps.PrimitiveMiscCaps;
 
+    if (flags & WINED3DCREATE_SOFTWARE_VERTEXPROCESSING)
+    {
+        shader_caps.vs_version = d3d_info->limits.vs_version;
+        shader_caps.vs_uniform_count = d3d_info->limits.vs_uniform_count;
+    }
     caps->VertexShaderVersion = shader_caps.vs_version;
     caps->MaxVertexShaderConst = shader_caps.vs_uniform_count;
 
@@ -2991,6 +2999,19 @@ HRESULT CDECL wined3d_get_device_caps(const struct wined3d_adapter *adapter,
     adapter->adapter_ops->adapter_get_wined3d_caps(adapter, caps);
 
     return WINED3D_OK;
+}
+
+HRESULT CDECL wined3d_get_device_caps(const struct wined3d_adapter *adapter,
+        enum wined3d_device_type device_type, struct wined3d_caps *caps)
+{
+    return get_device_caps(adapter, device_type, 0, caps);
+}
+
+HRESULT CDECL wined3d_device_get_device_caps(const struct wined3d_device *device, struct wined3d_caps *caps)
+{
+    TRACE("device %p, caps %p.\n", device, caps);
+
+    return get_device_caps(device->adapter, device->create_parms.device_type, device->create_parms.flags, caps);
 }
 
 HRESULT CDECL wined3d_device_create(struct wined3d *wined3d, struct wined3d_adapter *adapter,

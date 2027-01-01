@@ -19,4 +19,10 @@
 #define RUNTIME_INIT(p) d3d8_init(p)
 #define CHECK_MULTISAMPLE(p, t) (p)->lpVtbl->CheckDeviceMultiSampleType(p, 0, t, D3DFMT_X8R8G8B8, TRUE, D3DMULTISAMPLE_NONE)
 #define DEVICE_INIT(d, p, a, t, q) device_init(d, p, (p)->wined3d, a, t, NULL, D3DCREATE_SOFTWARE_VERTEXPROCESSING, q)
+#define RUNTIME_VERSIONS \
+    { 0, 0, D3DVS_VERSION(0, 0), D3DPS_VERSION(0, 0) }, \
+    { 1, 1, D3DVS_VERSION(1, 1), D3DPS_VERSION(1, 4) }, \
+    { 3, 3, D3DVS_VERSION(1, 1), D3DPS_VERSION(1, 4) }, \
+    { 0, D3DPS_VERSION(1, 1), D3DVS_VERSION(0, 0), D3DPS_VERSION(1, 1) }, \
+    { 3, D3DPS_VERSION(2, 0), D3DVS_VERSION(1, 1), D3DPS_VERSION(1, 4) }
 #include "device_types.h"

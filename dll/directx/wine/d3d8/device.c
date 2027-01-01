@@ -436,7 +436,9 @@ void d3dcaps_from_wined3dcaps(D3DCAPS8 *caps, const struct wined3d_caps *wined3d
             | D3DVTXPCAPS_TWEENING | D3DVTXPCAPS_NO_VSDT_UBYTE4;
 
     /* D3D8 doesn't support SM 2.0 or higher, so clamp to 1.x */
-    if (caps->PixelShaderVersion)
+    if (caps->PixelShaderVersion >= D3DPS_VERSION(0, 0))
+        caps->PixelShaderVersion = min(caps->PixelShaderVersion, D3DPS_VERSION(1, 4));
+    else if (caps->PixelShaderVersion)
         caps->PixelShaderVersion = D3DPS_VERSION(1, 4);
     else
         caps->PixelShaderVersion = D3DPS_VERSION(0, 0);
@@ -3779,7 +3781,7 @@ HRESULT device_init(struct d3d8_device *device, struct d3d8 *parent, struct wine
     }
 
     device->immediate_context = wined3d_device_get_immediate_context(device->wined3d_device);
-    wined3d_get_device_caps(wined3d_adapter, wined3d_device_type_from_d3d(device_type), &caps);
+    wined3d_device_get_device_caps(device->wined3d_device, &caps);
     device->max_user_clip_planes = caps.MaxUserClipPlanes;
     device->vs_uniform_count = caps.MaxVertexShaderConst;
 
