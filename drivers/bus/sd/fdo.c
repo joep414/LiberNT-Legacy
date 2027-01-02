@@ -615,6 +615,7 @@ SdBusInitializeController(
                     SDHCI_INT_ERROR |
                     SDHCI_INT_CMD_ERROR_MASK |
                     SDHCI_INT_DATA_ERROR_MASK);
+    FdoExtension->QuietSignals = FALSE;
 
     /*
      * Try ADMA2 first (scatter-gather directly to caller pages, no bounce buffer).

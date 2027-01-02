@@ -115,6 +115,8 @@ typedef struct _FDO_EXTENSION {
     KDPC CommandDpc;                            /* DPC to signal CommandEvent from ISR */
     KEVENT CommandEvent;                        /* SynchronizationEvent, auto-reset */
     volatile LONG CommandInterruptStatus;       /* ISR accumulates cmd/data bits here */
+    volatile BOOLEAN TransferInterruptSeen;     /* The ISR has reported the end of a transfer */
+    BOOLEAN QuietSignals;                       /* SDBUS_QUIET_INTERRUPTS raise no interrupt now */
 
     /* Synchronization */
     KSPIN_LOCK Lock;
@@ -186,6 +188,21 @@ typedef struct _FDO_EXTENSION {
     PIRP DevicePowerIrp;                        /* Under RequestQueueLock: the worker carries it out between two requests */
     BOOLEAN WorkerStarted;
     BOOLEAN CsqInitialized;
+
+    /*
+     * Reads and writes that follow each other without the worker thread: it
+     * starts the first one, and CommandDpc completes each and starts the next.
+     * The worker holds CommandMutex and sleeps until DirectDone.
+     */
+    KSPIN_LOCK DirectLock;                      /* Protects the fields below */
+    KEVENT DirectDone;                          /* SynchronizationEvent */
+    BOOLEAN DirectActive;
+    BOOLEAN DirectChecking;                     /* The transfer has ended, the card is asked whether it stored the data */
+    PIRP DirectIrp;                             /* Under way, or left to the worker once DirectActive is FALSE */
+    NTSTATUS DirectStatus;                      /* Why DirectIrp was left to the worker */
+    ULONG DirectResponse;
+    ULONG DirectCount;
+    ULONGLONG DirectDeadline;
 
     BOOLEAN UseMiniportDispatch;
     PVOID MiniportDispatchContext;
@@ -691,6 +708,11 @@ SdBusInitializeRequestQueue(
 
 NTSTATUS
 SdBusAcquireRequestAdmission(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+/* Returns FALSE if no direct transfers are under way */
+BOOLEAN
+SdBusAdvanceDirectTransfers(
     _In_ PFDO_EXTENSION FdoExtension);
 
 VOID

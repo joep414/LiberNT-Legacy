@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The SD bus driver powers the bus before it enables the SD clock, sets the controller up again after a system sleep before it runs the requests that waited,
- *              keeps a late interrupt off the next transfer and blames no command for the one before it
+ *              keeps a late interrupt off the next transfer, blames no command for the one before it, sleeps while the controller moves data
+ *              and goes from one transfer to the next without its thread
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <ntifs.h>
@@ -25,6 +26,13 @@ static ULONG CardAnswer, IssuedAddress[4], IssuedCount;
 static ucontext_t RequestSide, InterruptSide;
 static VOID InterruptGoesOn(VOID);
 static ULONG StatusAsked, Stopped;
+/* Transfers and commands that end while the driver sleeps, and how often it was woken or kept the processor busy */
+static BOOLEAN EndsInSleep, LateCommand;
+static ULONG Stalls, Interrupts, IssuedSignals;
+/* Transfers that follow each other: what was started, and what goes wrong */
+static ULONG Sent[64], SentCount, FailTransfer, CheckAnswer, DirectWaits;
+static BOOLEAN LateCheck, LostInterrupt, NeverEnding;
+static VOID (*DuringTransfer)(VOID);
 static BOOLEAN EmmcRun, InterruptLocked, ClockGlitch, HoldReady, LostCardEvent;
 static ULONG SpuriousWakes, NextSector;
 static VOID EmmcPoll(ULONG Register);
@@ -81,7 +89,15 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
         if (Index == SDCMD_STOP_TRANSMISSION)
             Stopped++;
         RegisterFile[SDHCI_RESPONSE0 / 4] = SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT);
-        RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
+        if (Index == SDCMD_SEND_STATUS)
+        {
+            RegisterFile[SDHCI_RESPONSE0 / 4] |= CheckAnswer;
+            CheckAnswer = 0;
+            LateCommand |= LateCheck;
+            LateCheck = FALSE;
+        }
+        if (!LateCommand)
+            RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
     }
     if (EmmcRun && Register == SDHCI_INT_STATUS &&
         (Value & RegisterFile[SDHCI_INT_STATUS / 4] & (SDHCI_INT_CARD_INSERTION | SDHCI_INT_CARD_REMOVAL)))
@@ -93,6 +109,9 @@ static VOID ModelWrite(volatile VOID *Address, ULONG Value, ULONG Size)
         InterruptGoesOn();
         if (IssuedCount < RTL_NUMBER_OF(IssuedAddress))
             IssuedAddress[IssuedCount++] = RegisterFile[SDHCI_SDMA_ADDRESS / 4];
+        if (SentCount < RTL_NUMBER_OF(Sent))
+            Sent[SentCount++] = RegisterFile[SDHCI_ARGUMENT / 4];
+        IssuedSignals = RegisterFile[SDHCI_INT_SIGNAL_ENABLE / 4];
         RegisterFile[SDHCI_RESPONSE0 / 4] = CardAnswer;
         RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
         TransferRuns = TRUE;
@@ -264,6 +283,16 @@ static jmp_buf WorkerStops;
 static BOOLEAN InWorker, WorkerEnded, ThreadStarted;
 static PIRP LowerPending;
 
+static BOOLEAN WokenByController(VOID);
+static KPRIORITY WorkerPriority;
+
+KPRIORITY KeSetPriorityThread(PKTHREAD Thread, KPRIORITY Priority)
+{
+    HOST_CHECK(InWorker && Thread == KeGetCurrentThread());
+    WorkerPriority = Priority;
+    return 0;
+}
+
 static VOID CompleteLower(VOID)
 {
     PIRP Irp = LowerPending;
@@ -299,6 +328,35 @@ NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR
     {
         SpuriousWakes--;
         HostSetInterruptTime(KeQueryInterruptTime() + SD_CMD_TIMEOUT_MS * 10000ULL);
+        return STATUS_SUCCESS;
+    }
+    if (Object == &Fdo.CommandEvent && EndsInSleep)
+    {
+        if (WokenByController())
+            return STATUS_SUCCESS;
+        HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)-Timeout->QuadPart);
+        return STATUS_TIMEOUT;
+    }
+    if (Object == &Fdo.DirectDone)
+    {
+        VOID (*Hook)(VOID) = DuringTransfer;
+
+        DirectWaits++;
+        DuringTransfer = NULL;
+        if (Hook)
+            Hook();
+        /* The thread sleeps on while interrupts take the transfers further */
+        while (!KeReadStateEvent(Event) && WokenByController())
+        {
+            if (Fdo.CommandDpc.DpcData)
+                HostRunDpc(&Fdo.CommandDpc);
+        }
+        if (!KeReadStateEvent(Event))
+        {
+            HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)-Timeout->QuadPart);
+            return STATUS_TIMEOUT;
+        }
+        KeClearEvent(Event);
         return STATUS_SUCCESS;
     }
     if (Object == &WorkerThreadObject)
@@ -536,10 +594,12 @@ typedef struct
 {
     SDBUS_REQUEST_PACKET Packet;
     PIRP Irp;
-    BOOLEAN Done;
+    BOOLEAN Done, FromDpc;
+    ULONG Place;
     NTSTATUS Status;
     ULONG Data[128];
 } REQUEST;
+static ULONG Completed;
 
 static NTSTATUS NTAPI RequestDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
@@ -548,6 +608,8 @@ static NTSTATUS NTAPI RequestDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID C
     UNREFERENCED_PARAMETER(DeviceObject);
     HOST_CHECK(!Request->Done);
     Request->Done = TRUE;
+    Request->FromDpc = KeGetCurrentIrql() == DISPATCH_LEVEL;
+    Request->Place = ++Completed;
     Request->Status = Irp->IoStatus.Status;
     if (Request->Packet.Parameters.DeviceCommand.Mdl)
         IoFreeMdl(Request->Packet.Parameters.DeviceCommand.Mdl);
@@ -555,10 +617,10 @@ static NTSTATUS NTAPI RequestDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID C
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
+static VOID Send(REQUEST *Request);
+
 static VOID Submit(REQUEST *Request)
 {
-    PIO_STACK_LOCATION Stack;
-
     RtlZeroMemory(Request, sizeof(*Request));
     Request->Packet.RequestFunction = SDRF_DEVICE_COMMAND;
     if (EmmcRun)
@@ -576,6 +638,13 @@ static VOID Submit(REQUEST *Request)
         Request->Packet.Parameters.DeviceCommand.Length = sizeof(Request->Data);
         Request->Packet.Parameters.DeviceCommand.Mdl = Mdl;
     }
+    Send(Request);
+}
+
+static VOID Send(REQUEST *Request)
+{
+    PIO_STACK_LOCATION Stack;
+
     Request->Irp = HostAllocateIrp(2);
     Stack = IoGetNextIrpStackLocation(Request->Irp);
     Stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
@@ -655,6 +724,7 @@ static VOID TearDown(VOID)
 
 static VOID SleepAndWake(SYSTEM_POWER_STATE System)
 {
+    Fdo.QuietSignals = TRUE;
     REQUEST Before, Held[2], After;
 
     Submit(&Before);
@@ -701,6 +771,8 @@ static VOID SleepAndWake(SYSTEM_POWER_STATE System)
     HOST_CHECK(NT_SUCCESS(SdBusAcquireRequestAdmission(&Fdo)));
     SdBusReleaseRequestAdmission(&Fdo);
     HOST_CHECK(Fdo.OutstandingRequestCount == 0);
+    /* The controller forgot which signals were off */
+    HOST_CHECK(!Fdo.QuietSignals && (SignalsNow() & SDHCI_INT_CMD_COMPLETE));
 }
 
 static VOID PowerDownNow(VOID)
@@ -1019,7 +1091,8 @@ static VOID PauseInterrupt(VOID)
 VOID KeStallExecutionProcessor(ULONG MicroSeconds)
 {
     HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)MicroSeconds * 10);
-    if (!TransferRuns)
+    Stalls++;
+    if (!TransferRuns || EndsInSleep)
         return;
     TransferRuns = FALSE;
     RegisterFile[SDHCI_SDMA_ADDRESS / 4] += (RegisterFile[SDHCI_BLOCK_SIZE / 4] >> 16) * 512;
@@ -1095,7 +1168,7 @@ static VOID StartTransfers(VOID)
     Fdo.DmaBufferSize = sizeof(Bounce);
     Fdo.DmaPhysical.LowPart = BOUNCE_PHYSICAL;
     CommandsRun = TRUE;
-    InterruptLate = InterruptHolds = TransferRuns = FALSE;
+    InterruptLate = InterruptHolds = TransferRuns = EndsInSleep = LateCommand = FALSE;
     IssuedCount = StatusAsked = Stopped = 0;
 }
 
@@ -1105,6 +1178,35 @@ static VOID EndTransfers(VOID)
     HOST_CHECK(!InterruptHolds && !InterruptLate);
     Fdo.InterruptObject = NULL;
     TearDown();
+}
+
+/* The driver sleeps: what the controller still has to do ends, and wakes it if it asked for that */
+static BOOLEAN WokenByController(VOID)
+{
+    if (TransferRuns && !NeverEnding)
+    {
+        TransferRuns = FALSE;
+        if (FailTransfer && FailTransfer == SentCount)
+        {
+            FailTransfer = 0;
+            RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_ERROR | SDHCI_INT_DATA_CRC;
+        }
+        else
+        RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_XFER_COMPLETE;
+    }
+    if (LateCommand)
+    {
+        LateCommand = FALSE;
+        RegisterFile[SDHCI_INT_STATUS / 4] |= SDHCI_INT_CMD_COMPLETE;
+    }
+    if (!(RegisterFile[SDHCI_INT_STATUS / 4] & SignalsNow()) || LostInterrupt)
+    {
+        LostInterrupt = FALSE;
+        return FALSE;
+    }
+    Interrupts++;
+    HOST_CHECK(SdBusInterruptService(NULL, &Fdo));
+    return TRUE;
 }
 
 #define CARD_READY (SD_STATUS_READY_FOR_DATA | (SD_STATE_TRANSFER << SD_STATUS_CURRENT_STATE_SHIFT))
@@ -1122,6 +1224,8 @@ static VOID TestLateInterrupt(VOID)
         memset(Bounce, 0x22, sizeof(Bounce));
         HOST_CHECK(Transfer(Round & 1 ? SDTD_READ : SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
         HOST_CHECK(Data[0] == (Round & 1 ? 0x22 : 0x11) && Bounce[4095] == Data[4095]);
+        /* The driver knows now that interrupts arrive, and sleeps */
+        EndsInSleep = TRUE;
         HOST_CHECK(Transfer(Round & 2 ? SDTD_READ : SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
         HOST_CHECK(IssuedCount == 2);
         HOST_CHECK(IssuedAddress[0] == BOUNCE_PHYSICAL);
@@ -1135,6 +1239,243 @@ static VOID TestLateInterrupt(VOID)
     HOST_CHECK(Transfer(SDTD_WRITE, CARD_READY) == STATUS_SUCCESS);
     HOST_CHECK(IssuedCount == 2 && IssuedAddress[1] == BOUNCE_PHYSICAL);
     EndTransfers();
+}
+
+static VOID TestSleepingTransfer(VOID)
+{
+    ULONG Round;
+
+    StartTransfers();
+    EndsInSleep = TRUE;
+    RegisterFile[SDHCI_INT_SIGNAL_ENABLE / 4] = SDHCI_INT_CMD_COMPLETE | SDHCI_INT_XFER_COMPLETE | SDHCI_INT_DMA |
+                                                SDHCI_INT_BUFFER_WRITE_READY | SDHCI_INT_BUFFER_READ_READY |
+                                                SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK;
+    /* The first transfer shows that interrupts arrive */
+    HOST_CHECK(Transfer(SDTD_READ, CARD_READY) == STATUS_SUCCESS);
+    for (Round = 0; Round < 4; Round++)
+    {
+        Stalls = Interrupts = 0;
+        HOST_CHECK(Transfer(Round & 1 ? SDTD_WRITE : SDTD_READ, CARD_READY) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(!Stalls, "a transfer kept the processor busy %u times", (unsigned)Stalls);
+        HOST_CHECK_MSG(Interrupts == 1, "a transfer took %u interrupts", (unsigned)Interrupts);
+        HOST_CHECK_MSG(!(IssuedSignals & SDHCI_INT_CMD_COMPLETE) && (IssuedSignals & SDHCI_INT_XFER_COMPLETE),
+                       "a transfer was started with the signals %#x", (unsigned)IssuedSignals);
+    }
+
+    /* A command that takes longer than the driver looks for it still wakes the driver */
+    for (Round = 0; Round < 2; Round++)
+    {
+        ULONG Response = 0;
+        ULONG64 Before = KeQueryInterruptTime();
+
+        LateCommand = TRUE;
+        Interrupts = 0;
+        HOST_CHECK(SdBusSendCommand(&Fdo, SDCMD_SEND_STATUS, 0, SDHCI_CMD_RESP_48, &Response) == STATUS_SUCCESS);
+        HOST_CHECK(Interrupts == 1 && KeQueryInterruptTime() - Before < 10 * 10000);
+        HOST_CHECK(Transfer(SDTD_READ, CARD_READY) == STATUS_SUCCESS);
+        HOST_CHECK(!(IssuedSignals & SDHCI_INT_CMD_COMPLETE));
+    }
+
+    /* While the interrupt routine turns interrupts away, the driver looks for the end itself */
+    Fdo.Common.DevicePowerState = PowerDeviceD3;
+    EndsInSleep = FALSE;
+    HOST_CHECK(Transfer(SDTD_READ, CARD_READY) == STATUS_SUCCESS);
+    Fdo.Common.DevicePowerState = PowerDeviceD0;
+
+    /* The thread that starts the transfers runs before those that wait for them, unless it moves the data itself */
+    WorkerPriority = 0;
+    EndTransfers();
+    HOST_CHECK(WorkerPriority == LOW_REALTIME_PRIORITY);
+    WorkerPriority = 0;
+    Start();
+    TearDown();
+    HOST_CHECK(!WorkerPriority);
+}
+
+#define CHAIN 40
+static REQUEST Chain[CHAIN];
+static UCHAR Descriptors[4096] __attribute__((aligned(4096)));
+
+static VOID StartChain(VOID)
+{
+    StartTransfers();
+    KeInitializeDpc(&Fdo.CommandDpc, SdBusCommandCompletionDpc, &Fdo);
+    RegisterFile[SDHCI_INT_SIGNAL_ENABLE / 4] = SDHCI_INT_CMD_COMPLETE | SDHCI_INT_XFER_COMPLETE | SDHCI_INT_DMA |
+                                                SDHCI_INT_BUFFER_WRITE_READY | SDHCI_INT_BUFFER_READ_READY |
+                                                SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK;
+    Fdo.UseMiniportDispatch = FALSE;
+    Fdo.UseAdma2 = Fdo.Adma2Use64 = TRUE;
+    Fdo.Adma2Table = (PVOID)Descriptors;
+    Fdo.Adma2MaxDescriptors = 16;
+    Fdo.TransferInterruptSeen = TRUE;
+    EndsInSleep = TRUE;
+    CardAnswer = CARD_READY;
+    SentCount = Completed = DirectWaits = FailTransfer = CheckAnswer = Interrupts = Stalls = 0;
+    LateCheck = LostInterrupt = NeverEnding = FALSE;
+    DuringTransfer = NULL;
+}
+
+static VOID Queue(ULONG Number, UCHAR Cmd)
+{
+    REQUEST *Request = &Chain[Number];
+    SDCMD_DESCRIPTOR *Command = &Request->Packet.Parameters.DeviceCommand.CmdDesc;
+
+    RtlZeroMemory(Request, sizeof(*Request));
+    Request->Packet.RequestFunction = SDRF_DEVICE_COMMAND;
+    Command->Cmd = Cmd;
+    Command->CmdClass = SDCC_STANDARD;
+    Command->ResponseType = SDRT_1;
+    if (Cmd == SDCMD_SEND_STATUS)
+    {
+        Command->TransferType = SDTT_CMD_ONLY;
+    }
+    else
+    {
+        PMDL Mdl = IoAllocateMdl(Request->Data, sizeof(Request->Data), FALSE, FALSE, NULL);
+
+        MmBuildMdlForNonPagedPool(Mdl);
+        Command->TransferDirection = Cmd == SDCMD_WRITE_BLOCK || Cmd == SDCMD_WRITE_MULTIPLE_BLOCK ? SDTD_WRITE : SDTD_READ;
+        Command->TransferType = Cmd == SDCMD_READ_MULTIPLE_BLOCK || Cmd == SDCMD_WRITE_MULTIPLE_BLOCK ? SDTT_MULTI_BLOCK : SDTT_SINGLE_BLOCK;
+        Request->Packet.Parameters.DeviceCommand.Argument = 100 + Number;
+        Request->Packet.Parameters.DeviceCommand.Length = sizeof(Request->Data);
+        Request->Packet.Parameters.DeviceCommand.Mdl = Mdl;
+    }
+    Send(Request);
+}
+
+/* Each request has succeeded, in the order it came */
+static VOID CheckChain(ULONG Count)
+{
+    ULONG i;
+
+    HOST_CHECK_MSG(Completed == Count, "%u requests of %u were answered", (unsigned)Completed, (unsigned)Count);
+    for (i = 0; i < Count; i++)
+    {
+        HOST_CHECK_MSG(Chain[i].Done && Chain[i].Place == i + 1 && Chain[i].Status == STATUS_SUCCESS,
+                       "request %u: place %u status %#x", (unsigned)i, (unsigned)Chain[i].Place, (unsigned)Chain[i].Status);
+        if (Chain[i].Packet.Parameters.DeviceCommand.Length)
+            HOST_CHECK(Chain[i].Packet.Information == sizeof(Chain[i].Data) && Chain[i].Packet.ResponseLength == 4 &&
+                       (Chain[i].Packet.ResponseData.AsULONG[0] & CARD_READY) == CARD_READY);
+    }
+    HOST_CHECK(Fdo.OutstandingRequestCount == 0 && !Fdo.DirectIrp && !Fdo.DirectActive);
+    HOST_CHECK(Child.RemoveLock.Common.IoCount == 1);
+}
+
+static VOID SendAnother(VOID) { Queue(1, SDCMD_READ_MULTIPLE_BLOCK); }
+static VOID ShutDown(VOID) { InterlockedExchange(&Fdo.WorkerShutdown, 1); }
+
+static VOID TestDirectTransfers(VOID)
+{
+    static const UCHAR Commands[] = { SDCMD_READ_MULTIPLE_BLOCK, SDCMD_WRITE_MULTIPLE_BLOCK, SDCMD_READ_SINGLE_BLOCK, SDCMD_WRITE_BLOCK };
+    ULONG Round, i;
+
+    /* One sleep of the thread and one interrupt each; only writes are followed by a question to the card */
+    StartChain();
+    for (i = 0; i < 8; i++)
+        Queue(i, Commands[i % 4]);
+    RunWorker();
+    CheckChain(8);
+    HOST_CHECK_MSG(DirectWaits == 1 && Interrupts == 8, "%u sleeps, %u interrupts", (unsigned)DirectWaits, (unsigned)Interrupts);
+    HOST_CHECK(SentCount == 8 && StatusAsked == 4 && !Stopped && !Stalls);
+    for (i = 0; i < 8; i++)
+        HOST_CHECK(Sent[i] == 100 + i && Chain[i].FromDpc);
+    EndTransfers();
+
+    /* One that arrives while the thread sleeps is started as well */
+    StartChain();
+    DuringTransfer = SendAnother;
+    Queue(0, SDCMD_READ_MULTIPLE_BLOCK);
+    RunWorker();
+    CheckChain(2);
+    HOST_CHECK(DirectWaits == 1 && Chain[1].FromDpc);
+    EndTransfers();
+
+    /* Another command keeps its place, and the thread runs it */
+    StartChain();
+    for (i = 0; i < 5; i++)
+        Queue(i, i == 2 ? SDCMD_SEND_STATUS : SDCMD_READ_MULTIPLE_BLOCK);
+    RunWorker();
+    CheckChain(5);
+    HOST_CHECK(DirectWaits == 2 && Chain[1].FromDpc && !Chain[2].FromDpc && Chain[4].FromDpc);
+    EndTransfers();
+
+    /* Everything else gets its turn in a long row */
+    StartChain();
+    for (i = 0; i < CHAIN; i++)
+        Queue(i, SDCMD_READ_MULTIPLE_BLOCK);
+    RunWorker();
+    CheckChain(CHAIN);
+    HOST_CHECK(DirectWaits == 2);
+    EndTransfers();
+
+    /* Transfer error, lost interrupt, and an answer to the question after a write that comes late */
+    for (Round = 0; Round < 3; Round++)
+    {
+        StartChain();
+        for (i = 0; i < 4; i++)
+            Queue(i, SDCMD_WRITE_MULTIPLE_BLOCK);
+        if (Round == 0)
+            FailTransfer = 2;
+        else if (Round == 1)
+            LostInterrupt = TRUE;
+        else
+            LateCheck = TRUE;
+        RunWorker();
+        CheckChain(4);
+        HOST_CHECK_MSG(SentCount == (Round == 0 ? 5 : 4), "round %u: %u transfers", (unsigned)Round, (unsigned)SentCount);
+        /* The answer clears the errors in the card: it is not asked for twice */
+        HOST_CHECK(Round == 0 || StatusAsked == 4);
+        /* The thread ends the first one itself unless only the second one failed */
+        HOST_CHECK(Chain[0].FromDpc == (Round == 0) && Chain[3].FromDpc);
+        EndTransfers();
+    }
+
+    /* The card did not store the data: the write fails and is not repeated, those behind it run */
+    StartChain();
+    for (i = 0; i < 3; i++)
+        Queue(i, SDCMD_WRITE_MULTIPLE_BLOCK);
+    CheckAnswer = SD_STATUS_CARD_ECC_FAILED;
+    RunWorker();
+    HOST_CHECK(Completed == 3 && SentCount == 3);
+    HOST_CHECK(Chain[0].Status == STATUS_DEVICE_DATA_ERROR && !Chain[0].Packet.Information);
+    HOST_CHECK(Chain[1].Status == STATUS_SUCCESS && Chain[2].Status == STATUS_SUCCESS);
+    EndTransfers();
+
+    /* A transfer that never ends is given up */
+    StartChain();
+    Queue(0, SDCMD_READ_MULTIPLE_BLOCK);
+    NeverEnding = TRUE;
+    RunWorker();
+    HOST_CHECK(Completed == 1 && !NT_SUCCESS(Chain[0].Status));
+    TransferRuns = NeverEnding = FALSE;
+    EndTransfers();
+
+    /* No descriptor table: the thread moves the data another way */
+    StartChain();
+    Fdo.Adma2MaxDescriptors = 0;
+    Queue(0, SDCMD_READ_MULTIPLE_BLOCK);
+    Queue(1, SDCMD_READ_MULTIPLE_BLOCK);
+    RunWorker();
+    CheckChain(2);
+    HOST_CHECK(!Chain[0].FromDpc && !Chain[1].FromDpc);
+    EndTransfers();
+
+    /* Sleep and removal come before the requests that still wait */
+    for (Round = 0; Round < 2; Round++)
+    {
+        StartChain();
+        for (i = 0; i < 3; i++)
+            Queue(i, SDCMD_READ_MULTIPLE_BLOCK);
+        DuringTransfer = Round ? ShutDown : PowerDownNow;
+        if (Round)
+            RunWorker();
+        else
+            Settle();
+        HOST_CHECK(Completed == 1 && Chain[0].Status == STATUS_SUCCESS && SentCount == 1);
+        HOST_CHECK(Round || (SystemDone && !ControllerPowered));
+        EndTransfers();
+        HOST_CHECK(Completed == 3 && !NT_SUCCESS(Chain[1].Status) && !NT_SUCCESS(Chain[2].Status) && SentCount == 1);
+    }
 }
 
 static VOID TestCardAnswers(VOID)
@@ -1947,6 +2288,8 @@ int main(void)
     TestMissedPower();
     TestRemoval();
     TestLateInterrupt();
+    TestSleepingTransfer();
+    TestDirectTransfers();
     TestCardAnswers();
     TestTuning();
     return HOST_CHECK_DONE();

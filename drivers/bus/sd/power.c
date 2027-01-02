@@ -393,6 +393,7 @@ SdBusRestoreControllerState(
                    SDHCI_INT_CMD_ERROR_MASK |
                    SDHCI_INT_DATA_ERROR_MASK;
     SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, SignalEnable);
+    FdoExtension->QuietSignals = FALSE;
 
     return STATUS_SUCCESS;
 }

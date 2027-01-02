@@ -156,6 +156,42 @@ SdBusCaptureInterruptStatus(
     return Capture.Status;
 }
 
+/*
+ * The steps within a transfer. The controller always records them in its status
+ * register, but during DMA only the end of the transfer is worth an interrupt.
+ */
+#define SDBUS_QUIET_INTERRUPTS (SDHCI_INT_CMD_COMPLETE | \
+                                SDHCI_INT_BUFFER_READ_READY | \
+                                SDHCI_INT_BUFFER_WRITE_READY)
+
+static VOID
+SdBusSetQuietSignals(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ BOOLEAN Quiet)
+{
+    /* The signals of a controller that is not in D0 cannot be changed */
+    if (FdoExtension->QuietSignals == Quiet ||
+        FdoExtension->Common.DevicePowerState != PowerDeviceD0)
+    {
+        return;
+    }
+
+    SdBusUpdateInterruptSignalEnable(FdoExtension,
+                                     Quiet ? 0 : SDBUS_QUIET_INTERRUPTS,
+                                     Quiet ? SDBUS_QUIET_INTERRUPTS : 0);
+    FdoExtension->QuietSignals = Quiet;
+}
+
+/* SdBusInterruptService turns interrupts away unless the device is started and in D0 */
+static BOOLEAN
+SdBusTransferInterruptsArrive(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    return FdoExtension->TransferInterruptSeen &&
+           FdoExtension->Common.DeviceState == SdBusDeviceStateStarted &&
+           FdoExtension->Common.DevicePowerState == PowerDeviceD0;
+}
+
 /**
  * @brief Wait for specific SDHCI interrupt bits via the ISR-driven event.
  *
@@ -195,7 +231,13 @@ SdBusWaitForInterrupt(
         (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK) : 0;
     MatchMask = WantedBits | ErrorMask;
 
-    Spin = 100;
+    /*
+     * Looking again pays off for the short steps of a command, and is the only
+     * way where interrupts do not arrive. The end of a transfer is far off:
+     * once it is known to raise an interrupt, leave the processor to others.
+     */
+    Spin = (WantedBits == SDHCI_INT_XFER_COMPLETE &&
+            SdBusTransferInterruptsArrive(FdoExtension)) ? 0 : 100;
 
     for (;;)
     {
@@ -246,6 +288,12 @@ SdBusWaitForInterrupt(
         {
             FinalPoll = TRUE;
             continue;
+        }
+
+        if (FdoExtension->QuietSignals && (WantedBits & SDBUS_QUIET_INTERRUPTS))
+        {
+            /* One that is pending already raises its interrupt now */
+            SdBusSetQuietSignals(FdoExtension, FALSE);
         }
 
         {
@@ -1083,6 +1131,28 @@ SdBusSetActivityLed(
     SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostControl);
 }
 
+static VOID
+SdBusSelectAdma2(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    UCHAR HostCtrl;
+
+    /* Select ADMA2 mode in host control register */
+    HostCtrl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL);
+    HostCtrl &= ~SDHCI_HC_DMA_SELECT_MASK;
+    HostCtrl |= FdoExtension->Adma2Use64 ? SDHCI_HC_DMA_SELECT_ADMA2_64 : SDHCI_HC_DMA_SELECT_ADMA2;
+    SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostCtrl);
+
+    /* Write ADMA2 descriptor table physical address */
+    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW,
+                    FdoExtension->Adma2TablePhysical.LowPart);
+    if (FdoExtension->Adma2Use64)
+    {
+        SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH,
+                        (ULONG)FdoExtension->Adma2TablePhysical.HighPart);
+    }
+}
+
 /**
  * @brief Execute an SDHCI command with optional ADMA2, SDMA, or PIO data transfer.
  *
@@ -1404,6 +1474,7 @@ SdBusSendSdhciCommand(
     {
         /* Publish descriptor and bounce-buffer writes before starting DMA. */
         KeMemoryBarrier();
+        SdBusSetQuietSignals(FdoExtension, TRUE);
     }
 
     /* Step 3: Set up DMA address, block size and count for data transfers */
@@ -1413,24 +1484,8 @@ SdBusSendSdhciCommand(
 
         if (SdBusTransferPathUsesAdma2(TransferPath))
         {
-            UCHAR HostCtrl;
-
             /* ADMA2: no SDMA boundary bits needed in block size register */
-
-            /* Select ADMA2 mode in host control register */
-            HostCtrl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL);
-            HostCtrl &= ~SDHCI_HC_DMA_SELECT_MASK;
-            HostCtrl |= FdoExtension->Adma2Use64 ? SDHCI_HC_DMA_SELECT_ADMA2_64 : SDHCI_HC_DMA_SELECT_ADMA2;
-            SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostCtrl);
-
-            /* Write ADMA2 descriptor table physical address */
-            SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW,
-                            FdoExtension->Adma2TablePhysical.LowPart);
-            if (FdoExtension->Adma2Use64)
-            {
-                SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH,
-                                (ULONG)FdoExtension->Adma2TablePhysical.HighPart);
-            }
+            SdBusSelectAdma2(FdoExtension);
         }
         else if (TransferPath == SdTransferPathSdma)
         {
@@ -1477,15 +1532,30 @@ SdBusSendSdhciCommand(
         SdBusWriteReg16(FdoExtension, SDHCI_COMMAND, CmdReg);
     }
 
-    /* Step 7: Wait for command completion via interrupt */
+    /*
+     * Step 7: Wait for command completion via interrupt. A DMA transfer needs
+     * nothing from the driver between its command and its end, so wait for
+     * both at once: the response stays in its register, and a command that
+     * fails ends the wait with its error.
+     */
     {
+        BOOLEAN UsesDma = SdBusTransferPathUsesDma(TransferPath);
         ULONG CmdBits;
         NTSTATUS WaitStatus = SdBusWaitForInterrupt(
             FdoExtension,
-            SDHCI_INT_CMD_COMPLETE,
-            SDHCI_INT_CMD_ERROR_MASK,
-            SD_CMD_TIMEOUT_MS,
+            UsesDma ? SDHCI_INT_XFER_COMPLETE : SDHCI_INT_CMD_COMPLETE,
+            UsesDma ? (SDHCI_INT_CMD_ERROR_MASK | SDHCI_INT_DATA_ERROR_MASK) :
+                      SDHCI_INT_CMD_ERROR_MASK,
+            UsesDma ? SD_DATA_TIMEOUT_MS : SD_CMD_TIMEOUT_MS,
             &CmdBits);
+
+        if (!NT_SUCCESS(WaitStatus) && SdBusTransferPathUsesAdma2(TransferPath) &&
+            (WaitStatus == STATUS_IO_TIMEOUT || (CmdBits & SDHCI_INT_ADMA)))
+        {
+            DPRINT1("SdBusSendSdhciCommand: CMD%u ADMA2 error status 0x%02x\n",
+                    CmdDesc->Cmd,
+                    SdBusReadReg8(FdoExtension, SDHCI_ADMA_ERROR_STATUS));
+        }
 
         if (WaitStatus == STATUS_IO_DEVICE_ERROR)
         {
@@ -1498,7 +1568,7 @@ SdBusSendSdhciCommand(
 
         if (WaitStatus == STATUS_IO_TIMEOUT)
         {
-            DPRINT1("SdBusSendSdhciCommand: CMD%u command completion timed out\n",
+            DPRINT1("SdBusSendSdhciCommand: CMD%u completion timed out\n",
                     CmdDesc->Cmd);
             (void)SdBusResetHost(FdoExtension,
                                  HasData ? (SDHCI_RESET_CMD | SDHCI_RESET_DATA) :
@@ -1539,81 +1609,11 @@ SdBusSendSdhciCommand(
     }
 
     /* Step 8: Handle data transfer */
-    if (HasData && SdBusTransferPathUsesAdma2(TransferPath))
+    if (SdBusTransferPathUsesDma(TransferPath))
     {
-        /*
-         * ADMA2 path: controller scatter-gathers directly to/from caller pages.
-         * No bounce buffer copy needed. Wait for XFER_COMPLETE or a data error.
-         */
-        ULONG DmaBits;
-        NTSTATUS WaitStatus = SdBusWaitForInterrupt(
-            FdoExtension,
-            SDHCI_INT_XFER_COMPLETE,
-            SDHCI_INT_DATA_ERROR_MASK,
-            SD_DATA_TIMEOUT_MS,
-            &DmaBits);
-
-        if (WaitStatus == STATUS_IO_DEVICE_ERROR)
-        {
-            if (DmaBits & SDHCI_INT_ADMA)
-            {
-                UCHAR AdmaErr = SdBusReadReg8(FdoExtension,
-                                               SDHCI_ADMA_ERROR_STATUS);
-                DPRINT1("SdBusSendSdhciCommand: ADMA2 error status 0x%02x\n",
-                        AdmaErr);
-            }
-            (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
-            Status = SdBusInterruptErrorToStatus(DmaBits);
-            goto Cleanup;
-        }
-
-        if (WaitStatus == STATUS_IO_TIMEOUT)
-        {
-            UCHAR AdmaErr = SdBusReadReg8(FdoExtension,
-                                           SDHCI_ADMA_ERROR_STATUS);
-            DPRINT1("SdBusSendSdhciCommand: ADMA2 transfer timed out, "
-                    "error status 0x%02x\n", AdmaErr);
-            (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
-            Status = STATUS_IO_TIMEOUT;
-            goto Cleanup;
-        }
-
-        if (TransferPath == SdTransferPathAdma2Bounce && IsRead)
-        {
-            RtlCopyMemory(DataBuffer, FdoExtension->DmaBuffer, DataLength);
-        }
-    }
-    else if (HasData && TransferPath == SdTransferPathSdma)
-    {
-        /*
-         * SDMA path: controller transfers data between card and bounce buffer.
-         * DMA boundary interrupts are handled entirely in the ISR.
-         * Wait here for XFER_COMPLETE or a data error.
-         */
-        ULONG DmaBits;
-        NTSTATUS WaitStatus = SdBusWaitForInterrupt(
-            FdoExtension,
-            SDHCI_INT_XFER_COMPLETE,
-            SDHCI_INT_DATA_ERROR_MASK,
-            SD_DATA_TIMEOUT_MS,
-            &DmaBits);
-
-        if (WaitStatus == STATUS_IO_DEVICE_ERROR)
-        {
-            (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
-            Status = SdBusInterruptErrorToStatus(DmaBits);
-            goto Cleanup;
-        }
-
-        if (WaitStatus == STATUS_IO_TIMEOUT)
-        {
-            (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
-            Status = STATUS_IO_TIMEOUT;
-            goto Cleanup;
-        }
-
-        /* For reads, copy from bounce buffer to caller's MDL buffer */
-        if (IsRead)
+        /* The transfer has ended. DMA boundary interrupts of SDMA are handled
+         * entirely in the ISR. */
+        if (IsRead && SdBusTransferPathUsesBounce(TransferPath))
         {
             RtlCopyMemory(DataBuffer, FdoExtension->DmaBuffer, DataLength);
         }
@@ -3581,6 +3581,112 @@ SdBusHandleRequest(
 }
 
 
+/* IoCsqRemoveNextIrp takes the next request only if it is a direct transfer */
+#define SDBUS_PEEK_DIRECT ((PVOID)1)
+
+/* After this many direct transfers in a row the worker looks after everything else */
+#define SDBUS_DIRECT_LIMIT 32
+
+/* How long the worker relies on interrupts before it looks at the controller itself */
+#define SDBUS_DIRECT_POLL_MS 100
+
+/**
+ * @brief Tell whether a request can run without the worker thread.
+ *
+ * These are the plain reads and writes of a memory card through ADMA2, on a
+ * controller whose interrupts are known to arrive. Called at up to DISPATCH_LEVEL.
+ */
+static BOOLEAN
+SdBusIsDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    PPDO_EXTENSION PdoExtension = (PPDO_EXTENSION)IoStack->DeviceObject->DeviceExtension;
+    PSDBUS_REQUEST_PACKET Packet = (PSDBUS_REQUEST_PACKET)IoStack->Parameters.Others.Argument1;
+    PSDCMD_DESCRIPTOR CmdDesc;
+    ULONG Length;
+    BOOLEAN IsWrite;
+    BOOLEAN IsMultiple;
+
+    if (FdoExtension->HostType != SdBusHostSdhci ||
+        FdoExtension->UseMiniportDispatch ||
+        !FdoExtension->UseAdma2 ||
+        FdoExtension->Adma2TableFromAdapter ||
+        !SdBusTransferInterruptsArrive(FdoExtension) ||
+        InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) != SdBusPowerGateOpen)
+    {
+        return FALSE;
+    }
+
+    if (Packet == NULL || Packet->RequestFunction != SDRF_DEVICE_COMMAND ||
+        Packet->Reserved != 0 || Packet->Flags != 0 ||
+        !PdoExtension->Present || PdoExtension->FunctionNumber != 0)
+    {
+        return FALSE;
+    }
+
+    switch (PdoExtension->CardType)
+    {
+        case SdCardTypeSdV1:
+        case SdCardTypeSdV2:
+        case SdCardTypeSdhc:
+        case SdCardTypeSdxc:
+            break;
+
+        case SdCardTypeMmc:
+        case SdCardTypeEmmc:
+            /* The worker selects the user partition first */
+            if (!FdoExtension->EmmcPartitionConfigValid ||
+                (FdoExtension->EmmcPartitionConfig & EMMC_PARTITION_ACCESS_MASK) != EMMC_PARTITION_USER)
+            {
+                return FALSE;
+            }
+            break;
+
+        default:
+            return FALSE;
+    }
+
+    CmdDesc = &Packet->Parameters.DeviceCommand.CmdDesc;
+    switch (CmdDesc->Cmd)
+    {
+        case SDCMD_READ_SINGLE_BLOCK:
+            IsWrite = FALSE;
+            IsMultiple = FALSE;
+            break;
+
+        case SDCMD_READ_MULTIPLE_BLOCK:
+            IsWrite = FALSE;
+            IsMultiple = TRUE;
+            break;
+
+        case SDCMD_WRITE_BLOCK:
+            IsWrite = TRUE;
+            IsMultiple = FALSE;
+            break;
+
+        case SDCMD_WRITE_MULTIPLE_BLOCK:
+            IsWrite = TRUE;
+            IsMultiple = TRUE;
+            break;
+
+        default:
+            return FALSE;
+    }
+
+    Length = Packet->Parameters.DeviceCommand.Length;
+    return CmdDesc->CmdClass == SDCC_STANDARD &&
+           CmdDesc->ResponseType == SDRT_1 &&
+           CmdDesc->TransferDirection == (IsWrite ? SDTD_WRITE : SDTD_READ) &&
+           CmdDesc->TransferType == (IsMultiple ? SDTT_MULTI_BLOCK : SDTT_SINGLE_BLOCK) &&
+           Packet->Parameters.DeviceCommand.Mdl != NULL &&
+           MmGetMdlByteCount(Packet->Parameters.DeviceCommand.Mdl) >= Length &&
+           Length != 0 &&
+           Length % SD_DEFAULT_BLOCK_SIZE == 0 &&
+           Length / SD_DEFAULT_BLOCK_SIZE <= (IsMultiple ? 0xFFFF : 1);
+}
+
 static __inline PFDO_EXTENSION
 SdBusCsqGetFdo(
     _In_ PIO_CSQ Csq)
@@ -3704,8 +3810,6 @@ SdBusCsqPeekNextIrp(
     PFDO_EXTENSION FdoExtension = SdBusCsqGetFdo(Csq);
     PLIST_ENTRY Entry;
 
-    UNREFERENCED_PARAMETER(PeekContext);
-
     if (Irp == NULL)
     {
         Entry = FdoExtension->RequestQueue.Flink;
@@ -3720,7 +3824,15 @@ SdBusCsqPeekNextIrp(
         return NULL;
     }
 
-    return CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+    Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+
+    /* Requests keep their order: one that is not a direct transfer holds back those behind it */
+    if (PeekContext == SDBUS_PEEK_DIRECT && !SdBusIsDirectTransfer(FdoExtension, Irp))
+    {
+        return NULL;
+    }
+
+    return Irp;
 }
 
 static VOID
@@ -3774,6 +3886,384 @@ SdBusCsqCompleteCanceledIrp(
 }
 
 static VOID
+SdBusCompleteRequestIrp(
+    _In_ PIRP Irp)
+{
+    PPDO_EXTENSION PdoExtension =
+        (PPDO_EXTENSION)IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension;
+
+    IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
+    /* The caller completes its outer disk/network IRP with the
+       appropriate boost. The private bus request must not boost it a
+       second time. */
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+/**
+ * @brief Start a direct transfer. DirectLock is held.
+ *
+ * @return STATUS_PENDING, or STATUS_RETRY if the controller was not given the
+ *         command and the worker has to run the request the long way.
+ */
+static NTSTATUS
+SdBusStartDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PIRP Irp)
+{
+    PSDBUS_REQUEST_PACKET Packet =
+        (PSDBUS_REQUEST_PACKET)IoGetCurrentIrpStackLocation(Irp)->Parameters.Others.Argument1;
+    PSDCMD_DESCRIPTOR CmdDesc = &Packet->Parameters.DeviceCommand.CmdDesc;
+    PMDL Mdl = Packet->Parameters.DeviceCommand.Mdl;
+    ULONG Length = Packet->Parameters.DeviceCommand.Length;
+    USHORT CommandFlags;
+    ULONG Spin;
+
+    Packet->Information = 0;
+    Packet->ResponseLength = 0;
+    RtlZeroMemory(Packet->ResponseData.AsUCHAR, sizeof(Packet->ResponseData.AsUCHAR));
+
+    FdoExtension->DirectIrp = Irp;
+    FdoExtension->DirectChecking = FALSE;
+    FdoExtension->DirectStatus = STATUS_RETRY;
+
+    /* The command before this one leaves the controller within a few clock cycles */
+    for (Spin = 0;
+         SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) & (SDHCI_PS_CMD_INHIBIT | SDHCI_PS_DATA_INHIBIT);
+         Spin++)
+    {
+        if (Spin == 10)
+        {
+            return STATUS_RETRY;
+        }
+        KeStallExecutionProcessor(2);
+    }
+
+    (void)SdBusCaptureInterruptStatus(FdoExtension, SDBUS_TRANSFER_INTERRUPTS);
+    InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
+
+    if (SdBusBuildAdma2Table(FdoExtension, Mdl, Length, NULL) == 0)
+    {
+        return STATUS_RETRY;
+    }
+
+    KeFlushIoBuffers(Mdl, CmdDesc->TransferDirection == SDTD_READ, TRUE);
+    KeMemoryBarrier();
+    SdBusSetQuietSignals(FdoExtension, TRUE);
+
+    SdBusSelectAdma2(FdoExtension);
+    SdBusWriteReg32(FdoExtension, SDHCI_BLOCK_SIZE,
+                    ((Length / SD_DEFAULT_BLOCK_SIZE) << 16) | SD_DEFAULT_BLOCK_SIZE);
+    SdBusWriteReg32(FdoExtension, SDHCI_ARGUMENT, Packet->Parameters.DeviceCommand.Argument);
+
+    FdoExtension->DirectStatus = STATUS_PENDING;
+    FdoExtension->DirectCount++;
+    FdoExtension->DirectDeadline = KeQueryInterruptTime() + SD_DATA_TIMEOUT_MS * 10000ULL;
+
+    CommandFlags = SdBusResponseTypeToFlags(CmdDesc->ResponseType) | SDHCI_CMD_DATA_PRESENT;
+    SdBusWriteReg32(FdoExtension, SDHCI_TRANSFER_MODE,
+                    ((ULONG)SDHCI_MAKE_CMD(CmdDesc->Cmd, CommandFlags) << 16) |
+                    SdBusBuildTransferMode(CmdDesc, Length, TRUE));
+    return STATUS_PENDING;
+}
+
+/* Record the success of DirectIrp */
+static VOID
+SdBusSucceedDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PIRP Irp = FdoExtension->DirectIrp;
+    PSDBUS_REQUEST_PACKET Packet =
+        (PSDBUS_REQUEST_PACKET)IoGetCurrentIrpStackLocation(Irp)->Parameters.Others.Argument1;
+
+    Packet->ResponseData.AsULONG[0] = FdoExtension->DirectResponse;
+    Packet->ResponseLength = SdBusResponseLengthFromType(Packet->Parameters.DeviceCommand.CmdDesc.ResponseType);
+    Packet->Information = Packet->Parameters.DeviceCommand.Length;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = Packet->Information;
+}
+
+/**
+ * @brief See whether the direct transfer under way has ended. DirectLock is held.
+ *
+ * @return STATUS_PENDING if it has not, STATUS_SUCCESS, or an error the worker
+ *         has to deal with. With DirectChecking set, STATUS_IO_TIMEOUT means
+ *         that the card has not answered yet whether it stored the data.
+ */
+static NTSTATUS
+SdBusFinishDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(FdoExtension->DirectIrp);
+    PPDO_EXTENSION PdoExtension = (PPDO_EXTENSION)IoStack->DeviceObject->DeviceExtension;
+    PSDBUS_REQUEST_PACKET Packet = (PSDBUS_REQUEST_PACKET)IoStack->Parameters.Others.Argument1;
+    ULONG Bits;
+    ULONG Spin;
+    NTSTATUS Status;
+
+    Bits = SdBusCaptureInterruptStatus(FdoExtension,
+                                       SDHCI_INT_XFER_COMPLETE | SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK);
+    if (Bits & (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK))
+    {
+        return SdBusInterruptErrorToStatus(Bits);
+    }
+    if (!(Bits & SDHCI_INT_XFER_COMPLETE))
+    {
+        return KeQueryInterruptTime() >= FdoExtension->DirectDeadline ?
+               STATUS_IO_TIMEOUT : STATUS_PENDING;
+    }
+
+    FdoExtension->DirectResponse = SdBusReadReg32(FdoExtension, SDHCI_RESPONSE0);
+    Status = SdBusR1Status(FdoExtension->DirectResponse);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    if (Packet->Parameters.DeviceCommand.CmdDesc.TransferDirection == SDTD_READ)
+    {
+        /* See SdBusSendSdhciCommand about the second invalidate */
+        KeFlushIoBuffers(Packet->Parameters.DeviceCommand.Mdl, TRUE, TRUE);
+        return STATUS_SUCCESS;
+    }
+
+    /*
+     * Ask the card whether it stored the data, as SdBusCheckWriteStatus does.
+     * The answer takes a few microseconds, less than an interrupt for it.
+     */
+    FdoExtension->DirectChecking = TRUE;
+    (void)SdBusCaptureInterruptStatus(FdoExtension, SDHCI_INT_CMD_COMPLETE);
+    SdBusWriteReg32(FdoExtension, SDHCI_ARGUMENT, PdoExtension->RelativeAddress << 16);
+    SdBusWriteReg16(FdoExtension, SDHCI_COMMAND,
+                    SDHCI_MAKE_CMD(SDCMD_SEND_STATUS,
+                                   SDHCI_CMD_RESP_48 | SDHCI_CMD_CRC_CHECK | SDHCI_CMD_INDEX_CHECK));
+    for (Spin = 0; Spin < 25; Spin++)
+    {
+        Bits = SdBusCaptureInterruptStatus(FdoExtension,
+                                           SDHCI_INT_CMD_COMPLETE | SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK);
+        if (Bits & (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK))
+        {
+            return SdBusInterruptErrorToStatus(Bits);
+        }
+        if (Bits & SDHCI_INT_CMD_COMPLETE)
+        {
+            return SdBusR1Status(SdBusReadReg32(FdoExtension, SDHCI_RESPONSE0));
+        }
+        KeStallExecutionProcessor(2);
+    }
+
+    return STATUS_IO_TIMEOUT;
+}
+
+/* Start the next queued request if it is a direct transfer and nothing else
+ * waits for the controller. DirectLock is held. */
+static NTSTATUS
+SdBusStartNextDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PIRP Irp;
+
+    FdoExtension->DirectIrp = NULL;
+    if (FdoExtension->DirectCount >= SDBUS_DIRECT_LIMIT ||
+        FdoExtension->DevicePowerIrp != NULL ||
+        FdoExtension->SystemPowerIrp != NULL ||
+        InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0)
+    {
+        return STATUS_NO_MORE_ENTRIES;
+    }
+
+    Irp = IoCsqRemoveNextIrp(&FdoExtension->RequestCsq, SDBUS_PEEK_DIRECT);
+    if (Irp == NULL)
+    {
+        return STATUS_NO_MORE_ENTRIES;
+    }
+
+    return SdBusStartDirectTransfer(FdoExtension, Irp);
+}
+
+/**
+ * @brief Complete the direct transfer that has ended and start the next one.
+ *
+ * Called by the command DPC, and by the worker in case an interrupt got lost.
+ *
+ * @return FALSE if no direct transfers are under way.
+ */
+BOOLEAN
+SdBusAdvanceDirectTransfers(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PIRP Finished;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    KeAcquireSpinLock(&FdoExtension->DirectLock, &OldIrql);
+    if (!FdoExtension->DirectActive)
+    {
+        KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+        return FALSE;
+    }
+
+    /* Another processor completes the last one and then looks for more */
+    if (FdoExtension->DirectIrp == NULL)
+    {
+        KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+        return TRUE;
+    }
+
+    Status = SdBusFinishDirectTransfer(FdoExtension);
+    if (Status == STATUS_SUCCESS)
+    {
+        SdBusSucceedDirectTransfer(FdoExtension);
+        Finished = FdoExtension->DirectIrp;
+
+        /* Keep the card busy while the finished request is completed */
+        Status = SdBusStartNextDirectTransfer(FdoExtension);
+        KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+        SdBusCompleteRequestIrp(Finished);
+        if (Status == STATUS_PENDING)
+        {
+            return TRUE;
+        }
+
+        KeAcquireSpinLock(&FdoExtension->DirectLock, &OldIrql);
+        if (Status == STATUS_NO_MORE_ENTRIES)
+        {
+            /* Whoever waited for that request may have sent another one */
+            Status = SdBusStartNextDirectTransfer(FdoExtension);
+        }
+    }
+
+    if (Status == STATUS_PENDING)
+    {
+        KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+        return TRUE;
+    }
+
+    /* The worker takes over, with DirectIrp if there is one. Once it runs, the
+     * device can go away: do not touch the extension after the event. */
+    FdoExtension->DirectStatus = Status;
+    FdoExtension->DirectActive = FALSE;
+    KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+    KeSetEvent(&FdoExtension->DirectDone, IO_NO_INCREMENT, FALSE);
+    return TRUE;
+}
+
+/* Finish, in the worker, the request that ended the direct transfers */
+static NTSTATUS
+SdBusResolveDirectTransfer(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PPDO_EXTENSION PdoExtension,
+    _Inout_ PSDBUS_REQUEST_PACKET Packet)
+{
+    NTSTATUS Status = FdoExtension->DirectStatus;
+    ULONG Bits;
+
+    if (Status == STATUS_RETRY)
+    {
+        return SdBusHandleDeviceCommand(PdoExtension, Packet);
+    }
+
+    if (FdoExtension->DirectChecking)
+    {
+        if (Status == STATUS_IO_TIMEOUT)
+        {
+            /* Do not ask again: the answer also clears the errors in the card */
+            Status = SdBusWaitForInterrupt(FdoExtension,
+                                           SDHCI_INT_CMD_COMPLETE,
+                                           SDHCI_INT_CMD_ERROR_MASK,
+                                           SD_CMD_TIMEOUT_MS,
+                                           &Bits);
+            if (Status == STATUS_IO_DEVICE_ERROR)
+            {
+                Status = SdBusInterruptErrorToStatus(Bits);
+            }
+            else if (NT_SUCCESS(Status))
+            {
+                Status = SdBusR1Status(SdBusReadReg32(FdoExtension, SDHCI_RESPONSE0));
+            }
+            if (NT_SUCCESS(Status))
+            {
+                SdBusSucceedDirectTransfer(FdoExtension);
+                return STATUS_SUCCESS;
+            }
+        }
+    }
+
+    DPRINT1("SdBusResolveDirectTransfer: CMD%u %s failed (0x%08lx)\n",
+            Packet->Parameters.DeviceCommand.CmdDesc.Cmd,
+            FdoExtension->DirectChecking ? "write check" : "transfer",
+            Status);
+    (void)SdBusResetHost(FdoExtension, SDHCI_RESET_CMD | SDHCI_RESET_DATA);
+    SdBusRecoverDataState(FdoExtension, PdoExtension);
+
+    if (!FdoExtension->DirectChecking && SdBusIsRetryableError(Status))
+    {
+        return SdBusHandleDeviceCommand(PdoExtension, Packet);
+    }
+    return Status;
+}
+
+/**
+ * @brief Run a direct transfer and those queued behind it.
+ *
+ * The worker keeps the controller to itself, asleep, while the command DPC
+ * goes from one transfer to the next.
+ */
+static VOID
+SdBusRunDirectTransfers(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PIRP Irp)
+{
+    LARGE_INTEGER Timeout;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    ExAcquireFastMutex(&FdoExtension->CommandMutex);
+    SdBusSetActivityLed(FdoExtension, TRUE);
+    KeClearEvent(&FdoExtension->DirectDone);
+
+    KeAcquireSpinLock(&FdoExtension->DirectLock, &OldIrql);
+    FdoExtension->DirectCount = 0;
+    Status = SdBusStartDirectTransfer(FdoExtension, Irp);
+    FdoExtension->DirectActive = (Status == STATUS_PENDING);
+    KeReleaseSpinLock(&FdoExtension->DirectLock, OldIrql);
+
+    if (Status == STATUS_PENDING)
+    {
+        Timeout.QuadPart = -(LONGLONG)SDBUS_DIRECT_POLL_MS * 10000;
+        while (KeWaitForSingleObject(&FdoExtension->DirectDone,
+                                     Executive,
+                                     KernelMode,
+                                     FALSE,
+                                     &Timeout) == STATUS_TIMEOUT)
+        {
+            (void)SdBusAdvanceDirectTransfers(FdoExtension);
+        }
+    }
+
+    SdBusSetActivityLed(FdoExtension, FALSE);
+
+    Irp = FdoExtension->DirectIrp;
+    if (Irp != NULL)
+    {
+        PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+        PSDBUS_REQUEST_PACKET Packet = (PSDBUS_REQUEST_PACKET)IoStack->Parameters.Others.Argument1;
+
+        Irp->IoStatus.Status = SdBusResolveDirectTransfer(
+            FdoExtension,
+            (PPDO_EXTENSION)IoStack->DeviceObject->DeviceExtension,
+            Packet);
+        Irp->IoStatus.Information = Packet->Information;
+        FdoExtension->DirectIrp = NULL;
+    }
+    ExReleaseFastMutex(&FdoExtension->CommandMutex);
+
+    if (Irp != NULL)
+    {
+        SdBusCompleteRequestIrp(Irp);
+    }
+}
+
+static VOID
 NTAPI
 SdBusRequestWorker(
     _In_ PVOID Context)
@@ -3786,6 +4276,16 @@ SdBusRequestWorker(
     PPDO_EXTENSION PdoExtension;
     PSDBUS_REQUEST_PACKET RequestPacket;
     NTSTATUS Status;
+
+    /*
+     * Every read and write of the disk passes through this thread, and it only
+     * starts transfers and sleeps: run it before the threads that wait for
+     * them. Copying the data by hand would keep everything else from running.
+     */
+    if (FdoExtension->UseAdma2 || FdoExtension->UseSdma)
+    {
+        KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    }
 
     for (;;)
     {
@@ -3840,6 +4340,16 @@ SdBusRequestWorker(
             RequestPacket = (PSDBUS_REQUEST_PACKET)
                 IoStack->Parameters.Others.Argument1;
 
+            if (SdBusIsDirectTransfer(FdoExtension, Irp))
+            {
+                SdBusRunDirectTransfers(FdoExtension, Irp);
+                if (InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0))
+                {
+                    break;
+                }
+                continue;
+            }
+
             if (PowerGate == SdBusPowerGateFailed)
             {
                 Irp->IoStatus.Status = STATUS_DEVICE_NOT_READY;
@@ -3881,11 +4391,7 @@ SdBusRequestWorker(
                 Irp->IoStatus.Status = Status;
             }
 
-            IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
-            /* The caller completes its outer disk/network IRP with the
-               appropriate boost. The private bus request must not boost it a
-               second time. */
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            SdBusCompleteRequestIrp(Irp);
 
             /* Finish the request that had already started, but leave every
              * remaining queued IRP for teardown to cancel deterministically. */
@@ -3922,6 +4428,12 @@ SdBusInitializeRequestQueue(
     KeInitializeEvent(&FdoExtension->RequestArrived,
                       SynchronizationEvent,
                       FALSE);
+    KeInitializeSpinLock(&FdoExtension->DirectLock);
+    KeInitializeEvent(&FdoExtension->DirectDone,
+                      SynchronizationEvent,
+                      FALSE);
+    FdoExtension->DirectActive = FALSE;
+    FdoExtension->DirectIrp = NULL;
     FdoExtension->OutstandingRequestCount = 0;
     FdoExtension->WorkerShutdown = 0;
 

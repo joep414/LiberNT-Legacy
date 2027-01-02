@@ -90,6 +90,10 @@ SdBusInterruptService(
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS, CmdDataBits);
         InterlockedOr(&FdoExtension->CommandInterruptStatus, (LONG)CmdDataBits);
+        if (CmdDataBits & SDHCI_INT_XFER_COMPLETE)
+        {
+            FdoExtension->TransferInterruptSeen = TRUE;
+        }
         KeInsertQueueDpc(&FdoExtension->CommandDpc, NULL, NULL);
     }
 
@@ -484,8 +488,9 @@ SdBusCardDetectWorker(
 /**
  * @brief Command/data completion DPC.
  *
- * Runs at DISPATCH_LEVEL after the ISR queues it. Signals CommandEvent
- * to wake the thread waiting in SdBusWaitForInterrupt.
+ * Runs at DISPATCH_LEVEL after the ISR queues it. Completes a direct transfer
+ * and starts the next one, or signals CommandEvent to wake the thread waiting
+ * in SdBusWaitForInterrupt.
  */
 VOID
 NTAPI
@@ -503,7 +508,10 @@ SdBusCommandCompletionDpc(
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    KeSetEvent(&FdoExtension->CommandEvent, IO_DISK_INCREMENT, FALSE);
+    if (!SdBusAdvanceDirectTransfers(FdoExtension))
+    {
+        KeSetEvent(&FdoExtension->CommandEvent, IO_DISK_INCREMENT, FALSE);
+    }
 }
 
 /**
