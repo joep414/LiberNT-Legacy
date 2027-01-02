@@ -71,19 +71,22 @@ NTAPI
 MiBalanceSetManager(
     _In_ PVOID Context)
 {
-    LARGE_INTEGER Period;
+    LARGE_INTEGER Period, Pause;
+    ULONG64 Before;
     ULONG Idle = 0;
 
     UNREFERENCED_PARAMETER(Context);
 
     InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -10 * 1000 * 1000;
+    Pause.QuadPart = -50 * 10 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
     for (;;)
     {
         KeWaitForSingleObject(&MiBalanceEvent, WrFreePage, KernelMode, FALSE, &Period);
 
+        Before = MiPfnAvailablePages(&MiSystem.Pfn);
         if (MiBalanceMemory(&MiSystem, &MiProcessManager) != 0)
         {
             KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
@@ -102,6 +105,10 @@ MiBalanceSetManager(
             KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
         MiUpdateMemoryNotification(MmAvailablePages);
         MmQuerySystemCommitCharge(NULL);
+
+        /* A pass that gained nothing must not keep the processes from running that could free memory */
+        if (MmAvailablePages < MiProcessManager.AvailableLow && MmAvailablePages <= Before)
+            KeDelayExecutionThread(KernelMode, FALSE, &Pause);
     }
 }
 
