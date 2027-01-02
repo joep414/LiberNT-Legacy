@@ -202,7 +202,7 @@ HRESULT WINAPI ThemeDrawCaptionText(PDRAW_CONTEXT pcontext, RECT* pRect, int iPa
     COLORREF oldTextColor;
     RECT rcText;
     int align = CA_LEFT;
-    int drawStyles = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+    int drawStyles = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
 
     WCHAR buffer[50];
     WCHAR *pszText = buffer;
