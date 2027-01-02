@@ -12,6 +12,32 @@
 #define NDEBUG
 #include <debug.h>
 
+/* PRIVATE DEFINITIONS ********************************************************/
+
+struct _SFFDISK_TRANSFER;
+
+/* One SD command of a read or write, at most SFFDISK_MAX_TRANSFER_SIZE long */
+typedef struct _SFFDISK_CHUNK
+{
+    struct _SFFDISK_TRANSFER *Transfer;
+    SDBUS_REQUEST_PACKET Packet;
+    PIRP Irp;
+    PMDL PartialMdl;
+    ULONG Offset;
+    NTSTATUS Status;
+    BOOLEAN Completed;
+} SFFDISK_CHUNK, *PSFFDISK_CHUNK;
+
+/* A read or write under way in the bus driver */
+typedef struct _SFFDISK_TRANSFER
+{
+    PSFFDISK_DEVICE_EXTENSION DeviceExtension;
+    PIRP Irp;
+    volatile LONG Pending;  /* Chunks under way, and one for SffdiskReadWrite while it submits them */
+    ULONG ChunkCount;
+    SFFDISK_CHUNK Chunks[ANYSIZE_ARRAY];
+} SFFDISK_TRANSFER, *PSFFDISK_TRANSFER;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -49,23 +75,23 @@ SffdiskMapBusStatus(
 }
 
 /**
- * @brief Perform a single read or write transfer to the SD/eMMC card.
+ * @brief Describe a single read or write transfer to the SD/eMMC card.
  *
- * Submits the appropriate SD command (CMD17/CMD18 for reads, CMD24/CMD25
- * for writes) via the SD bus interface.
+ * Selects the appropriate SD command: CMD17/CMD18 for reads, CMD24/CMD25
+ * for writes.
  *
+ * @param[out] Packet          The request packet to fill in.
  * @param[in] DeviceExtension  Pointer to the sffdisk device extension.
  * @param[in] StartSector      First sector to read or write.
  * @param[in] SectorCount      Number of sectors to transfer.
  * @param[in] Mdl              MDL describing the data buffer.
  * @param[in] TransferLength   Total bytes to transfer.
  * @param[in] IsWrite          TRUE for a write operation, FALSE for a read.
- *
- * @return NTSTATUS from the bus driver.
  */
 static
-NTSTATUS
-SffdiskPerformTransfer(
+VOID
+SffdiskBuildTransferPacket(
+    _Out_ PSDBUS_REQUEST_PACKET Packet,
     _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
     _In_ ULONGLONG StartSector,
     _In_ ULONG SectorCount,
@@ -73,10 +99,9 @@ SffdiskPerformTransfer(
     _In_ ULONG TransferLength,
     _In_ BOOLEAN IsWrite)
 {
-    SDBUS_REQUEST_PACKET Srb;
     ULONG Argument;
 
-    SD_INIT_REQUEST_PACKET(&Srb, SDRF_DEVICE_COMMAND);
+    SD_INIT_REQUEST_PACKET(Packet, SDRF_DEVICE_COMMAND);
 
     /*
      * Set up the command descriptor based on transfer direction and block count.
@@ -93,33 +118,33 @@ SffdiskPerformTransfer(
     {
         if (SectorCount == 1)
         {
-            Srb.Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_WRITE_BLOCK;
-            Srb.Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_SINGLE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_WRITE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_SINGLE_BLOCK;
         }
         else
         {
-            Srb.Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_WRITE_MULTIPLE_BLOCK;
-            Srb.Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_MULTI_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_WRITE_MULTIPLE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_MULTI_BLOCK;
         }
-        Srb.Parameters.DeviceCommand.CmdDesc.TransferDirection = SDTD_WRITE;
+        Packet->Parameters.DeviceCommand.CmdDesc.TransferDirection = SDTD_WRITE;
     }
     else
     {
         if (SectorCount == 1)
         {
-            Srb.Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_READ_SINGLE_BLOCK;
-            Srb.Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_SINGLE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_READ_SINGLE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_SINGLE_BLOCK;
         }
         else
         {
-            Srb.Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_READ_MULTIPLE_BLOCK;
-            Srb.Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_MULTI_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.Cmd = SDCMD_READ_MULTIPLE_BLOCK;
+            Packet->Parameters.DeviceCommand.CmdDesc.TransferType = SDTT_MULTI_BLOCK;
         }
-        Srb.Parameters.DeviceCommand.CmdDesc.TransferDirection = SDTD_READ;
+        Packet->Parameters.DeviceCommand.CmdDesc.TransferDirection = SDTD_READ;
     }
 
-    Srb.Parameters.DeviceCommand.CmdDesc.CmdClass = SDCC_STANDARD;
-    Srb.Parameters.DeviceCommand.CmdDesc.ResponseType = SDRT_1;
+    Packet->Parameters.DeviceCommand.CmdDesc.CmdClass = SDCC_STANDARD;
+    Packet->Parameters.DeviceCommand.CmdDesc.ResponseType = SDRT_1;
 
     /*
      * Address argument:
@@ -135,35 +160,115 @@ SffdiskPerformTransfer(
         Argument = (ULONG)(StartSector * DeviceExtension->BytesPerSector);
     }
 
-    Srb.Parameters.DeviceCommand.Argument = Argument;
-    Srb.Parameters.DeviceCommand.Mdl = Mdl;
-    Srb.Parameters.DeviceCommand.Length = TransferLength;
+    Packet->Parameters.DeviceCommand.Argument = Argument;
+    Packet->Parameters.DeviceCommand.Mdl = Mdl;
+    Packet->Parameters.DeviceCommand.Length = TransferLength;
+}
 
-    return SffdiskMapBusStatus(
-        SdBusSubmitRequest(DeviceExtension->BusInterface.Context, &Srb));
+/**
+ * @brief Drop a reference to a transfer, and end its IRP with the last one.
+ *
+ * The chunks can end in any order. The first one in the transfer that failed
+ * tells how many bytes are valid, and why there are no more.
+ */
+static
+VOID
+SffdiskDereferenceTransfer(
+    _In_ PSFFDISK_TRANSFER Transfer)
+{
+    PSFFDISK_DEVICE_EXTENSION DeviceExtension = Transfer->DeviceExtension;
+    PIRP Irp = Transfer->Irp;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG BytesDone;
+    ULONG Index;
+
+    if (InterlockedDecrement(&Transfer->Pending) != 0)
+    {
+        return;
+    }
+
+    BytesDone = IoGetCurrentIrpStackLocation(Irp)->Parameters.Read.Length;
+    for (Index = 0; Index < Transfer->ChunkCount; Index++)
+    {
+        if (!NT_SUCCESS(Transfer->Chunks[Index].Status))
+        {
+            Status = Transfer->Chunks[Index].Status;
+            BytesDone = Transfer->Chunks[Index].Offset;
+            DPRINT1("SffdiskReadWrite: Transfer failed after %lu bytes (0x%08lx)\n",
+                    BytesDone, Status);
+            break;
+        }
+    }
+    ExFreePoolWithTag(Transfer, TAG_SFFDISK);
+
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = BytesDone;
+    SffdiskReleaseBusRequest(DeviceExtension);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    IoCompleteRequest(Irp, (NT_SUCCESS(Status) ? IO_DISK_INCREMENT : IO_NO_INCREMENT));
+}
+
+static
+VOID
+SffdiskFinishChunk(
+    _In_ PSFFDISK_CHUNK Chunk,
+    _In_ NTSTATUS Status)
+{
+    Chunk->Status = Status;
+    Chunk->Completed = TRUE;
+
+    if (Chunk->PartialMdl != NULL)
+    {
+        IoFreeMdl(Chunk->PartialMdl);
+    }
+    if (Chunk->Irp != NULL)
+    {
+        IoFreeIrp(Chunk->Irp);
+    }
+
+    SffdiskDereferenceTransfer(Chunk->Transfer);
 }
 
 static
 NTSTATUS
-SffdiskTransferWindow(
-    _In_ PSFFDISK_DEVICE_EXTENSION DeviceExtension,
-    _In_ PMDL MasterMdl,
-    _In_ PVOID MasterVa,
-    _In_ ULONG MasterLength,
-    _In_ ULONG WindowOffset,
-    _In_ ULONG WindowLength,
+NTAPI
+SffdiskChunkCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    /* This frees the IRP, which is the chunk's own */
+    SffdiskFinishChunk((PSFFDISK_CHUNK)Context,
+                       SffdiskMapBusStatus(Irp->IoStatus.Status));
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/**
+ * @brief Hand one chunk of a transfer to the bus driver, without waiting for it.
+ *
+ * The chunk always ends in SffdiskFinishChunk. The caller holds a reference to
+ * the transfer.
+ *
+ * @return FALSE if the chunk has already failed.
+ */
+static
+BOOLEAN
+SffdiskSubmitChunk(
+    _In_ PSFFDISK_CHUNK Chunk,
     _In_ ULONGLONG StartSector,
-    _In_ ULONG SectorCount,
+    _In_ ULONG Length,
     _In_ BOOLEAN IsWrite)
 {
-    PMDL TransferMdl;
-    PMDL PartialMdl;
+    PSFFDISK_TRANSFER Transfer = Chunk->Transfer;
+    PSFFDISK_DEVICE_EXTENSION DeviceExtension = Transfer->DeviceExtension;
+    PMDL Mdl = Transfer->Irp->MdlAddress;
     NTSTATUS Status;
 
-    TransferMdl = MasterMdl;
-    PartialMdl = NULL;
+    InterlockedIncrement(&Transfer->Pending);
 
-    if (WindowOffset != 0 || WindowLength != MasterLength)
+    if (Transfer->ChunkCount != 1)
     {
         /*
          * An MDL can carry a null virtual address when the upper driver built
@@ -173,38 +278,51 @@ SffdiskTransferWindow(
          * pointer arithmetic on a null base is undefined behavior and the
          * kernel UBSan instrumentation reports it.
          */
-        PVOID WindowVa = (PVOID)((ULONG_PTR)MasterVa + WindowOffset);
+        PVOID WindowVa = (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(Mdl) + Chunk->Offset);
 
-        PartialMdl = IoAllocateMdl(WindowVa,
-                                   WindowLength,
-                                   FALSE,
-                                   FALSE,
-                                   NULL);
-        if (PartialMdl == NULL)
+        Chunk->PartialMdl = IoAllocateMdl(WindowVa, Length, FALSE, FALSE, NULL);
+        if (Chunk->PartialMdl == NULL)
         {
-            return STATUS_INSUFFICIENT_RESOURCES;
+            SffdiskFinishChunk(Chunk, STATUS_INSUFFICIENT_RESOURCES);
+            return FALSE;
         }
 
-        IoBuildPartialMdl(MasterMdl,
-                          PartialMdl,
-                          WindowVa,
-                          WindowLength);
-        TransferMdl = PartialMdl;
+        IoBuildPartialMdl(Mdl, Chunk->PartialMdl, WindowVa, Length);
+        Mdl = Chunk->PartialMdl;
     }
 
-    Status = SffdiskPerformTransfer(DeviceExtension,
-                                    StartSector,
-                                    SectorCount,
-                                    TransferMdl,
-                                    WindowLength,
-                                    IsWrite);
-
-    if (PartialMdl != NULL)
+    Chunk->Irp = IoAllocateIrp(DeviceExtension->LowerDevice->StackSize, FALSE);
+    if (Chunk->Irp == NULL)
     {
-        IoFreeMdl(PartialMdl);
+        SffdiskFinishChunk(Chunk, STATUS_INSUFFICIENT_RESOURCES);
+        return FALSE;
     }
 
-    return Status;
+    SffdiskBuildTransferPacket(&Chunk->Packet,
+                               DeviceExtension,
+                               StartSector,
+                               Length / DeviceExtension->BytesPerSector,
+                               Mdl,
+                               Length,
+                               IsWrite);
+
+    Status = SdBusSubmitRequestAsync(DeviceExtension->BusInterface.Context,
+                                     &Chunk->Packet,
+                                     Chunk->Irp,
+                                     SffdiskChunkCompletion,
+                                     Chunk);
+    if (NT_SUCCESS(Status))
+    {
+        return TRUE;
+    }
+
+    /* An error can come from the bus driver, which has completed the IRP, or
+     * from before the bus driver saw the IRP. */
+    if (!Chunk->Completed)
+    {
+        SffdiskFinishChunk(Chunk, SffdiskMapBusStatus(Status));
+    }
+    return FALSE;
 }
 
 /* DISPATCH FUNCTION **********************************************************/
@@ -212,14 +330,16 @@ SffdiskTransferWindow(
 /**
  * @brief Handle IRP_MJ_READ and IRP_MJ_WRITE for the SD disk device.
  *
- * Validates alignment and size requirements, then performs the transfer
- * by submitting SD bus commands. Large transfers are split into chunks
- * of SFFDISK_MAX_TRANSFER_SIZE.
+ * Validates alignment and size requirements, then queues the SD bus commands
+ * of the transfer and returns without waiting for them, so that the bus driver
+ * has the next command at hand when one ends. Large transfers are split into
+ * chunks of SFFDISK_MAX_TRANSFER_SIZE.
  *
  * @param[in]     DeviceObject  Pointer to the device object (our FDO).
  * @param[in,out] Irp           Pointer to the read/write I/O request packet.
  *
- * @return STATUS_SUCCESS on success, or an appropriate NTSTATUS error code.
+ * @return STATUS_PENDING once the transfer is under way, or the status the
+ *         request was completed with.
  */
 NTSTATUS
 NTAPI
@@ -236,13 +356,11 @@ SffdiskReadWrite(
     ULONG SectorCount;
     BOOLEAN IsWrite;
     PMDL Mdl;
-    PVOID MdlVa;
-    ULONG BytesDone;
-    ULONG ChunkBytes;
-    ULONG ChunkSectors;
-    ULONGLONG CurrentSector;
+    PSFFDISK_TRANSFER Transfer;
+    SIZE_T TransferSize;
+    ULONG ChunkCount;
+    ULONG Index;
     ULONGLONG LastSector;
-    BOOLEAN BusRequestAcquired;
 
     DeviceExtension = (PSFFDISK_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
@@ -262,7 +380,6 @@ SffdiskReadWrite(
     }
 
     Irp->IoStatus.Information = 0;
-    BusRequestAcquired = FALSE;
     IsWrite = (IrpSp->MajorFunction == IRP_MJ_WRITE);
 
     if (!DeviceExtension->Present)
@@ -341,8 +458,6 @@ SffdiskReadWrite(
 
     /*
      * Get the MDL provided by the I/O manager (we are a DO_DIRECT_IO device).
-     * Use MmGetMdlVirtualAddress for IoBuildPartialMdl — it requires the
-     * address to be within the MDL's original VA range, NOT the system mapping.
      */
     Mdl = Irp->MdlAddress;
     if (Mdl == NULL || MmGetMdlByteCount(Mdl) < TransferLength)
@@ -353,69 +468,53 @@ SffdiskReadWrite(
         goto Complete;
     }
 
-    MdlVa = MmGetMdlVirtualAddress(Mdl);
+    ChunkCount = (TransferLength - 1) / SFFDISK_MAX_TRANSFER_SIZE + 1;
+    TransferSize = FIELD_OFFSET(SFFDISK_TRANSFER, Chunks) +
+                   (SIZE_T)ChunkCount * sizeof(SFFDISK_CHUNK);
+    Transfer = ExAllocatePoolWithTag(NonPagedPool, TransferSize, TAG_SFFDISK);
+    if (Transfer == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Complete;
+    }
 
     Status = SffdiskAcquireBusRequest(DeviceExtension, Irp, FALSE);
     if (!NT_SUCCESS(Status))
     {
+        ExFreePoolWithTag(Transfer, TAG_SFFDISK);
         goto Complete;
     }
-    BusRequestAcquired = TRUE;
 
-    /*
-     * Perform the transfer in chunks to stay within the maximum transfer size.
-     * For each chunk, we create a partial MDL and submit the SD command.
-     */
-    BytesDone = 0;
-    CurrentSector = StartSector;
-    Status = STATUS_SUCCESS;
+    RtlZeroMemory(Transfer, TransferSize);
+    Transfer->DeviceExtension = DeviceExtension;
+    Transfer->Irp = Irp;
+    Transfer->Pending = 1;
+    Transfer->ChunkCount = ChunkCount;
 
-    DPRINT("SffdiskReadWrite: Starting chunked transfer, Sectors=%lu MdlVa=%p\n",
-           SectorCount, MdlVa);
+    /* The last chunk to end completes the IRP, perhaps before this returns */
+    IoMarkIrpPending(Irp);
 
-    while (BytesDone < TransferLength)
+    for (Index = 0; Index < ChunkCount; Index++)
     {
-        ULONG RemainingBytes = TransferLength - BytesDone;
+        PSFFDISK_CHUNK Chunk = &Transfer->Chunks[Index];
+        ULONG Offset = Index * SFFDISK_MAX_TRANSFER_SIZE;
 
-        ChunkBytes = (RemainingBytes > SFFDISK_MAX_TRANSFER_SIZE)
-                         ? SFFDISK_MAX_TRANSFER_SIZE
-                         : RemainingBytes;
-        ChunkSectors = ChunkBytes / DeviceExtension->BytesPerSector;
-
-        DPRINT("SffdiskReadWrite: Chunk sector=%I64u count=%lu bytes=%lu\n",
-               CurrentSector, ChunkSectors, ChunkBytes);
-
-        Status = SffdiskTransferWindow(DeviceExtension,
-                                       Mdl,
-                                       MdlVa,
-                                       TransferLength,
-                                       BytesDone,
-                                       ChunkBytes,
-                                       CurrentSector,
-                                       ChunkSectors,
-                                       IsWrite);
-
-        if (!NT_SUCCESS(Status))
+        Chunk->Transfer = Transfer;
+        Chunk->Offset = Offset;
+        if (!SffdiskSubmitChunk(Chunk,
+                                StartSector + Offset / DeviceExtension->BytesPerSector,
+                                min(TransferLength - Offset, SFFDISK_MAX_TRANSFER_SIZE),
+                                IsWrite))
         {
-            DPRINT1("SffdiskReadWrite: Transfer failed at sector %I64u (0x%08lx)\n",
-                    CurrentSector, Status);
             break;
         }
-
-        BytesDone += ChunkBytes;
-        CurrentSector += ChunkSectors;
     }
 
-    Irp->IoStatus.Information = BytesDone;
-
-    DPRINT("SffdiskReadWrite: Done %lu bytes, Status=0x%08lx\n", BytesDone, Status);
+    SffdiskDereferenceTransfer(Transfer);
+    return STATUS_PENDING;
 
 Complete:
     Irp->IoStatus.Status = Status;
-    if (BusRequestAcquired)
-    {
-        SffdiskReleaseBusRequest(DeviceExtension);
-    }
     IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
     IoCompleteRequest(Irp, (NT_SUCCESS(Status) ? IO_DISK_INCREMENT : IO_NO_INCREMENT));
 

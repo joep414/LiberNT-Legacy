@@ -4,3 +4,4 @@ host_c_test(NAME sffdisk.null_mdl_window SOURCE t_null_mdl_window.c COMPONENT sf
     OPTIONS -fsanitize=undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
     LIBS -fsanitize=undefined)
 host_c_test(NAME sffdisk.verify_flag SOURCE t_verify_flag.c COMPONENT sffdisk)
+host_c_test(NAME sffdisk.async_transfer SOURCE t_async_transfer.c COMPONENT sffdisk)

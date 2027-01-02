@@ -62,16 +62,25 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
 }
 #endif
 
+#ifdef SFFP_SD
 NTSTATUS SdBusSubmitRequest(PVOID InterfaceContext, PSDBUS_REQUEST_PACKET Packet)
 {
-#ifndef SFFP_SD
+    return STATUS_SUCCESS;
+}
+#else
+/* The bus driver holds the first read back, and its thread with it, until the test lets it go */
+NTSTATUS SdBusSubmitRequestAsync(PVOID InterfaceContext, PSDBUS_REQUEST_PACKET Packet, PIRP Irp,
+                                 PIO_COMPLETION_ROUTINE CompletionRoutine, PVOID UserContext)
+{
     Order[Transfers++] = Reader;
     pthread_cond_broadcast(&Changed);
     while (Reader == 1 && !ReleaseFirst)
         pthread_cond_wait(&Changed, &Gate);
-#endif
-    return STATUS_SUCCESS;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    HOST_CHECK(CompletionRoutine(NULL, Irp, UserContext) == STATUS_MORE_PROCESSING_REQUIRED);
+    return STATUS_PENDING;
 }
+#endif
 
 /* The lower drivers complete the IRP at once with the status it carries */
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
@@ -94,6 +103,7 @@ static NTSTATUS Send(EXTENSION *Extension)
     RtlZeroMemory(&Irp, sizeof(Irp));
     RtlZeroMemory(Stack, sizeof(Stack));
     Device.DeviceExtension = Extension;
+    Lower.StackSize = 1;
     Extension->LowerDevice = &Lower;
     Irp.Tail.Overlay.CurrentStackLocation = &Stack[2];
     Irp.CurrentLocation = 3;

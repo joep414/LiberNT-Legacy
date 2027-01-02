@@ -17,62 +17,77 @@
 #include "drivers/storage/class/sffdisk/readwrite.c"
 #include <hostrt.h>
 
-static PVOID PartialVa;
-static ULONG PartialLength;
+static PVOID PartialVa[2];
+static ULONG PartialLength[2];
 static ULONG BuildCalls;
-static NTSTATUS SubmitStatus = STATUS_SUCCESS;
 static ULONG SubmitCalls;
 
-NTSTATUS SdBusSubmitRequest(PVOID InterfaceContext, PSDBUS_REQUEST_PACKET Packet)
+NTSTATUS SffdiskAcquireBusRequest(PSFFDISK_DEVICE_EXTENSION DeviceExtension, PIRP Irp, BOOLEAN Lock)
+{
+    (void)DeviceExtension;
+    (void)Irp;
+    (void)Lock;
+    return STATUS_SUCCESS;
+}
+
+VOID SffdiskReleaseBusRequest(PSFFDISK_DEVICE_EXTENSION DeviceExtension)
+{
+    (void)DeviceExtension;
+}
+
+NTSTATUS SdBusSubmitRequestAsync(PVOID InterfaceContext, PSDBUS_REQUEST_PACKET Packet, PIRP Irp,
+                                 PIO_COMPLETION_ROUTINE CompletionRoutine, PVOID UserContext)
 {
     (void)InterfaceContext;
     (void)Packet;
     SubmitCalls++;
-    return SubmitStatus;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    CompletionRoutine(NULL, Irp, UserContext);
+    return STATUS_PENDING;
 }
 
 VOID NTAPI IoBuildPartialMdl(PMDL SourceMdl, PMDL TargetMdl, PVOID VirtualAddress, ULONG Length)
 {
     (void)SourceMdl;
     (void)TargetMdl;
-    PartialVa = VirtualAddress;
-    PartialLength = Length;
+    if (BuildCalls < 2)
+    {
+        PartialVa[BuildCalls] = VirtualAddress;
+        PartialLength[BuildCalls] = Length;
+    }
     BuildCalls++;
 }
 
 int main(void)
 {
     static SFFDISK_DEVICE_EXTENSION Extension;
-    static UCHAR Pages[8 * 1024];
-    PMDL Master;
-    NTSTATUS Status;
+    static DEVICE_OBJECT Device, Lower;
+    PIRP Irp = HostAllocateIrp(1);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
-    Extension.HighCapacity = TRUE;
+    Extension.HighCapacity = Extension.Present = Extension.MediaPresent = TRUE;
     Extension.BytesPerSector = 512;
+    Extension.TotalSectors = 1 << 20;
+    Extension.LowerDevice = &Lower;
+    IoInitializeRemoveLock(&Extension.RemoveLock, TAG_SFFDISK, 0, 0);
+    Lower.StackSize = 1;
+    Device.DeviceExtension = &Extension;
 
     /* A master MDL over locked pages: no virtual address, as upper drivers build them */
-    Master = IoAllocateMdl(NULL, sizeof(Pages), FALSE, FALSE, NULL);
-    HOST_CHECK(Master != NULL);
-    HOST_CHECK(MmGetMdlVirtualAddress(Master) == NULL);
+    IoAllocateMdl(NULL, SFFDISK_MAX_TRANSFER_SIZE + 0x1000, FALSE, FALSE, Irp);
+    HOST_CHECK(MmGetMdlVirtualAddress(Irp->MdlAddress) == NULL);
+    Stack->MajorFunction = IRP_MJ_READ;
+    Stack->Parameters.Read.Length = SFFDISK_MAX_TRANSFER_SIZE + 0x1000;
+    SffdiskReadWrite(&Device, Irp);
 
-    /* The second window of a transfer larger than SFFDISK_MAX_TRANSFER_SIZE */
-    Status = SffdiskTransferWindow(&Extension,
-                                   Master,
-                                   MmGetMdlVirtualAddress(Master),
-                                   sizeof(Pages),
-                                   0x1000,
-                                   0x1000,
-                                   8,
-                                   8,
-                                   FALSE);
+    HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Irp->IoStatus.Information == SFFDISK_MAX_TRANSFER_SIZE + 0x1000);
+    HOST_CHECK(SubmitCalls == 2);
+    HOST_CHECK(BuildCalls == 2);
+    /* Each window starts at its offset within the original VA range */
+    HOST_CHECK(PartialVa[0] == NULL && PartialLength[0] == SFFDISK_MAX_TRANSFER_SIZE);
+    HOST_CHECK(PartialVa[1] == (PVOID)(ULONG_PTR)SFFDISK_MAX_TRANSFER_SIZE && PartialLength[1] == 0x1000);
 
-    HOST_CHECK(Status == STATUS_SUCCESS);
-    HOST_CHECK(SubmitCalls == 1);
-    HOST_CHECK(BuildCalls == 1);
-    HOST_CHECK(PartialLength == 0x1000);
-    /* The partial window starts at the offset within the original VA range */
-    HOST_CHECK(PartialVa == (PVOID)(ULONG_PTR)0x1000);
-
-    IoFreeMdl(Master);
+    IoFreeMdl(Irp->MdlAddress);
     return HOST_CHECK_DONE();
 }
